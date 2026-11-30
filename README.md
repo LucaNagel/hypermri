@@ -275,7 +275,7 @@ repository* button on the GitHub page gives APA and BibTeX entries from
              and visualizing {MRI} data},
   url     = {https://github.com/LucaNagel/hypermri},
   license = {AGPL-3.0-only},
-  version = {0.1.0}
+  version = {0.1.1}
 }
 ```
 
