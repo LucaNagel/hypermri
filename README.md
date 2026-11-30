@@ -10,9 +10,13 @@
 [![Three linked HyperMRI views in Jupyter: an anatomy with slice outlines, a CSI map with the fitted spectrum of one voxel and a dynamic map with its time course](https://raw.githubusercontent.com/LucaNagel/hypermri/main/docs/source/_static/readme_viewer.png)](https://hypermri.readthedocs.io/en/stable/)
 
 *Three linked views in Jupyter: an anatomy with the outlines of the other
-slices, a CSI map with the fitted spectrum of the selected voxel, and a
-dynamic map with its time course. Try the viewer interactively on the
+slices. A CSI map of hyperpolarized [1-13C]pyruvate with the fitted spectrum of the selected voxel, and a
+dynamic map of hyperpolarized [1-13C]pyruvate with its time course. Try the viewer interactively on the
 [documentation home page](https://hypermri.readthedocs.io/en/stable/).*
+
+HyperMRI was developed in part in the
+[Schilling Lab](https://schillinglab.com/team/) at the Technical University of
+Munich (TUM).
 
 ## Research-use notice
 

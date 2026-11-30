@@ -16,11 +16,16 @@ step can be checked. It needs no downloaded data.
 
 Two metabolites, called pyruvate and lactate here, with known amplitude,
 frequency and T2*, sampled 256 times at a dwell time of 0.4 ms, plus complex
-Gaussian noise:
+Gaussian noise. {func}`~hypermri.analysis.spectroscopy.signals.generate_fid`
+builds the two lines and sums them. The noise comes from a seeded generator, so
+the page gives the same numbers on every build:
 
 ```{code-cell} ipython3
+import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
+
+from hypermri.analysis.spectroscopy.signals import generate_fid
 
 dwell_time_s = 0.0004
 time_s = np.arange(256) * dwell_time_s
@@ -32,9 +37,11 @@ true = {
 noise_sigma = 0.05
 rng = np.random.default_rng(20261002)
 
-clean = sum(
-    a * np.exp(2j * np.pi * f * time_s - time_s / t2)
-    for a, f, t2 in zip(true["amplitude"], true["frequency_hz"], true["t2_s"])
+clean = generate_fid(
+    time_axis_s=time_s,
+    amplitude=true["amplitude"],
+    freq_hz=true["frequency_hz"],
+    t2_s=true["t2_s"],
 )
 noise = noise_sigma * (rng.standard_normal(256) + 1j * rng.standard_normal(256))
 
@@ -44,6 +51,23 @@ fid = xr.DataArray(
     coords={"sample": time_s},
     attrs={"signal_domain": "temporal"},
 )
+```
+
+The FID in time and its spectrum, both as real parts:
+
+```{code-cell} ipython3
+def spectrum(signal):
+    return np.fft.fftshift(np.fft.fft(np.asarray(signal)))
+
+
+frequency_hz = np.fft.fftshift(np.fft.fftfreq(fid.size, d=dwell_time_s))
+
+fig, (ax_fid, ax_spec) = plt.subplots(1, 2, figsize=(9, 3.2))
+ax_fid.plot(1e3 * time_s, fid.real, color="0.4")
+ax_fid.set(title="FID", xlabel="time (ms)", ylabel="real part (a.u.)")
+ax_spec.plot(frequency_hz, spectrum(fid).real, color="0.4")
+ax_spec.set(title="spectrum", xlabel="frequency (Hz)", ylabel="real part (a.u.)")
+fig.tight_layout()
 ```
 
 The attribute `signal_domain="temporal"` tells the fit that the samples are
@@ -98,30 +122,30 @@ fit.fit_freq_status.values, fit.attrs["fit_type"], fit.attrs["lineshape"]
 ## Check the fit
 
 {func}`~hypermri.analysis.fitting.spectroscopy.reconstruct_fitted_signal`
-rebuilds the fitted FID. Its spectrum should match the data, and the residual
-should look like noise:
+rebuilds the fitted FID. The FID (left) and its spectrum (right) should match
+the data, and the residual should look like noise:
 
 ```{code-cell} ipython3
-import matplotlib.pyplot as plt
-
 from hypermri.analysis.fitting.spectroscopy import reconstruct_fitted_signal
 
 model = reconstruct_fitted_signal(fit, fid)
 
+fig, (ax_fid, ax_spec) = plt.subplots(1, 2, figsize=(9, 3.2))
+ax_fid.plot(1e3 * time_s, fid.real, color="0.6", label="data")
+ax_fid.plot(1e3 * time_s, np.real(model), color="C0", label="fit")
+ax_fid.set(title="FID", xlabel="time (ms)", ylabel="real part (a.u.)")
+ax_fid.legend(frameon=False)
 
-def spectrum(signal):
-    return np.fft.fftshift(np.fft.fft(np.asarray(signal)))
-
-
-frequency_hz = np.fft.fftshift(np.fft.fftfreq(fid.size, d=dwell_time_s))
-
-fig, ax = plt.subplots(figsize=(7, 3.2))
-ax.plot(frequency_hz, spectrum(fid).real, color="0.6", label="data")
-ax.plot(frequency_hz, spectrum(model).real, color="C0", label="fit")
-ax.plot(frequency_hz, spectrum(fid - model).real - 15, color="C3", label="residual (shifted)")
-ax.set_xlabel("frequency (Hz)")
-ax.set_ylabel("real part (a.u.)")
-ax.legend(frameon=False)
+ax_spec.plot(frequency_hz, spectrum(fid).real, color="0.6", label="data")
+ax_spec.plot(frequency_hz, spectrum(model).real, color="C0", label="fit")
+ax_spec.plot(
+    frequency_hz,
+    spectrum(fid - model).real - 15,
+    color="C3",
+    label="residual (shifted)",
+)
+ax_spec.set(title="spectrum", xlabel="frequency (Hz)", ylabel="real part (a.u.)")
+ax_spec.legend(frameon=False)
 fig.tight_layout()
 ```
 
