@@ -826,6 +826,23 @@ def _orient_spatial_slice_for_xyz(
     ):
         return spatial_slice, spatial_dims
 
+    return _orient_plane_to_xyz_axes(
+        spatial_slice, spatial_dims, geometry_data=geometry_data, scan=scan
+    )
+
+
+def _orient_plane_to_xyz_axes(
+    spatial_slice: xr.DataArray,
+    spatial_dims: list[str],
+    *,
+    geometry_data: xr.DataArray | None = None,
+    scan: Any | None = None,
+) -> tuple[xr.DataArray, list[str]]:
+    """Transpose and flip a plane to ascending scanner axes, without display state.
+
+    The viewer and :mod:`hypermri.visualization.image_planes` share this rule.
+    Missing or unsupported geometry leaves the plane unchanged.
+    """
     axis_coords = _xyz_axis_coord_by_display_axis(
         spatial_slice,
         spatial_dims,

@@ -59,6 +59,10 @@ Every public function and class, grouped by task.
 :::
 ::::
 
+HyperMRI was developed in part in the
+[Schilling Lab](https://schillinglab.com/team/) at the Technical University of
+Munich (TUM).
+
 HyperMRI is research software and not a medical device; see
 {doc}`getting_started/research_use`.
 

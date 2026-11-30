@@ -47,7 +47,6 @@ and the scanner's own reconstruction, not the raw data.
 from hypermri import Study
 
 study = Study(study_path, verbose=False)
-study.dataframe[["Sequence Type", "Scan Name", "Measurement Time"]].head(8)
 ```
 
 ## One scan
@@ -60,12 +59,11 @@ scan = study[8]
 scan
 ```
 
-The image is an {class}`xarray.DataArray`. Every axis has a name, the scanner
-coordinates `x`, `y`, `z` (in mm) are attached, and attributes record the
-orientation and where the values came from ({doc}`../concepts/data_model`).
+The image is an {class}`xarray.DataArray`; its dimensions, coordinates and
+attributes are described in {doc}`../concepts/data_model`.
 
 ```{code-cell} ipython3
-scan.primary_data
+scan.data
 ```
 
 ## Open the viewer
