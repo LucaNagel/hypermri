@@ -57,5 +57,58 @@ Example
    # A mask drawn on the anatomy, transferred to the CSI grid.
    masked = anatomy.apply_mask_to(csi, mask_name="brick")
 
+Overlays in your own matplotlib figure
+--------------------------------------
+
+Two functions put slices of different scans on top of each other, for example
+a field map on an anatomical image:
+
+- :func:`~hypermri.visualization.image_planes.compute_matching_slice` returns
+  the dimension and index of the second scan that lie closest to a slice of
+  the first scan.
+- :func:`~hypermri.visualization.image_planes.compute_xyz_plane` returns a
+  slice together with its ``extent``. It transposes and flips the image where
+  needed, so image and extent always belong together.
+
+Both use only ``x``, ``y`` and ``z``. The encoding directions and the stored
+order of the dimensions do not matter. Cut the slice with these functions
+instead of ``isel``.
+
+.. code-block:: python
+
+   import matplotlib.pyplot as plt
+   import numpy as np
+
+   from hypermri.visualization import compute_matching_slice, compute_xyz_plane
+
+   t2 = study[22].scanner_data
+   b0_map = study[9].scanner_data
+
+   match = compute_matching_slice(t2, b0_map, slice_idx=13)
+   print(match)                       # for example {"slice_idx": 5}
+
+   anatomy = compute_xyz_plane(t2, slice_idx=13)
+   overlay = compute_xyz_plane(b0_map, **match)
+   print(anatomy.position_mm, overlay.position_mm)
+
+   fig, ax = plt.subplots()
+   ax.imshow(np.abs(anatomy.data), cmap="gray",
+             extent=anatomy.extent, origin=anatomy.origin)
+   ax.imshow(overlay.data, cmap="RdBu_r", vmin=-500, vmax=500, alpha=0.4,
+             extent=overlay.extent, origin=overlay.origin)
+   # imshow uses the limits of the last image; show the field of view of the T2.
+   ax.set(xlim=anatomy.extent[:2], ylim=anatomy.extent[2:],
+          xlabel=anatomy.x_label, ylabel=anatomy.y_label)
+
+Always pass ``origin`` together with ``extent``. The slices are not
+interpolated; ``position_mm`` shows how far apart they are. If two slices are
+equally close, the lower index is chosen. Data with further dimensions, such as
+repetitions, need one selected value for ``compute_xyz_plane``, for example
+``data.isel(repetition_idx=0)``. Slices outside the second scan and planes
+tilted by more than half a voxel raise a ``ValueError``.
+
+Viewer
+------
+
 The viewer uses the same coordinates to resample an anatomy under a CSI map
 (:doc:`viewer`).

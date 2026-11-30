@@ -42,6 +42,14 @@ creating widgets. Source values, units, attrs and storage dtype remain intact.
              display_voxel_centres, snap_display_point,
              mask_coverage_in_data_order, mask_coverage_in_display_order
 
+Planes for matplotlib overlays
+------------------------------
+
+See :doc:`../concepts/coordinate_systems` for a complete example.
+
+.. automodule:: hypermri.visualization.image_planes
+   :members:
+
 Render data and state
 ---------------------
 
