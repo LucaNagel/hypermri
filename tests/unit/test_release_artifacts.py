@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -638,6 +639,28 @@ def test_runtime_paths_must_match_between_artifacts(tmp_path, artifact):
             dist_dir=dist,
             policy_path=_write_policy(tmp_path),
         )
+
+
+def test_tracked_root_files_are_allowed_or_excluded():
+    """Regression: CITATION.cff entered the source distribution unnoticed.
+
+    setuptools-scm adds every tracked file that MANIFEST.in does not exclude,
+    so a new file in the repository root would fail only at release time.
+    """
+    root = Path(__file__).resolve().parents[2]
+    tracked = subprocess.run(
+        ["git", "ls-files"], cwd=root, check=True, capture_output=True, text=True
+    ).stdout.splitlines()
+    manifest = (root / "MANIFEST.in").read_text(encoding="utf-8").splitlines()
+    excluded = {
+        line.removeprefix("exclude ")
+        for line in manifest
+        if line.startswith("exclude ")
+    }
+    root_files = {path for path in tracked if "/" not in path}
+
+    assert root_files
+    assert root_files - excluded <= validator._SDIST_ROOT_FILES
 
 
 def test_browser_viewer_assets_are_accepted(tmp_path):
