@@ -2,11 +2,22 @@
 Specialized data loaders.
 
 Contains loaders for physiological data (PC-SAM) and scan timing metadata.
+
+PC-SAM raw trends (``.trd``) cannot be read. Open the trend in PC-SAM's trend
+map and export it as text (``.txt``) first.
+
+:func:`plot_pc_sam_phys_data` is a deprecated compatibility function; use
+:meth:`hypermri.Study.plot_physiology` or
+:func:`hypermri.visualization.physiology.plot_physiology` instead.
 """
 
+import csv
 import datetime
-import os
 import re
+import warnings
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 import pandas as pd
@@ -15,74 +26,258 @@ from ..system.logging import init_default_logger
 
 logger = init_default_logger(__name__)
 
+#: Column of the breathing rate in breaths per minute.
+RESPIRATION_COLUMN = "Resp/m"
 
-def load_phys_data(pc_sam_txt_file: str) -> pd.DataFrame:
+#: Column of the body temperature in degrees Celsius.
+TEMPERATURE_COLUMN = "°C"
+
+_PC_SAM_ENCODING = "ISO-8859-1"
+
+
+@dataclass(frozen=True)
+class _PCSAMHeader:
+    """Identity and times of one recording, from the first line of an export.
+
+    ``start_time`` and ``stop_time`` are naive local times of the PC-SAM
+    computer.
     """
-    Load physiological measurement data from a text file.
+
+    source_file: str
+    start_time: datetime.datetime
+    stop_time: datetime.datetime
+
+
+def _read_first_line(path: Path) -> str:
+    """Return the first line of a file without reading the rest."""
+    with open(path, encoding=_PC_SAM_ENCODING) as file:
+        return file.readline()
+
+
+def _is_pc_sam_export(path: Path) -> bool:
+    """Return whether the first line of a text file is a PC-SAM export header."""
+    first_line = _read_first_line(path)
+    return first_line.startswith('"Source File"') and "PC-SAM" in first_line
+
+
+def _read_pc_sam_header(path: Path) -> _PCSAMHeader:
+    """Read the recording's source file, start and stop from an export.
+
+    The header names only one date. A stop time before the start time
+    therefore belongs to the next day.
+    """
+    if not _is_pc_sam_export(path):
+        raise ValueError(
+            f"load_phys_data: {path} is not a PC-SAM text export. Open the "
+            "trend in PC-SAM's trend map and export it as a .txt file; raw "
+            ".trd files cannot be read."
+        )
+    fields = next(csv.reader([_read_first_line(path)], skipinitialspace=True))
+    try:
+        # Each name is followed by its value: "Start", "15:30:57", ...
+        source_file, date, start, stop = (
+            fields[fields.index(name) + 1]
+            for name in ("Source File", "Date", "Start", "Stop")
+        )
+        start_time, stop_time = (
+            datetime.datetime.strptime(f"{date} {clock}", "%m/%d/%y %H:%M:%S")
+            for clock in (start, stop)
+        )
+    except (ValueError, IndexError) as error:
+        raise ValueError(
+            f"load_phys_data: the first line of {path} needs a Date "
+            "(MM/DD/YY) and a Start and Stop time (HH:MM:SS); export the "
+            "trend again in PC-SAM."
+        ) from error
+    if stop_time < start_time:
+        stop_time += datetime.timedelta(days=1)
+    return _PCSAMHeader(source_file, start_time, stop_time)
+
+
+def load_phys_data(pc_sam_txt_file: str | Path) -> pd.DataFrame:
+    """
+    Load the physiological data of one PC-SAM text export.
+
+    PC-SAM raw trends (``.trd``) cannot be read. Open the trend in PC-SAM's
+    trend map and export it as text first.
 
     Parameters
     ----------
-    pc_sam_txt_file : str
-        The file path to the physiological data text file.
+    pc_sam_txt_file : str or pathlib.Path
+        Text file exported by PC-SAM, ISO-8859-1 encoded, with decimal commas.
 
     Returns
     -------
-    df : pandas.DataFrame
-        DataFrame containing the physiological data with additional timestamp columns.
+    pandas.DataFrame
+        One row per sample, with these columns and the other exported
+        channels under their unit names:
+
+        - ``Seconds``: PC-SAM's sample time in seconds.
+        - ``Resp/m``: breathing rate in breaths per minute. 0 is kept,
+          because it can be a real pause in breathing; negative values mean
+          no signal and become NaN.
+        - ``°C``: temperature in degrees Celsius. PC-SAM writes 0 or -1
+          without a sensor signal; values of 0 and below become NaN.
+        - ``Timestamp``: sample time counted from the recording start.
+        - ``Timestamp_end``: sample time counted back from the recording
+          stop. It equals ``Timestamp`` when no sample is missing.
+
+        Both timestamps are naive local times of the PC-SAM computer. They
+        match the scan times only if its clock agrees with the scanner's.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the file does not exist.
+    ValueError
+        If the file is not a PC-SAM text export, its date or times cannot be
+        read, or one of the three columns above is missing. The message names
+        the file.
+
+    Notes
+    -----
+    The first sample lies at the recording start. A recording whose stop time
+    is before its start time ends on the next day. The file is read eagerly
+    on every call and never modified.
+
+    Examples
+    --------
+    >>> data = load_phys_data("Trend1.txt")  # doctest: +SKIP
+    >>> data[["Timestamp", "Resp/m", "°C"]]  # doctest: +SKIP
     """
-    # Load the main physiological data.
-    df = pd.read_csv(
-        pc_sam_txt_file,
-        encoding="ISO-8859-1",
+    path = Path(pc_sam_txt_file)
+    header = _read_pc_sam_header(path)
+    data = pd.read_csv(
+        path,
+        encoding=_PC_SAM_ENCODING,
         decimal=",",
         sep=", ",
         engine="python",
         skiprows=3,
     )
-    # Read the header row (first row) for timing information.
-    header = pd.read_csv(
-        pc_sam_txt_file,
-        sep=", ",
-        engine="python",
-        nrows=1,
-        header=None,
-        encoding="ISO-8859-1",
+    data.columns = data.columns.str.strip('"')
+
+    for column in ("Seconds", RESPIRATION_COLUMN, TEMPERATURE_COLUMN):
+        if column not in data:
+            raise ValueError(
+                f"load_phys_data: {path} has no column {column!r}; include "
+                "the breathing rate and Temp 1 in the PC-SAM text export."
+            )
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    data[RESPIRATION_COLUMN] = data[RESPIRATION_COLUMN].where(
+        data[RESPIRATION_COLUMN] >= 0
+    )
+    data[TEMPERATURE_COLUMN] = data[TEMPERATURE_COLUMN].where(
+        data[TEMPERATURE_COLUMN] > 0
     )
 
-    # Remove leading/trailing double quotes from column names.
-    df.columns = df.columns.str.strip('"')
-
-    # Convert relevant columns to numeric.
-    df["Seconds"] = pd.to_numeric(df["Seconds"], errors="coerce")
-    df["°C"] = pd.to_numeric(df["°C"], errors="coerce")
-    df["Resp/m"] = pd.to_numeric(df["Resp/m"], errors="coerce")
-
-    # Extract breathing start and end times from the header.
-    breathing_start_date_str = header[3][0][1:-1]
-
-    breathing_start_time_str = header[7][0][1:-2]
-    breathing_start_str = breathing_start_date_str + " " + breathing_start_time_str
-    breathing_start_obj = datetime.datetime.strptime(
-        breathing_start_str, "%m/%d/%y %H:%M:%S"
+    seconds = data["Seconds"]
+    data["Timestamp"] = header.start_time + pd.to_timedelta(
+        seconds - seconds.min(), unit="s"
     )
-    breathing_end_time_str = header[9][0][1:-1]
-    breathing_end_str = breathing_start_date_str + " " + breathing_end_time_str
-    breathing_end_obj = datetime.datetime.strptime(
-        breathing_end_str, "%m/%d/%y %H:%M:%S"
+    data["Timestamp_end"] = header.stop_time - pd.to_timedelta(
+        seconds.max() - seconds, unit="s"
     )
+    return data
 
-    # Compute the Timestamp column by adding the 'Seconds' offset to the
-    # breathing start.
-    df["Timestamp"] = df["Seconds"].apply(
-        lambda s: breathing_start_obj + pd.Timedelta(seconds=s)
+
+def find_pc_sam_exports(folder: str | Path) -> list[Path]:
+    """
+    Find the PC-SAM text exports in a folder and its direct subfolders.
+
+    Parameters
+    ----------
+    folder : str or pathlib.Path
+        Folder to search, usually a study folder. Deeper levels, such as the
+        reconstructions inside a scan folder, are not searched.
+
+    Returns
+    -------
+    list of pathlib.Path
+        Text files whose first line is a PC-SAM export header. Files in
+        ``folder`` come first, then those in the subfolders, each in path
+        order. Empty when there are none or ``folder`` is not a folder.
+
+    Notes
+    -----
+    Only the first line of each ``.txt`` file is read. Raw ``.trd`` files are
+    not listed, because only text exports can be loaded.
+
+    Examples
+    --------
+    >>> find_pc_sam_exports("/data/study")  # doctest: +SKIP
+    """
+    folder = Path(folder)
+    candidates = sorted(folder.glob("*.txt")) + sorted(folder.glob("*/*.txt"))
+    return [path for path in candidates if path.is_file() and _is_pc_sam_export(path)]
+
+
+def load_physiology(source: str | Path | Iterable[str | Path]) -> pd.DataFrame:
+    """
+    Load one or several PC-SAM text exports as one time-ordered table.
+
+    PC-SAM raw trends (``.trd``) cannot be read. Open the trend in PC-SAM's
+    trend map and export it as text first.
+
+    Parameters
+    ----------
+    source : str, pathlib.Path or iterable of these
+        One text export, a list of them, or a folder that
+        :func:`find_pc_sam_exports` searches.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The columns of :func:`load_phys_data`, ordered by ``Timestamp``, and
+        ``Source File``: the raw PC-SAM file named in the export. A second
+        export of the same recording is left out, and of samples with the
+        same ``Timestamp`` the first is kept.
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``source`` names no file, or its folder has no PC-SAM text export.
+        The message explains how to export one.
+    ValueError
+        If a file is not a readable PC-SAM text export, see
+        :func:`load_phys_data`.
+
+    Notes
+    -----
+    Two exports hold the same recording when their source file, start and
+    stop agree. Files are read eagerly on every call and never modified.
+
+    Examples
+    --------
+    >>> data = load_physiology(["Trend1.txt", "Trend2.txt"])  # doctest: +SKIP
+    """
+    if not isinstance(source, (str, Path)):
+        paths = [Path(path) for path in source]
+    elif Path(source).is_dir():
+        paths = find_pc_sam_exports(source)
+    else:
+        paths = [Path(source)]
+    if not paths:
+        raise FileNotFoundError(
+            f"load_physiology: no PC-SAM text export found in {source}. Raw "
+            "PC-SAM files (.trd) cannot be read: open the trend in PC-SAM's "
+            "trend map, export it as a .txt file and save it in the study "
+            "folder, or pass the path of the exported file."
+        )
+
+    recordings = {}
+    for path in paths:
+        header = _read_pc_sam_header(path)
+        if header not in recordings:
+            data = load_phys_data(path)
+            data["Source File"] = header.source_file
+            recordings[header] = data
+    return (
+        pd.concat(recordings.values(), ignore_index=True)
+        .sort_values("Timestamp", kind="stable")
+        .drop_duplicates("Timestamp")
+        .reset_index(drop=True)
     )
-    # Compute Timestamp_end by subtracting the remaining seconds from the
-    # breathing end time.
-    largest_s = df["Seconds"].max()
-    df["Timestamp_end"] = breathing_end_obj - pd.to_timedelta(
-        (largest_s - df["Seconds"]), unit="s"
-    )
-    return df
 
 
 class _MissingScanTimingError(KeyError):
@@ -90,6 +285,11 @@ class _MissingScanTimingError(KeyError):
 
     def __str__(self) -> str:
         return str(self.args[0])
+
+
+def _scan_name(scan) -> str:
+    """Return the scan's display name; vendor handlers give theirs as text."""
+    return getattr(scan, "display_name", None) or str(scan)
 
 
 def _timing_parameter(scan, handler, dictionary_name: str, key: str) -> str:
@@ -102,7 +302,7 @@ def _timing_parameter(scan, handler, dictionary_name: str, key: str) -> str:
     else:
         return dictionary[key]
     raise _MissingScanTimingError(
-        f"load_scan_timing: scan {scan} has {missing}; only Bruker scans "
+        f"load_scan_timing: scan {_scan_name(scan)} has {missing}; only Bruker scans "
         "with a reconstruction record their timing."
     )
 
@@ -113,7 +313,7 @@ def _parse_scan_duration(scan, duration_str: str) -> datetime.timedelta:
     match = re.match(pattern, duration_str.strip("<>"))
     if not match:
         raise ValueError(
-            f"load_scan_timing: scan {scan} has PVM_ScanTimeStr "
+            f"load_scan_timing: scan {_scan_name(scan)} has PVM_ScanTimeStr "
             f"{duration_str!r}; expected the form '<0h1m0s500ms>'."
         )
     return datetime.timedelta(
@@ -132,9 +332,17 @@ def _parse_reconstruction_time(scan, reco_time: str) -> datetime.datetime:
         return datetime.datetime.strptime(raw_str[:-7], "%Y-%m-%dT%H:%M:%S")
     except ValueError as error:
         raise ValueError(
-            f"load_scan_timing: scan {scan} has RECO_time {reco_time!r}; "
+            f"load_scan_timing: scan {_scan_name(scan)} has RECO_time {reco_time!r}; "
             "expected the form '<2026-01-01T12:00:00,000+0100>'."
         ) from error
+
+
+_SCAN_TIMING_COLUMNS = [
+    "name",
+    "nucleus",
+    "measurement_start_time_obj",
+    "measurement_end_time_obj",
+]
 
 
 def _scan_timing_row(scan) -> dict:
@@ -146,7 +354,7 @@ def _scan_timing_row(scan) -> dict:
     duration = _parse_scan_duration(scan, duration_str)
     end_time = _parse_reconstruction_time(scan, reco_time)
     return {
-        "name": str(scan),
+        "name": _scan_name(scan),
         "nucleus": nucleus,
         "measurement_start_time_obj": end_time - duration,
         "measurement_end_time_obj": end_time,
@@ -171,8 +379,10 @@ def load_scan_timing(scan=None, scans=None):
     -------
     pandas.DataFrame
         Columns name, nucleus, measurement_start_time_obj and
-        measurement_end_time_obj. Times are naive local scanner datetimes;
-        the scan duration includes millisecond resolution.
+        measurement_end_time_obj. The name is the scan's display name, for
+        example ``"T2_TurboRARE (E5)"``. Times are naive local scanner
+        datetimes; the scan duration includes millisecond resolution. The
+        table has these columns even when every scan was left out.
 
     Raises
     ------
@@ -200,7 +410,7 @@ def load_scan_timing(scan=None, scans=None):
             rows.append(_scan_timing_row(item))
         except _MissingScanTimingError as missing:
             logger.warning("Skipping scan without timing: %s", missing)
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=_SCAN_TIMING_COLUMNS)
 
 
 def load_pc_sam_temp_file(
@@ -291,394 +501,72 @@ def load_pc_sam_phys_file(pc_sam_txt_file: str = None, scan=None, scans=None):
     return df, scans_df
 
 
-def plot_pc_sam_phys_data(pc_sam_txt_file=None, scan=None, scans=None, **kwargs):
+def plot_pc_sam_phys_data(
+    pc_sam_txt_file: str | Path | None = None,
+    scan=None,
+    scans=None,
+    *,
+    savepath: str | Path = ".",
+    savename: str = "physiology",
+) -> None:
     """
-    Create an interactive plotting and export interface for physiological data.
+    Show one PC-SAM text export with the scans of a study.
+
+    .. deprecated:: 0.1.2
+        Use :meth:`hypermri.Study.plot_physiology`, or
+        :func:`hypermri.visualization.physiology.plot_physiology` without a
+        study. This function only translates its arguments and shows that
+        view.
+
+    Parameters
+    ----------
+    pc_sam_txt_file : str or pathlib.Path
+        PC-SAM text export, read by :func:`load_physiology`.
+    scan : MRIExperiment or vendor handler, optional
+        Single scan to mark, used when ``scans`` is None.
+    scans : iterable of MRIExperiment or vendor handlers, optional
+        Scans to mark, for example a :class:`hypermri.Study`.
+    savepath : str or pathlib.Path, optional
+        Initial folder for saved files. Default is the working directory.
+    savename : str, optional
+        Initial base name of saved files. Default is ``"physiology"``.
+
+    Raises
+    ------
+    TypeError
+        If ``pc_sam_txt_file`` is None.
+    FileNotFoundError, ValueError
+        If the text export cannot be read, see :func:`load_physiology`, or
+        the scan times cannot be read, see :func:`load_scan_timing`.
+    KeyError
+        If the single ``scan`` has no timing, see :func:`load_scan_timing`.
+    ImportError
+        If the notebook packages are missing.
+
+    Notes
+    -----
+    Emits a DeprecationWarning and displays the view in the notebook.
     """
-    import ipywidgets as widgets
-    import matplotlib.pyplot as plt
+    warnings.warn(
+        "plot_pc_sam_phys_data is deprecated; use study.plot_physiology(...) or "
+        "hypermri.visualization.physiology.plot_physiology(...).",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    if pc_sam_txt_file is None:
+        raise TypeError(
+            "plot_pc_sam_phys_data: pc_sam_txt_file is required; pass the path "
+            "of a PC-SAM text export."
+        )
     from IPython.display import display
-    from matplotlib.dates import num2date
 
-    # Load physiological and scan data.
-    df, scans_df = load_pc_sam_phys_file(
-        pc_sam_txt_file=pc_sam_txt_file, scan=scan, scans=scans
+    from hypermri.visualization.physiology import plot_physiology
+
+    has_scans = scan is not None or scans is not None
+    view = plot_physiology(
+        load_physiology(pc_sam_txt_file),
+        scan_times=load_scan_timing(scan, scans) if has_scans else None,
+        save_folder=savepath,
+        save_name=savename,
     )
-
-    if "savepath" in kwargs:
-        savepath = kwargs["savepath"]
-    else:
-        savepath = "path/to/export"
-
-    if "savename" in kwargs:
-        savename = kwargs["savename"]
-    else:
-        savename = "export_name"
-
-    # Ensure scan times are in datetime format.
-    scans_df["measurement_start_time_obj"] = pd.to_datetime(
-        scans_df["measurement_start_time_obj"]
-    )
-    scans_df["measurement_end_time_obj"] = pd.to_datetime(
-        scans_df["measurement_end_time_obj"]
-    )
-
-    # Set default display time values from scan metadata.
-    default_start = (
-        scans_df["measurement_start_time_obj"].min().strftime("%Y-%m-%d %H:%M:%S")
-    )
-    default_end = (
-        scans_df["measurement_start_time_obj"].max().strftime("%Y-%m-%d %H:%M:%S")
-    )
-
-    # --- Create Display Widgets ---
-    nucleus_w = widgets.Dropdown(
-        options=["All", "1H", "13C"], value="All", description="Nucleus:"
-    )
-    start_time_w = widgets.Text(
-        value=default_start,
-        description="Start Time:",
-        layout=widgets.Layout(width="300px"),
-    )
-    end_time_w = widgets.Text(
-        value=default_end, description="End Time:", layout=widgets.Layout(width="300px")
-    )
-    measurement_w = widgets.SelectMultiple(
-        options=list(scans_df["name"].unique()),
-        value=tuple(scans_df["name"].unique()),
-        description="Measurements:",
-        layout=widgets.Layout(width="500px", height="150px"),
-    )
-    y_min_w = widgets.FloatText(
-        value=0,
-        description="Breath Y min:",
-        layout=widgets.Layout(width="150px"),
-    )
-    y_max_w = widgets.FloatText(
-        value=100,
-        description="Breath Y max:",
-        layout=widgets.Layout(width="150px"),
-    )
-    t_min_w = widgets.FloatText(
-        value=30,
-        description="Temp Y min:",
-        layout=widgets.Layout(width="150px"),
-    )
-    t_max_w = widgets.FloatText(
-        value=40,
-        description="Temp Y max:",
-        layout=widgets.Layout(width="150px"),
-    )
-    display_mode_w = widgets.ToggleButtons(
-        options=["Breathing", "Temperature", "Both"],
-        value="Breathing",
-        description="Display:",
-    )
-
-    # --- Create Export Widgets ---
-    # Export mode: choose among exporting all (displayed), selected scans, or
-    # a selected time range.
-    export_mode_w = widgets.ToggleButtons(
-        options=["Export All", "Export Selected Scans", "Export Selected Time Range"],
-        value="Export All",
-        description="Export Mode:",
-    )
-    # When exporting a selected time range, these fields are used.
-    export_start_time_w = widgets.Text(
-        value=default_start,
-        description="Export Start:",
-        layout=widgets.Layout(width="300px"),
-    )
-    export_end_time_w = widgets.Text(
-        value=default_end,
-        description="Export End:",
-        layout=widgets.Layout(width="300px"),
-    )
-    export_path_w = widgets.Text(
-        value=savepath,
-        description="Export Folder:",
-        placeholder=savepath,
-        layout=widgets.Layout(width="300px"),
-    )
-    export_basename_w = widgets.Text(
-        value=savename,
-        description="Base Name:",
-        placeholder=savename,
-        layout=widgets.Layout(width="200px"),
-    )
-
-    export_button = widgets.Button(description="Export Data", button_style="success")
-    save_button = widgets.Button(description="Save Plot", button_style="info")
-
-    # Global variables to hold the current figure and the data to be exported.
-    current_fig = None
-    exported_data = None
-
-    # --- Main Plot Callback ---
-    def interactive_plot(
-        nucleus_filter,
-        start_time,
-        end_time,
-        selected_names,
-        y_min,
-        y_max,
-        display_mode,
-        t_min,
-        t_max,
-    ):
-        nonlocal current_fig
-        try:
-            # Parse the displayed time range.
-            t0 = pd.to_datetime(start_time)
-            t1 = pd.to_datetime(end_time)
-        except Exception as e:
-            print("Error parsing times:", e)
-            return
-
-        # Filter scans for plotting based on display time and nucleus.
-        filtered_scans = scans_df.copy()
-        if nucleus_filter != "All":
-            filtered_scans = filtered_scans[
-                filtered_scans["nucleus"].str.contains(nucleus_filter, case=False)
-            ]
-        filtered_scans = filtered_scans[
-            (filtered_scans["measurement_start_time_obj"] >= t0)
-            & (filtered_scans["measurement_start_time_obj"] <= t1)
-        ]
-        new_options = list(filtered_scans["name"].unique())
-        measurement_w.options = new_options
-        if selected_names:
-            filtered_scans = filtered_scans[filtered_scans["name"].isin(selected_names)]
-
-        fig, ax = plt.subplots(figsize=(10, 6))
-        if display_mode == "Breathing":
-            ax.plot(df["Timestamp_end"], df["Resp/m"], label="Resp/m", color="blue")
-            ax.set_ylim(y_min, y_max)
-        elif display_mode == "Temperature":
-            ax.plot(
-                df["Timestamp_end"], df["°C"], label="Temperature (°C)", color="orange"
-            )
-            ax.set_ylim(t_min, t_max)
-        elif display_mode == "Both":
-            ax.plot(df["Timestamp_end"], df["Resp/m"], label="Resp/m", color="blue")
-            ax.set_ylim(y_min, y_max)
-            ax2 = ax.twinx()
-            ax2.plot(
-                df["Timestamp_end"], df["°C"], label="Temperature (°C)", color="orange"
-            )
-            ax2.set_ylim(t_min, t_max)
-            ax2.set_ylabel("Temperature (°C)")
-        ax.set_xlim(t0, t1)
-        ax.set_xlabel("Time")
-        ax.set_ylabel("Respiration [1/min]")
-        ax.set_title("Physiological Data")
-        ax.legend(loc="upper left")
-        if display_mode == "Both":
-            ax2.legend(loc="upper right")
-        # Plot scan windows.
-        for _idx, row in filtered_scans.iterrows():
-            scan_start = row["measurement_start_time_obj"]
-            scan_end = row["measurement_end_time_obj"]
-            color = "blue" if row["nucleus"] == "13C" else "red"
-            ax.axvspan(scan_start, scan_end, color=color, alpha=0.3)
-            center = scan_start + (scan_end - scan_start) / 2
-            ypos = y_min + 0.05 * (y_max - y_min)
-            ax.text(
-                center,
-                ypos,
-                row["name"],
-                rotation=90,
-                verticalalignment="bottom",
-                horizontalalignment="center",
-                fontsize=8,
-                color="black",
-            )
-        plt.tight_layout()
-        current_fig = fig
-
-        # --- Add Drag-and-Drop for Export Time Range ---
-        # This callback is active only when the export mode is "Export Selected
-        # Time Range".
-        click_start = {"x": None}
-        # Use a mutable container to store the current range indicator.
-        range_indicator = {"span": None}
-
-        def on_press(event):
-            if event.inaxes != ax:
-                return
-            click_start["x"] = event.xdata
-
-        def on_release(event):
-            if event.inaxes != ax or click_start["x"] is None:
-                return
-            x0 = click_start["x"]
-            x1 = event.xdata
-            # Convert x-axis positions to datetime.
-            dt0 = num2date(min(x0, x1)).replace(tzinfo=None)
-            dt1 = num2date(max(x0, x1)).replace(tzinfo=None)
-            # If export mode is "Export Selected Time Range", update the export
-            # time widgets.
-            if export_mode_w.value == "Export Selected Time Range":
-                export_start_time_w.value = dt0.strftime("%Y-%m-%d %H:%M:%S")
-                export_end_time_w.value = dt1.strftime("%Y-%m-%d %H:%M:%S")
-                # Remove the old range indicator if it exists.
-                if range_indicator["span"] is not None:
-                    range_indicator["span"].remove()
-                # Draw a new range indicator and store it.
-                range_indicator["span"] = ax.axvspan(dt0, dt1, color="gray", alpha=0.2)
-                fig.canvas.draw()
-            click_start["x"] = None
-
-        # Connect the mouse event handlers.
-        fig.canvas.mpl_connect("button_press_event", on_press)
-        fig.canvas.mpl_connect("button_release_event", on_release)
-
-        plt.show()
-
-    out = widgets.interactive_output(
-        interactive_plot,
-        {
-            "nucleus_filter": nucleus_w,
-            "start_time": start_time_w,
-            "end_time": end_time_w,
-            "selected_names": measurement_w,
-            "y_min": y_min_w,
-            "y_max": y_max_w,
-            "display_mode": display_mode_w,
-            "t_min": t_min_w,
-            "t_max": t_max_w,
-        },
-    )
-
-    # --- Export Data Callback ---
-    def export_data_callback(b):
-        nonlocal exported_data
-        # --- Determine export mode and corresponding time range ---
-        if export_mode_w.value == "Export All":
-            try:
-                t0 = pd.to_datetime(start_time_w.value)
-                t1 = pd.to_datetime(end_time_w.value)
-            except Exception as e:
-                print("Error parsing display times for export:", e)
-                return
-            # Export all data within the displayed time range.
-            exported_data = df[
-                (df["Timestamp_end"] >= t0) & (df["Timestamp_end"] <= t1)
-            ].copy()
-            exported_data["scan_name"] = "no_scan"
-
-        elif export_mode_w.value == "Export Selected Scans":
-            try:
-                t0 = pd.to_datetime(start_time_w.value)
-                t1 = pd.to_datetime(end_time_w.value)
-            except Exception as e:
-                print("Error parsing display times for export:", e)
-                return
-            filtered_scans = scans_df.copy()
-            if nucleus_w.value != "All":
-                filtered_scans = filtered_scans[
-                    filtered_scans["nucleus"].str.contains(nucleus_w.value, case=False)
-                ]
-            filtered_scans = filtered_scans[
-                (filtered_scans["measurement_start_time_obj"] >= t0)
-                & (filtered_scans["measurement_start_time_obj"] <= t1)
-            ]
-            new_options = list(filtered_scans["name"].unique())
-            measurement_w.options = new_options
-            if measurement_w.value:
-                filtered_scans = filtered_scans[
-                    filtered_scans["name"].isin(measurement_w.value)
-                ]
-            export_list = []
-            if not filtered_scans.empty:
-                for _, scan_row in filtered_scans.iterrows():
-                    mask = (
-                        df["Timestamp_end"] >= scan_row["measurement_start_time_obj"]
-                    ) & (df["Timestamp_end"] <= scan_row["measurement_end_time_obj"])
-                    sub_df = df[mask].copy()
-                    sub_df["scan_name"] = scan_row["name"]
-                    export_list.append(sub_df)
-                if export_list:
-                    exported_data = (
-                        pd.concat(export_list).drop_duplicates().reset_index(drop=True)
-                    )
-                else:
-                    exported_data = df[
-                        (df["Timestamp_end"] >= t0) & (df["Timestamp_end"] <= t1)
-                    ]
-            else:
-                exported_data = df[
-                    (df["Timestamp_end"] >= t0) & (df["Timestamp_end"] <= t1)
-                ]
-
-        elif export_mode_w.value == "Export Selected Time Range":
-            try:
-                t0 = pd.to_datetime(export_start_time_w.value)
-                t1 = pd.to_datetime(export_end_time_w.value)
-            except Exception as e:
-                print("Error parsing export time range:", e)
-                return
-            exported_data = df[
-                (df["Timestamp_end"] >= t0) & (df["Timestamp_end"] <= t1)
-            ].copy()
-            # Initialize scan_name to "no_scan"
-            exported_data["scan_name"] = "no_scan"
-            # Now update rows that fall within any scan’s measurement window.
-            for _, scan_row in scans_df.iterrows():
-                mask = (
-                    exported_data["Timestamp_end"]
-                    >= scan_row["measurement_start_time_obj"]
-                ) & (
-                    exported_data["Timestamp_end"]
-                    <= scan_row["measurement_end_time_obj"]
-                )
-                exported_data.loc[mask, "scan_name"] = scan_row["name"]
-
-        # --- Save the exported data ---
-        if export_path_w.value.strip() and export_basename_w.value.strip():
-            save_dir = export_path_w.value.strip()
-            base_name = export_basename_w.value.strip()
-            if not os.path.exists(save_dir):
-                os.makedirs(save_dir)
-            export_filename = os.path.join(save_dir, f"{base_name}_physiological.csv")
-            exported_data.to_csv(export_filename, index=False)
-            print(f"Exported data saved to {export_filename}")
-        else:
-            print(
-                "Export path or base name not provided. Exported data (first 5 rows):"
-            )
-            display(exported_data.head())
-
-    export_button.on_click(export_data_callback)
-
-    # --- Save Plot Callback ---
-    def save_plot_callback(b):
-        nonlocal current_fig
-        if current_fig is not None:
-            if export_path_w.value.strip() and export_basename_w.value.strip():
-                save_dir = export_path_w.value.strip()
-                base_name = export_basename_w.value.strip()
-                if not os.path.exists(save_dir):
-                    os.makedirs(save_dir)
-                plot_filename = os.path.join(save_dir, f"{base_name}_plot.png")
-            else:
-                plot_filename = "export_plot.png"
-            current_fig.savefig(plot_filename, bbox_inches="tight")
-            print(f"Plot saved to {plot_filename}")
-        else:
-            print("No figure to save yet.")
-
-    save_button.on_click(save_plot_callback)
-
-    # --- Layout the UI ---
-    top_row = widgets.HBox([nucleus_w, start_time_w, end_time_w, display_mode_w])
-    second_row = widgets.HBox([y_min_w, y_max_w, t_min_w, t_max_w])
-    third_row = measurement_w
-
-    export_ui_row1 = widgets.HBox([export_mode_w, export_path_w, export_basename_w])
-    export_ui_row2 = widgets.HBox([export_start_time_w, export_end_time_w])
-    export_ui = widgets.VBox([export_ui_row1, export_ui_row2])
-
-    button_row = widgets.HBox([export_button, save_button])
-    ui = widgets.VBox([top_row, second_row, third_row, export_ui, button_row])
-    display(ui, out)
+    display(view)

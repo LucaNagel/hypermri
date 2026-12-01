@@ -256,6 +256,8 @@ filterwarnings = [
     "error::DeprecationWarning",
     "error::FutureWarning",
     "ignore::DeprecationWarning:nmrglue.fileio.tecmag",
+    # ipympl calls the widget constructor of its own toolbar incorrectly.
+    "ignore:Passing unrecognized arguments to super.Toolbar:DeprecationWarning",
     "ignore::PendingDeprecationWarning",
     "ignore::UserWarning:matplotlib.*",
     "ignore::UserWarning:nmrglue.*",

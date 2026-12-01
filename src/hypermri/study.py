@@ -4,9 +4,10 @@ Metadata/loading behavior is unchanged; styled display imports IPython on use.
 """
 
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -24,9 +25,17 @@ from hypermri.sequences.base_anatomy import BaseAnatomy
 from hypermri.vendors._jcamp import _open_jcamp_text
 
 from .mixins import StandardizedPathMixin
+from .utils.io.loaders import (
+    find_pc_sam_exports,
+    load_physiology,
+    load_scan_timing,
+)
 from .utils.system.logging import LOG_MODES as LOG_MODES
 from .utils.system.logging import init_default_logger, set_hypermri_log_level
 from .vendors import detect_vendor, get_vendor_registry
+
+if TYPE_CHECKING:
+    from .visualization.physiology import PhysiologyView
 
 logger = init_default_logger(__name__)
 
@@ -240,6 +249,8 @@ class Study(Mapping, StandardizedPathMixin):
     completeness. Summary outcomes are refreshed by :meth:`display`.
     Auto-fitting runs eagerly after loading, before display, through fit_maps.
     Per-scan fit errors preserve loaded scans; interrupts propagate immediately.
+    Breathing rate and temperature recorded with PC-SAM are read on first use
+    of :attr:`physiology` or :meth:`plot_physiology`, never on construction.
 
     Examples
     --------
@@ -359,6 +370,7 @@ class Study(Mapping, StandardizedPathMixin):
         self.path = path
 
         self.load_errors: dict[str, Exception] = {}
+        self._physiology: pd.DataFrame | None = None
         self.__scans = self._read_in_measurements(
             load_data=load_mode,
             smart_load=smart_load,
@@ -528,6 +540,141 @@ class Study(Mapping, StandardizedPathMixin):
             "total_voxels",
         ]
         return pd.DataFrame(rows, columns=columns, dtype=object)
+
+    def load_physiology(
+        self, path: str | Path | Iterable[str | Path] | None = None
+    ) -> pd.DataFrame:
+        """
+        Load breathing rate and temperature from PC-SAM text exports.
+
+        PC-SAM raw trends (``.trd``) cannot be read. Open the trend in
+        PC-SAM's trend map and export it as text (``.txt``) first.
+
+        Parameters
+        ----------
+        path : str, pathlib.Path or iterable of these, optional
+            One text export, a list of them, or a folder with exports. None
+            (default) searches the study folder and its direct subfolders.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Samples of all recordings in time order, with the columns
+            ``Timestamp`` (naive local time of the PC-SAM computer),
+            ``Resp/m`` (breaths per minute), ``°C``, ``Source File`` and the
+            other exported channels. See
+            :func:`hypermri.utils.io.loaders.load_physiology`.
+
+        Raises
+        ------
+        FileNotFoundError
+            If there is no PC-SAM text export. The message explains how to
+            export one.
+        ValueError
+            If a file is not a readable PC-SAM text export.
+
+        Notes
+        -----
+        Reads the files on every call. The result replaces
+        :attr:`physiology`; if loading fails, the earlier data is kept. The
+        files are not modified.
+
+        Examples
+        --------
+        >>> study.load_physiology()  # doctest: +SKIP
+        >>> study.load_physiology("/data/monitoring/Trend3.txt")  # doctest: +SKIP
+        """
+        self._physiology = load_physiology(self.path if path is None else path)
+        return self._physiology
+
+    @property
+    def physiology(self) -> pd.DataFrame | None:
+        """
+        Breathing rate and temperature of the study, or None without an export.
+
+        Returns
+        -------
+        pandas.DataFrame or None
+            Data of the last :meth:`load_physiology` call. Without such a
+            call, the first access searches the study folder and its direct
+            subfolders for PC-SAM text exports and loads them. None means
+            that none was found; the next access searches again, so an
+            export added meanwhile is found.
+
+        Raises
+        ------
+        ValueError
+            If an export that was found cannot be read.
+
+        Notes
+        -----
+        The loaded table is kept and returned without a copy, so changing it
+        changes the study's data.
+        """
+        if self._physiology is None and find_pc_sam_exports(self.path):
+            self.load_physiology()
+        return self._physiology
+
+    def plot_physiology(
+        self,
+        *,
+        save_folder: str | Path = ".",
+        save_name: str = "physiology",
+    ) -> "PhysiologyView":
+        """
+        Show breathing rate and temperature with the scans of the study.
+
+        The view calculates the minimum, maximum, mean, median and standard
+        deviation for the shown time range and for every selected scan.
+
+        Parameters
+        ----------
+        save_folder : str or pathlib.Path, optional
+            Initial folder for exported tables and plots. Default is the
+            working directory.
+        save_name : str, optional
+            Initial base name of the exported files. Default is
+            ``"physiology"``.
+
+        Returns
+        -------
+        hypermri.visualization.physiology.PhysiologyView
+            The notebook view, which Jupyter shows as the last expression of
+            a cell. Its ``statistics`` attribute holds the values as a table.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the study has no :attr:`physiology` data and no PC-SAM text
+            export is found.
+        ValueError
+            If an export or the timing of a scan cannot be read.
+        ImportError
+            If the notebook packages are missing.
+
+        Notes
+        -----
+        Uses :attr:`physiology`, so a file chosen with
+        :meth:`load_physiology` is shown. Scans without timing, such as
+        non-Bruker scans, are left out with a logged warning. Scans are
+        placed by the scanner clock and samples by the PC-SAM clock; the two
+        are not aligned. Saving a file needs a click on its button.
+
+        Examples
+        --------
+        >>> study.plot_physiology()  # doctest: +SKIP
+        """
+        from .visualization.physiology import plot_physiology
+
+        data = self.physiology
+        if data is None:
+            data = self.load_physiology()  # raises and explains the export
+        return plot_physiology(
+            data,
+            scan_times=load_scan_timing(scans=self),
+            save_folder=save_folder,
+            save_name=save_name,
+        )
 
     @property
     def dataframe(self):
