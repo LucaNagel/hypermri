@@ -6,6 +6,9 @@ name: Publish to PyPI
     tags:
       - "v*.*.*"
       - "!v*.*.*rc*"
+  # release.yml starts this workflow on the tag it creates. A run started on
+  # a branch stops at the tag validation of the build job.
+  workflow_dispatch:
 
 jobs:
   build:
@@ -154,3 +157,39 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    name: Create the GitHub release
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      # Create the release; read the pull request that merged the tagged commit.
+      contents: write
+      pull-requests: read
+
+    steps:
+      - name: Create the release from the merged pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG already exists."
+            exit 0
+          fi
+          version="${TAG#v}"
+          body="$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.base.ref == "main")][0].body // ""')"
+          {
+            echo "Install with \`pip install hypermri==$version\`."
+            echo
+            printf '%s\n' "$body" | grep -v 'Generated with \[Claude Code\]' || true
+          } > notes.md
+          if [ -n "$body" ]; then
+            gh release create "$TAG" --verify-tag \
+              --title "HyperMRI $version" --notes-file notes.md
+          else
+            gh release create "$TAG" --verify-tag \
+              --title "HyperMRI $version" --generate-notes
+          fi

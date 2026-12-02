@@ -228,16 +228,29 @@ Final PyPI release
 ------------------
 
 If the TestPyPI installation and scientific smoke checks pass, disable
-TestPyPI publishing, set ``ENABLE_PYPI_PUBLISHING=true``, then create and push
-the final tag:
+TestPyPI publishing and set ``ENABLE_PYPI_PUBLISHING=true``. Raise
+``release_target`` in ``.github/release-readiness.json`` on ``develop`` and
+merge ``develop`` into ``main`` through a pull request with a merge commit.
+
+When that merge changes ``release-readiness.json``, the workflow
+``release.yml`` (*Tag release*) tags the merge commit with
+``v<release_target>`` and starts the PyPI workflow on that tag. If the tag
+already exists, it does nothing. The PyPI workflow builds and tests the
+package, waits for the approval of the ``pypi`` environment, uploads the
+package and then creates the GitHub release. The release text is the
+description of the pull request that merged the tagged commit; without one,
+GitHub writes the notes from the merged changes. Edit the release on GitHub
+afterwards if needed.
+
+A tag pushed by hand starts the same PyPI workflow:
 
 .. code-block:: bash
 
    git tag v0.1.2
    git push origin v0.1.2
 
-The final tag triggers the PyPI workflow. Pre-release tags such as
-``v0.1.0rc1`` are intentionally routed only to TestPyPI.
+Pre-release tags such as ``v0.1.0rc1`` are never created automatically and
+are intentionally routed only to TestPyPI.
 
 Distribution contents
 ---------------------

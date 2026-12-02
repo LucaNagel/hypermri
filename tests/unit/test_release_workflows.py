@@ -203,3 +203,40 @@ def test_source_installation_workflow_requires_all_supported_platforms():
     assert all(set(row) == {"os", "python-version"} for row in rows)
     assert job["runs-on"] == "${{ matrix.os }}"
     assert "continue-on-error" not in job
+
+
+def test_raising_release_target_on_main_tags_and_starts_publishing():
+    workflow = _load_workflow("release.yml")
+    push = workflow["on"]["push"]
+    job = workflow["jobs"]["tag"]
+    script = job["steps"][-1]["run"]
+
+    assert push == {
+        "branches": ["main"],
+        "paths": [".github/release-readiness.json"],
+    }
+    assert job["permissions"] == {"contents": "write", "actions": "write"}
+    assert "release_target" in job["steps"][1]["run"]
+    # An existing tag ends the run before anything is created.
+    assert script.index("git ls-remote") < script.index("git/refs")
+    assert 'sha="$GITHUB_SHA"' in script
+    assert 'gh workflow run publish.yml --ref "$TAG"' in script
+
+
+def test_publish_runs_on_dispatch_and_creates_release_after_upload():
+    workflow = _load_workflow("publish.yml")
+    jobs = workflow["jobs"]
+    release = jobs["github-release"]
+    script = release["steps"][0]["run"]
+
+    assert "workflow_dispatch" in workflow["on"]
+    assert release["needs"] == "publish"
+    assert release["permissions"] == {"contents": "write", "pull-requests": "read"}
+    assert "--verify-tag" in script
+    assert 'gh release view "$TAG"' in script
+    # The other jobs keep read-only access.
+    assert all(
+        job.get("permissions", {}).get("contents") == "read"
+        for name, job in jobs.items()
+        if name not in {"github-release", "publish"}
+    )
