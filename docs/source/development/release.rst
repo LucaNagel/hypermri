@@ -60,7 +60,7 @@ Before exporting or publishing a release:
    dataset. Record the dataset citation, license, checksum, and privacy review.
 9. Obtain Luca Nagel's explicit code, scientific, privacy, public-snapshot, and
    publication approval. He is the sole release approver for ``0.1.0rc1``,
-   ``0.1.0`` and ``0.1.1``.
+   ``0.1.0``, ``0.1.1`` and ``0.1.2``.
 10. Record these decisions in ``.github/release-readiness.json``. Run
     ``python scripts/check_release_readiness.py --allow-pending`` to verify that
     recorded decisions are internally consistent. The four approval fields
@@ -166,7 +166,7 @@ Run these checks in the public snapshot:
    python -m build
    python -m twine check dist/*
    python scripts/validate_release_artifacts.py \
-     --channel pypi --tag v0.1.1 --ref-type tag --dist-dir dist
+     --channel pypi --tag v0.1.2 --ref-type tag --dist-dir dist
    python -m pip install dist/*.whl
    python -m pip check
    python -c "import hypermri; print(hypermri.__version__)"
@@ -233,8 +233,8 @@ the final tag:
 
 .. code-block:: bash
 
-   git tag v0.1.1
-   git push origin v0.1.1
+   git tag v0.1.2
+   git push origin v0.1.2
 
 The final tag triggers the PyPI workflow. Pre-release tags such as
 ``v0.1.0rc1`` are intentionally routed only to TestPyPI.
