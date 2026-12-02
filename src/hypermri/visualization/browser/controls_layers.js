@@ -16,7 +16,7 @@ function layerControls(v) {
       const slice = layerSliceSlider(v, "layers", anatomy.slice_count, settings.slice, anatomy.slice_index, (value) =>
         v.model.get("_controls").anatomy?.slice === value ? null : { anatomy: { slice: value } },
       );
-      if (!v.model.get("_anatomy_slices")) {
+      if (!v.model.get("_saved_choices")?.anatomy) {
         for (const input of slice.querySelectorAll("input, button")) needsPython(v, input);
       }
       items.push(labelled(`anatomy ${anatomy.slice_dim}`, slice));

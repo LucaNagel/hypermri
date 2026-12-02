@@ -1,0 +1,56 @@
+"""Tests of the documentation snapshot script."""
+
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "build_docs_snapshots.py"
+
+
+@pytest.fixture
+def snapshots():
+    spec = importlib.util.spec_from_file_location("build_docs_snapshots", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_saved_views_leave_out_the_animal_name_and_id(snapshots, tmp_path):
+    saved = {}
+
+    def make_view(study):
+        view = SimpleNamespace(
+            _parameters=[
+                {"name": "subject_name", "value": "animal"},
+                {"name": "subject_id", "value": "animal"},
+                {"name": "flipangle_deg", "value": "4"},
+            ]
+        )
+        view.to_html = lambda path, plotly_js: saved.update(
+            {path.name: [row["name"] for row in view._parameters]}
+        )
+        return view
+
+    snapshots._write_views(None, {"scan": make_view}, tmp_path / "views")
+
+    assert saved == {"scan.html": ["flipangle_deg"]}
+
+
+def test_parameter_table_of_a_real_view_is_filtered(snapshots):
+    import numpy as np
+    import xarray as xr
+
+    from hypermri.visualization.scan_view import plot_scan
+
+    image = xr.DataArray(np.ones((4, 4)), dims=("read_idx", "phase_idx"))
+    view = plot_scan(image)
+    view._parameters = [
+        {"name": "subject_id", "value": "animal"},
+        {"name": "flipangle_deg", "value": "4"},
+    ]
+
+    snapshots.remove_identifiers(view)
+
+    assert [row["name"] for row in view._parameters] == ["flipangle_deg"]

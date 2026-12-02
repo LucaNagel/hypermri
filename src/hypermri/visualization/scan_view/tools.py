@@ -20,8 +20,11 @@ from hypermri.visualization.curve_fit_tool import (
     curve_fit_curves,
     curve_fit_settings,
     curve_fit_summary,
+    curve_fit_table,
     curve_model,
+    curve_test_fit_summary,
     run_curve_fit,
+    run_curve_test_fit,
     set_curve_fit_option,
     voxel_parameters,
 )
@@ -181,7 +184,6 @@ class _Tools:
             if first_overlay:
                 # Shown only when the overlay is switched on.
                 overlay.visible = False
-                overlay.alpha = 1.0
         self._fit_tool_state.message = (
             f"Stored fit {name} shown as overlay {FIT_OVERLAY_NAME!r}; "
             "'Lines from fit' takes its lines and start values."
@@ -349,12 +351,9 @@ class _Tools:
             self.state.spatial.coordinate_mode,
             geometry_reference=self._data,
         )
-        first_overlay = not self._overlays
         self._overlays = {**self._overlays, **overlays}
         self._overlay_cache = None
         overlay = self.state.overlay
-        if first_overlay:
-            overlay.alpha = 1.0
         overlay.active_variable = f"{name}_{variable}"
         overlay.visible = True
         _follow_map(overlay)
@@ -405,34 +404,98 @@ class _Tools:
             )
         elif action == "run":
             self._run_curve_fit()
+        elif action == "test":
+            self._run_curve_test_fit()
         elif action == "save":
             self._save_fit_from_browser(content, "curve", self._curve_fit_state)
         else:
             raise ValueError(f"ScanView: unknown curve-fit action {action!r}.")
 
-    def _run_curve_fit(self) -> None:
-        """Fit the model of the curve axis in all voxels and show the maps."""
+    def _required_curve_model(self) -> CurveModel:
+        """Return the curve-fit model of the shown curve axis or raise."""
         model = self._shown_curve_model()
         if model is None:
             raise ValueError(
                 "Curve fit: choose b-values, echoes or inversion times as curve axis."
             )
+        return model
+
+    def _run_curve_fit(self) -> None:
+        """Fit the model of the curve axis in all voxels and show the maps.
+
+        The map is then shown alone in its value range: overlay opacity 1,
+        map opacity 0 above an anatomy, colour limits at the smallest and
+        largest fitted value. The user may change all three afterwards.
+        """
+        model = self._required_curve_model()
         result = run_curve_fit(self._data, model, self._curve_fit_state)
         self._curve_fit = (model, result)
+        self._curve_test_fit = None
         self._curve_fit_state.message = curve_fit_summary(model, result)
+        self.state.overlay.alpha = 1.0
+        self.state.overlay.range_mode = "Min/Max"
+        if self._anatomy_data() is not None:
+            self.state.anatomy.opacity = 0.0
         self._show_result_maps(CURVE_FIT_OVERLAY_NAME, result, model.result_variable)
+
+    def _run_curve_test_fit(self) -> None:
+        """Fit the model in the selected voxel only and show its curve and values."""
+        model = self._required_curve_model()
+        indices = self.state.spatial.slice_indices
+        result = run_curve_test_fit(self._data, model, self._curve_fit_state, indices)
+        self._curve_test_fit = (model, self._curve_voxel(model), result)
+        self._curve_fit_state.message = curve_test_fit_summary(model, result)
+        self._update_fit_curves(force=True)
+
+    def _curve_voxel(self, model: CurveModel) -> dict[str, int]:
+        """Return the selected voxel: its index along every non-curve dimension."""
+        indices = self.state.spatial.slice_indices
+        return {
+            dim: int(indices.get(dim, 0)) for dim in self._data.dims if dim != model.dim
+        }
+
+    def _selected_curve_fit(
+        self,
+    ) -> tuple[CurveModel, xr.Dataset, dict[str, int], bool] | None:
+        """Return the curve fit that answers for the selected voxel, or None.
+
+        A test fit of the selected voxel comes first, then the fit of all
+        voxels. Returns (model, result, voxel indices in the result, whether
+        it is a test fit); None when no fit belongs to the shown curve axis.
+        """
+        if self._variable is not None:
+            return None
+        if self._curve_test_fit is not None:
+            model, voxel, result = self._curve_test_fit
+            if model.dim == self._curve_dim and voxel == self._curve_voxel(model):
+                return model, result, {}, True
+        if self._curve_fit is not None:
+            model, result = self._curve_fit
+            if model.dim == self._curve_dim:
+                return model, result, self.state.spatial.slice_indices, False
+        return None
 
     def _curve_fit_curves(self) -> list[dict[str, Any]]:
         """Return fit curve and residual of the selected voxel for the curve panel."""
-        if self._curve_fit is None:
+        selected = self._selected_curve_fit()
+        if selected is None:
             return []
-        model, result = self._curve_fit
-        if model.dim != self._curve_dim or self._variable is not None:
-            return []
+        model, result, indices, _ = selected
         selection = self._selection_from_state(n_curve=max(self._curve_x.size, 1))
         measured = self._plane_curves[selection["row"], selection["column"]]
-        parameters = voxel_parameters(result, self.state.spatial.slice_indices)
+        parameters = voxel_parameters(result, indices)
         return curve_fit_curves(model, parameters, self._curve_x, measured, self.state)
+
+    def _update_curve_fit_table(self) -> None:
+        """Send the curve-fit values of the selected voxel to the browser."""
+        selected = self._selected_curve_fit()
+        if selected is None:
+            self._curve_fit_table = {}
+            return
+        model, result, indices, test_fit = selected
+        self._curve_fit_table = curve_fit_table(
+            model, result, indices, test_fit=test_fit
+        )
 
     # ── signal-decay tool ──────────────────────────────────────────────
 

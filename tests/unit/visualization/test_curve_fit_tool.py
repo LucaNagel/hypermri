@@ -19,9 +19,12 @@ from hypermri.visualization.curve_fit_tool import (
     curve_fit_curves,
     curve_fit_settings,
     curve_fit_summary,
+    curve_fit_table,
     curve_model,
+    curve_test_fit_summary,
     model_signal,
     run_curve_fit,
+    run_curve_test_fit,
     set_curve_fit_option,
     voxel_parameters,
 )
@@ -170,6 +173,60 @@ def test_voxel_parameters_summary_and_settings():
     assert settings["offered"] and settings["model"] == "adc"
     assert curve_fit_settings(CurveFitState(), None) == {
         "fit_baseline": False,
+        "maximum_t2_ms": 5000.0,
         "message": "",
         "offered": False,
     }
+
+
+def _t2_signal(t2_ms):
+    return _signal(
+        "echo_idx",
+        [0.01, 0.02, 0.04, 0.08],
+        "s",
+        lambda t, s: s * np.exp(-t / (t2_ms / 1000.0)),
+    )
+
+
+def test_maximum_t2_bounds_the_fit_and_is_validated():
+    data = _t2_signal(400.0)
+    model = curve_model(data, "echo_idx")
+    state = CurveFitState()
+    set_curve_fit_option(state, "maximum_t2_ms", 100.0)
+    assert state.maximum_t2_ms == 100.0
+    result = run_curve_fit(data, model, state, execution=SERIAL)
+    np.testing.assert_allclose(result["t2"].values, 100.0, rtol=1e-6)
+    assert "6 at the upper bound 100 ms" in curve_fit_summary(model, result)
+    for value in (0.0, -1.0, np.nan, np.inf):
+        with pytest.raises(ValueError, match="max T2"):
+            set_curve_fit_option(state, "maximum_t2_ms", value)
+
+
+def test_test_fit_matches_the_full_fit_in_its_voxel():
+    data = _t2_signal(40.0)
+    model = curve_model(data, "echo_idx")
+    full = run_curve_fit(data, model, CurveFitState(), execution=SERIAL)
+    test = run_curve_test_fit(data, model, CurveFitState(), {"y": 1, "x": 2})
+    assert test["t2"].shape == (1, 1)
+    np.testing.assert_allclose(
+        test["t2"].values[0, 0], full["t2"].values[1, 2], rtol=1e-9
+    )
+    summary = curve_test_fit_summary(model, test)
+    assert summary.startswith("Test fit") and "40" in summary
+    assert "upper bound" not in summary
+
+
+def test_result_table_marks_the_upper_t2_bound():
+    data = _t2_signal(400.0)
+    model = curve_model(data, "echo_idx")
+    state = CurveFitState(maximum_t2_ms=100.0)
+    test = run_curve_test_fit(data, model, state, {"y": 0, "x": 0})
+    assert "raise max T2" in curve_test_fit_summary(model, test)
+    table = curve_fit_table(model, test, {}, test_fit=True)
+    assert [c["name"] for c in table["columns"]] == ["t2", "s0", "rss_t2"]
+    assert table["row"]["label"] == "test fit"
+    assert table["row"]["status"][:2] == ["at_upper_bound", "estimated"]
+    np.testing.assert_allclose(table["row"]["values"][0], 100.0, rtol=1e-6)
+    good = run_curve_fit(_t2_signal(40.0), model, CurveFitState(), execution=SERIAL)
+    row = curve_fit_table(model, good, {"y": 1, "x": 1})["row"]
+    assert row["label"] == "map" and row["status"][0] == "estimated"

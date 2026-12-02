@@ -36,9 +36,10 @@ OVERLAY_RANGE_MODES = ("Percentage", "Min/Max")
 # As in plot: "Min/Max" returns to the full range when the shown values
 # change (complex part, line broadening); "Absolute" keeps its limits.
 MAP_RANGE_MODES = ("Percentage", "Min/Max", "Absolute")
-# Smoothing of the CSI map: none, or Plotly's "fast" or "best" heatmap
-# smoothing (``state.spatial.interpolation`` and ``zsmooth_mode`` in plot).
-MAP_SMOOTHING_OPTIONS = ("off", "fast", "best")
+# Smoothing of the CSI map and the overlay: none, Plotly's "fast" or "best"
+# heatmap smoothing, or cubic interpolation in the browser (the map's is
+# ``state.spatial.interpolation`` and ``zsmooth_mode``).
+MAP_SMOOTHING_OPTIONS = ("off", "fast", "best", "cubic")
 # Display switches of the map, as the checkboxes of plot: name -> (state
 # section, field). Each only redraws, except the scalebar (Python computes it).
 _DISPLAY_SWITCHES = {

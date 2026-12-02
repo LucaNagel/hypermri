@@ -19,6 +19,7 @@ import xarray as xr
 
 from hypermri.analysis.spectroscopy import (
     calculate_auc_ratio,
+    compute_phase_aligned_data,
     invert_rice_mean,
     plot_auc_ratio,
     rice_mean,
@@ -247,3 +248,170 @@ def test_plot_auc_ratio_draws_two_panels():
     import matplotlib.pyplot as plt
 
     plt.close(figure)
+
+
+def test_phase_alignment_separates_interleaved_metabolites():
+    rng = np.random.default_rng(10)
+    pyruvate = _series(_curve(20.0, 6.0, 8.0), rng, sigma=0.0)
+    # Opposite phases: one common phase would cancel signal.
+    lactate = -0.5 * pyruvate
+    values = np.empty((2 * FRAME_COUNT, *GRID), dtype=np.complex64)
+    values[0::2], values[1::2] = pyruvate.values, lactate.values
+    data = xr.DataArray(
+        values,
+        dims=("repetition_idx", "read_idx", "phase_idx"),
+        coords={"time": ("repetition_idx", np.arange(2.0 * FRAME_COUNT))},
+        attrs={"units": "a.u."},
+    ).transpose("read_idx", "repetition_idx", "phase_idx")
+    original = data.copy(deep=True)
+
+    result = compute_phase_aligned_data(data, n_interleaved=2)
+    aligned = result["aligned_data"]
+
+    xr.testing.assert_identical(data, original)
+    assert aligned.dims == data.dims
+    assert aligned.dtype == np.complex64
+    assert aligned.attrs == {
+        "units": "a.u.",
+        "phase_alignment": "time_integral",
+        "phase_alignment_dim": "repetition_idx",
+        "phase_alignment_n_interleaved": 2,
+    }
+    xr.testing.assert_equal(aligned["time"], data["time"])
+    # complex64 rounding of signals up to 8.
+    np.testing.assert_allclose(aligned.real, abs(data), atol=5e-6)
+    np.testing.assert_allclose(aligned.imag, 0.0, atol=5e-6)
+    common = compute_phase_aligned_data(data)["aligned_data"]
+    assert float(common.isel(repetition_idx=slice(1, None, 2)).real.min()) < -1.0
+
+
+def test_phase_alignment_is_the_auc_ratio_curve_and_repeatable():
+    rng = np.random.default_rng(11)
+    pyruvate = _series(_curve(20.0, 6.0, 8.0), rng)
+    lactate = _series(_curve(24.0, 12.0, 0.8), rng)
+    aligned = [
+        compute_phase_aligned_data(data)["aligned_data"] for data in (pyruvate, lactate)
+    ]
+    result = calculate_auc_ratio(pyruvate, lactate, _mask(), 1.0)
+    for index, data in enumerate(aligned):
+        np.testing.assert_allclose(
+            result["signal_curve"].values[index],
+            data.real.mean(("read_idx", "phase_idx")).values,
+            atol=1e-12,
+        )
+        again = compute_phase_aligned_data(data)
+        xr.testing.assert_allclose(again["aligned_data"], data)
+        np.testing.assert_allclose(again["phase_rad"], 0.0, atol=1e-12)
+    # Already aligned data give the same areas, so the correction stays valid.
+    xr.testing.assert_allclose(calculate_auc_ratio(*aligned, _mask(), 1.0), result)
+
+
+def test_phase_alignment_keeps_documented_bias_in_noise():
+    rng = np.random.default_rng(12)
+    shape = (FRAME_COUNT, 100, 100)
+    noise = xr.DataArray(
+        rng.normal(size=shape) + 1j * rng.normal(size=shape),
+        dims=("repetition_idx", "read_idx", "phase_idx"),
+    )
+    aligned = compute_phase_aligned_data(noise)["aligned_data"]
+    # The Rayleigh mean over 10000 voxels has a relative standard error of 0.5 %.
+    expected = np.sqrt(np.pi / (2.0 * FRAME_COUNT))
+    assert float(aligned.real.mean()) == pytest.approx(expected, rel=0.02)
+
+
+def test_phase_alignment_shows_phase_drift_in_imaginary_part():
+    drift_rad = np.deg2rad([-30.0, 0.0, 30.0])
+    data = xr.DataArray(2.0 * np.exp(1j * (0.7 + drift_rad)), dims="repetition_idx")
+    result = compute_phase_aligned_data(data)
+    aligned = result["aligned_data"]
+    assert result["phase_rad"].dims == ()
+    assert float(result["phase_rad"]) == pytest.approx(0.7)
+    np.testing.assert_allclose(aligned.real, 2.0 * np.cos(drift_rad))
+    np.testing.assert_allclose(aligned.imag, 2.0 * np.sin(drift_rad), atol=1e-12)
+
+
+def test_phase_alignment_handles_non_finite_and_zero_voxels():
+    values = np.full((3, 3), 1j)
+    values[0, 1] = np.nan
+    values[0, 2] = np.inf
+    data = xr.DataArray(values, dims=("repetition_idx", "read_idx"))
+    result = compute_phase_aligned_data(data)
+    aligned = result["aligned_data"].values
+    np.testing.assert_allclose(result["phase_rad"], np.pi / 2.0)
+    np.testing.assert_allclose(aligned[:, 0], 1.0, atol=1e-12)
+    np.testing.assert_allclose(aligned[1:, 1:], 1.0, atol=1e-12)
+    assert not np.isfinite(aligned[0, 1:]).any()
+    zeros = xr.zeros_like(data)
+    zero_result = compute_phase_aligned_data(zeros)
+    xr.testing.assert_equal(zero_result["aligned_data"], zeros)
+    np.testing.assert_array_equal(zero_result["phase_rad"], 0.0)
+
+
+def test_phase_alignment_returns_the_phase_per_voxel_and_metabolite():
+    rng = np.random.default_rng(13)
+    true_phase_rad = rng.uniform(-3.0, 3.0, (2, *GRID))
+    curve = _curve(20.0, 6.0, 8.0)[:, None, None]
+    values = np.empty((2 * FRAME_COUNT, *GRID), dtype=complex)
+    for index in range(2):
+        values[index::2] = curve * np.exp(1j * true_phase_rad[index])
+    grid_dims = ("read_idx", "phase_idx")
+    data = xr.DataArray(
+        values,
+        dims=("repetition_idx", *grid_dims),
+        coords={
+            "time": ("repetition_idx", np.arange(2.0 * FRAME_COUNT)),
+            # Scanner positions and one coordinate that also varies over time.
+            "x": (grid_dims, rng.normal(size=GRID), {"units": "mm"}),
+            "shift": (("repetition_idx", "read_idx"), np.ones((120, 10))),
+        },
+    ).transpose("read_idx", "repetition_idx", "phase_idx")
+
+    result = compute_phase_aligned_data(data, n_interleaved=2)
+    phase_rad = result["phase_rad"]
+
+    assert phase_rad.dims == ("metabolite_idx", *grid_dims)
+    assert phase_rad["metabolite_idx"].values.tolist() == [0, 1]
+    assert phase_rad.attrs["units"] == "rad"
+    assert "time" not in phase_rad.coords and "shift" not in phase_rad.coords
+    xr.testing.assert_identical(result["x"].variable, data["x"].variable)
+    assert {"time", "shift"} <= set(result["aligned_data"].coords)
+    np.testing.assert_allclose(phase_rad, true_phase_rad, atol=1e-12)
+    # The stored phases restore the input.
+    for index in range(2):
+        frames = {"repetition_idx": slice(index, None, 2)}
+        restored = result["aligned_data"].isel(frames) * np.exp(
+            1j * phase_rad.sel(metabolite_idx=index, drop=True)
+        )
+        np.testing.assert_allclose(
+            restored.transpose(*data.dims), data.isel(frames), atol=1e-12
+        )
+
+    # Data split by metabolite before the call give the same phases.
+    split = xr.concat(
+        [
+            data.isel(repetition_idx=slice(index, None, 2)).drop_vars("time")
+            for index in range(2)
+        ],
+        dim="metabolite_idx",
+    ).assign_coords(metabolite_idx=[0, 1])
+    split_phase_rad = compute_phase_aligned_data(split)["phase_rad"]
+    np.testing.assert_allclose(
+        split_phase_rad.transpose(*phase_rad.dims), phase_rad, atol=1e-12
+    )
+    for already_split in (split, split.isel(metabolite_idx=0)):
+        with pytest.raises(ValueError, match="use n_interleaved=1"):
+            compute_phase_aligned_data(already_split, n_interleaved=2)
+
+
+def test_phase_alignment_rejects_invalid_inputs():
+    data = xr.DataArray(np.ones(4, dtype=complex), dims="repetition_idx")
+    with pytest.raises(TypeError, match="complex"):
+        compute_phase_aligned_data(abs(data))
+    with pytest.raises(ValueError, match="time_idx"):
+        compute_phase_aligned_data(data, time_dim="time_idx")
+    for n_interleaved in (0, 5):
+        with pytest.raises(ValueError, match="between 1 and the 4 frames"):
+            compute_phase_aligned_data(data, n_interleaved=n_interleaved)
+    for n_interleaved in (True, 2.0):
+        with pytest.raises(TypeError, match="integer"):
+            compute_phase_aligned_data(data, n_interleaved=n_interleaved)

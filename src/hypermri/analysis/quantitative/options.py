@@ -142,6 +142,10 @@ class T2FitOptions:
     signal_threshold : float or None, optional
         Include finite magnitudes strictly above this threshold in input signal
         units. None uses the model default 1e-5. Must be finite and nonnegative.
+    maximum_t2_ms : float or None, optional
+        Upper bound of the fitted T2 in ms, finite and positive. None uses the
+        model default 5000 ms. A smaller bound suits samples with short T2;
+        voxels at the bound decay more slowly than the bound allows.
     dynamic_dim : str or None, optional
         Echo dimension with a one-dimensional coordinate in seconds. None uses
         ``"echo_idx"``. Scan fitting requires that standard dimension.
@@ -153,16 +157,17 @@ class T2FitOptions:
     Frozen settings; construction reads no data and creates no cache. Validation
     occurs before fitting. The approved model uses unweighted nonlinear least
     squares in magnitude signal space, no offset, all echoes, at least three
-    valid echoes, S0 >= 0 and 0 < T2 <= 5 s. S0 has no finite upper bound.
-    The map is ms (maximum 5000 ms); internal time is seconds. No uncertainty
-    is calculated. The T2 upper bound is fixed by the numerical model.
+    valid echoes, S0 >= 0 and 0 < T2 <= ``maximum_t2_ms``. S0 has no finite
+    upper bound. The map is ms; internal time is seconds. No uncertainty is
+    calculated.
 
     Examples
     --------
-    >>> options = T2FitOptions(signal_threshold=1e-5)
+    >>> options = T2FitOptions(signal_threshold=1e-5, maximum_t2_ms=500.0)
     """
 
     signal_threshold: float | None = None
+    maximum_t2_ms: float | None = None
     dynamic_dim: str | None = None
     execution: ExecutionConfig | None = None
 

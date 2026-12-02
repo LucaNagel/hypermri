@@ -301,6 +301,7 @@ class _Rendering:
             "row_indices": self._block_indices[row_dim].tolist(),
             "column_indices": self._block_indices[column_dim].tolist(),
             "curve_dim": self._curve_dim,
+            "curve_is_spectrum": self._curve_dim == SPECTRAL_DIM,
             "spectroscopic": self._spectroscopic,
             "curve_x": self._curve_x.tolist(),
             "curve_label": "" if image_only else payload.spectral_label or "",

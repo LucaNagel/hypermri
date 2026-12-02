@@ -22,7 +22,7 @@ _EXPORTS = {
     ".peaks": "find_npeaks find_npeaks_nd",
     ".kinetics": (
         "AUC_RATIO_METHODS calculate_auc_ratio calculate_pyruvate_to_lactate_auc "
-        "invert_rice_mean plot_auc_ratio rice_mean "
+        "compute_phase_aligned_data invert_rice_mean plot_auc_ratio rice_mean "
     ),
     ".frequency": (
         "freq_to_index get_bw_from_freq_axis get_freq_axis freq_hz_to_ppm freq_ppm_to_hz center_freq_axis "

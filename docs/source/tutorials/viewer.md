@@ -131,7 +131,8 @@ or time course get a row of their own below the images) and all views one
 below the other. To choose the rows yourself, pass one list of rows:
 `plot_side_by_side([[study[8], study[3]], [csi]])`.
 The menu "under" of a view lays it under another view while they are shown,
-for example an anatomy under the CSI map; "none" shows both again. The slider
+for example an anatomy under the CSI map; "none" shows both again.
+Masks drawn meanwhile also reach the hidden image. The slider
 "anatomy" above the upper view then chooses the slice of the anatomy below,
 also for a CSI with a single slice; "follow map" lets it follow the map again.
 

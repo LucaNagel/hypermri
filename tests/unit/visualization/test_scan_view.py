@@ -21,7 +21,11 @@ from hypermri.visualization.render_data import (
     apply_display_defaults,
     curve_range_mean,
 )
-from hypermri.visualization.state import PlotState
+from hypermri.visualization.state import OverlayState, PlotState
+from hypermri.visualization.state_persistence import (
+    load_plot_state,
+    save_plot_state,
+)
 
 pytest.importorskip("anywidget")
 from cmap import Colormap  # noqa: E402
@@ -481,10 +485,22 @@ def test_view_plane_control_shows_the_chosen_plane():
     assert "view_plane" not in flat._controls
 
 
+def test_saved_view_settings_keep_their_smoothing():
+    scan = SimpleNamespace()
+    saved = PlotState()
+    assert saved.spatial.zsmooth_mode == "cubic"
+    saved.spatial.zsmooth_mode = "best"
+    assert save_plot_state(scan, saved, "plot")
+    restored = PlotState()
+    assert load_plot_state(scan, restored, "plot")
+    assert restored.spatial.zsmooth_mode == "best"
+
+
 def test_display_switches_follow_the_state_and_the_browser():
     view = plot_scan(_image())
     # The switches show the state, which starts from the image defaults of plot.
     spatial, settings = view.state.spatial, view.state.global_settings
+    assert view._display["smoothing"] == "cubic"
     assert view._display == {
         "smoothing": spatial.zsmooth_mode if spatial.interpolation else "off",
         "min_to_nan": spatial.min_to_nan,
@@ -501,7 +517,7 @@ def test_display_switches_follow_the_state_and_the_browser():
         "overlay_smoothing": "off",
         "show_overlay_tooltips": False,
     }
-    assert view._view["smoothing_options"] == ["off", "fast", "best"]
+    assert view._view["smoothing_options"] == ["off", "fast", "best", "cubic"]
 
     # The browser controls send all switches at once; they only redraw.
     block = view._block
@@ -522,8 +538,11 @@ def test_display_switches_follow_the_state_and_the_browser():
     view.set_display(smoothing="off")
     assert spatial.interpolation is False
     assert view._display["smoothing"] == "off"
+    view.set_display(smoothing="cubic")
+    assert (spatial.interpolation, spatial.zsmooth_mode) == (True, "cubic")
+    assert view._block is block
     with pytest.raises(ValueError, match="smoothing must be one of"):
-        view.set_display(smoothing="cubic")
+        view.set_display(smoothing="spline")
 
 
 def test_the_colour_bar_starts_on_only_for_fitted_maps():
@@ -1335,8 +1354,10 @@ def test_plot_scan_draws_fit_overlay_on_the_shown_voxels(rotation, coordinate_mo
         [pyruvate.min(), pyruvate.max()]
     )
     assert layer["colorscale"]
-    assert view._overlay_opacity == pytest.approx(1.0)
-    assert view.state.overlay.alpha == pytest.approx(1.0)
+    # The overlay starts half transparent, so the map under it stays visible.
+    assert view._overlay_opacity == pytest.approx(OverlayState.alpha)
+    assert view.state.overlay.alpha == pytest.approx(OverlayState.alpha)
+    assert OverlayState.alpha < 1.0
     # Same plane as the shared preparation used by plot.
     model = view._model
     payload = model.get_render_payload(
@@ -1399,8 +1420,10 @@ def test_overlay_smoothing_and_tooltips_are_display_settings():
     assert (overlay.smoothing, overlay.show_tooltips) == ("fast", False)
     assert view._display["overlay_smoothing"] == "fast"
     with pytest.raises(ValueError, match="overlay_smoothing must be one of"):
-        view.set_display(overlay_smoothing="cubic")
+        view.set_display(overlay_smoothing="spline")
     assert overlay.smoothing == "fast"
+    view.set_display(overlay_smoothing="cubic")
+    assert overlay.smoothing == "cubic"
 
 
 def test_overlay_of_spectra_is_still_refused():
@@ -2040,6 +2063,9 @@ def test_plot_scan_curve_over_repetitions():
     view = plot_scan(data, curve_dim="repetition_idx")
     assert view.state.spectral.secondary_dim == "repetition_idx"
     assert view._view["curve_dim"] == "repetition_idx"
+    # A curve that is no spectrum gets a curve position slider in the browser.
+    assert view._view["curve_is_spectrum"] is False
+    assert plot_scan(data)._view["curve_is_spectrum"] is True
     assert view._view["shape"][2] == data.sizes["repetition_idx"]
     assert len(view._view["curve_x"]) == data.sizes["repetition_idx"]
     # The spectral position becomes a slider like the other dimensions.
@@ -2948,10 +2974,12 @@ def test_side_by_side_lays_a_view_under_another():
     assert over._model.anatomy_obj is axial_scan and over.name == "upper over axial"
     assert box.underlays == {1: 0} and box.given_views == (upper, axial, coronal)
     assert axial not in [view for row in box.rows for view in row]
-    # The shown views are linked again; the hidden ones are not linked.
+    # The shown views are linked again. The lower view still shares the
+    # masks; the replaced upper view is not linked.
     assert [source for source, _ in over._slice_sources] == [coronal]
     assert axial._slice_sources == [] and upper._slice_sources == []
-    assert over._mask_partners == [coronal]
+    assert over._mask_partners == [coronal, axial]
+    assert upper._mask_partners == []
 
     # Both anatomies under the upper view: one view over each.
     box.set_underlays({1: 0, 2: 0})
@@ -3179,6 +3207,21 @@ def _draw_box(view, mask, erase=False):
     )
 
 
+def _draw_coronal_box(view, mask):
+    """Draw a box on the coronal plane y = 5 mm of ``_stacked_anatomy_scan``.
+
+    It covers displayed columns 2..7 and all five rows, so :func:`_draw_box`
+    does not fit. ``_coronal_scan`` has a slice at y = 5 mm, unlike at
+    y = 14 mm, the plane shown first.
+    """
+    controls = view._controls
+    view._controls = {**controls, "indices": {**controls["indices"], "phase_idx": 5}}
+    x, y = view._view["x"], view._view["y"]
+    view.draw_polygon(
+        [(x[2], y[0]), (x[7], y[0]), (x[7], y[-1]), (x[2], y[-1])], mask=mask
+    )
+
+
 def _axial_mask_on_coronal_grid(axial_mask):
     """Expected coronal coverage: each coronal voxel takes the axial voxel at
     its centre. Axial slices lie at z = -4..4 mm, 2 mm apart, so coronal rows
@@ -3230,6 +3273,118 @@ def test_side_by_side_views_share_masks_on_both_scans():
     assert axial.masks["lesion"].attrs["color"] == "#0000ff"
     axial.remove_mask("lesion")
     assert "lesion" not in coronal.masks and "lesion" not in coronal_scan.masks
+
+
+def test_side_by_side_shares_masks_with_a_view_under_another():
+    # Regression: a scan laid under another one kept its old masks.
+    upper_scan, coronal_scan = _stacked_anatomy_scan(), _coronal_scan()
+    box = plot_side_by_side(upper_scan, coronal_scan)
+    upper, coronal = box.views
+    upper.add_mask("existing")
+
+    box.set_underlays({1: 0})
+    (over,) = box.views
+    # The only shown view keeps the inputs of the mask tool.
+    assert over._mask_tool_shown
+    over.add_mask("vessel", color="#00ff00")
+    _draw_coronal_box(over, "vessel")
+    _draw_coronal_box(over, "existing")
+    drawn = {name: over.masks[name].values.copy() for name in ("existing", "vessel")}
+    outlines = over.mask_outlines
+    assert outlines["vessel"]
+    lower = {name: coronal_scan.masks[name].values.copy() for name in drawn}
+    for name, values in lower.items():
+        assert values.shape == (20, 9, 3) and values.sum() > 0
+        np.testing.assert_array_equal(values, coronal.masks[name].values)
+
+    # "none" changes no mask and keeps the drawn outlines.
+    box.set_underlays({})
+    assert box.views == (upper, coronal)
+    for name in drawn:
+        np.testing.assert_array_equal(upper_scan.masks[name].values, drawn[name])
+        np.testing.assert_array_equal(upper.masks[name].values, drawn[name])
+        np.testing.assert_array_equal(coronal_scan.masks[name].values, lower[name])
+    assert upper.mask_outlines == outlines
+
+    # The undo steps of the replaced view come along, and a mask deleted
+    # while the view lies under another one stays deleted.
+    assert upper.undo_mask_edit()
+    assert float(upper_scan.masks["existing"].sum()) == 0.0
+    assert float(coronal_scan.masks["existing"].sum()) == 0.0
+    box.set_underlays({1: 0})
+    box.views[0].remove_mask("vessel")
+    box.set_underlays({})
+    for scan in (upper_scan, coronal_scan):
+        assert list(scan.masks) == ["existing"]
+
+
+def test_side_by_side_keeps_masks_of_a_data_array_with_an_image_underneath():
+    # A DataArray stores no masks, so the new view takes them from the old.
+    upper_data = _stacked_anatomy_scan().primary_data
+    box = plot_side_by_side(upper_data, _coronal_scan())
+    upper = box.views[0]
+    upper.add_mask("vessel")
+    _draw_box(upper, "vessel")
+    drawn = upper.masks["vessel"].values.copy()
+
+    box.set_underlays({1: 0})
+    np.testing.assert_array_equal(box.views[0].masks["vessel"].values, drawn)
+    box.set_underlays({})
+    np.testing.assert_array_equal(upper.masks["vessel"].values, drawn)
+
+
+def test_side_by_side_without_shared_masks_keeps_a_lower_scan_apart():
+    upper_scan, coronal_scan = _stacked_anatomy_scan(), _coronal_scan()
+    box = plot_side_by_side(upper_scan, coronal_scan, share_masks=False)
+    box.set_underlays({1: 0})
+    box.views[0].add_mask("vessel")
+    assert "vessel" in upper_scan.masks
+    assert "vessel" not in getattr(coronal_scan, "masks", {})
+
+
+def test_plot_study_shares_masks_with_scans_under_another():
+    from hypermri.visualization.study_view import plot_study
+
+    study = _Study(
+        {1: _stacked_anatomy_scan(), 2: _coronal_scan(), 3: _stacked_anatomy_scan()}
+    )
+    view = plot_study(study, scans=[1], underlays={1: 2})
+    upper = view.views[1]
+    assert upper._mask_tool_shown
+    upper.add_mask("vessel")
+    _draw_coronal_box(upper, "vessel")
+    lower = study[2].masks["vessel"].values.copy()
+    assert lower.shape == (20, 9, 3) and lower.sum() > 0
+
+    # Another shown scan joins; scan 2 stays linked and has no view.
+    view.select([1, 3], {1: 2})
+    assert list(view.views) == [1, 3]
+    assert view.views[1]._mask_tool_shown and not view.views[3]._mask_tool_shown
+    view.views[3].add_mask("second")
+    assert "second" in study[2].masks
+
+    # Shown on its own, scan 2 has the same masks.
+    view.select([1, 2])
+    np.testing.assert_array_equal(view.views[2].masks["vessel"].values, lower)
+    np.testing.assert_array_equal(study[2].masks["vessel"].values, lower)
+
+    # A scan that is neither shown nor underneath gets no further masks.
+    view.select([1], {1: 2})
+    view.select([1])
+    view.views[1].add_mask("alone")
+    assert "alone" not in study[2].masks
+
+
+def test_plot_study_names_a_lower_scan_that_cannot_take_masks():
+    from hypermri.visualization.study_view import plot_study
+
+    study = _study()
+    study[2].masks = xr.Dataset({"old": (("read_idx", "phase_idx"), np.ones((2, 2)))})
+    view = plot_study(study, scans=[1], underlays={1: 2})
+    assert view.views[1]._anatomy != b""
+    assert "Masks not shared with E2" in view._status.value
+    view.views[1].add_mask("vessel")
+    assert list(study[2].masks) == ["old"]
 
 
 def test_linked_views_share_the_mask_tool_and_existing_masks():
@@ -3740,6 +3895,7 @@ def test_curve_fit_tool_follows_the_curve_axis():
     assert view._curve_fit_tool["model"] == "adc"
     assert plot_scan(_image(extra="repetition_idx"))._curve_fit_tool == {
         "fit_baseline": False,
+        "maximum_t2_ms": 5000.0,
         "message": "",
         "offered": False,
         "fitted": False,
@@ -3770,6 +3926,52 @@ def test_curve_fit_tool_run_shows_adc_map_fit_curve_and_residual():
     assert view._fit_curves == {}
     settings = _curve_fit_message(view, "option", name="t1_values_s", value=1)
     assert "unknown setting" in settings["message"]
+
+
+def _t2_image():
+    """Invented spin echoes with T2 = 20 + 10 * read index ms on 4 x 3 voxels."""
+    times_s = np.array([0.01, 0.02, 0.04, 0.08])
+    t2_s = (20.0 + 10.0 * np.arange(4))[:, None, None] / 1000.0
+    s0 = np.ones((4, 3, 1))
+    values = s0[..., None] * np.exp(-times_s / t2_s[..., None])
+    image = xr.DataArray(
+        values,
+        dims=("read_idx", "phase_idx", "slice_idx", "echo_idx"),
+        coords={"echo_idx": ("echo_idx", times_s, {"unit": "s"})},
+    )
+    return SimpleNamespace(primary_data=image, is_spectroscopic=False)
+
+
+def test_curve_test_fit_fills_table_for_the_selected_voxel():
+    view = plot_scan(_t2_image())
+    view.state.overlay.alpha = 0.4
+    settings = _curve_fit_message(view, "option", name="maximum_t2_ms", value=25)
+    assert settings["maximum_t2_ms"] == 25.0
+    view.state.spatial.slice_indices.update(read_idx=3, phase_idx=1, slice_idx=0)
+    settings = _curve_fit_message(view, "test")
+    assert "upper bound 25 ms" in settings["message"]
+    assert settings["fitted"] is False
+    row = view._curve_fit_table["row"]
+    assert row["label"] == "test fit" and row["status"][0] == "at_upper_bound"
+    assert view._fit_curves["curves"][0]["name"].startswith("Fit T2")
+    # A test fit leaves the display settings alone.
+    assert view.state.overlay.alpha == 0.4
+
+
+def test_curve_fit_run_shows_the_full_map_range_on_top():
+    view = plot_scan(_t2_image())
+    view._anatomy_data = lambda: object()
+    view.state.overlay.alpha = 0.4
+    view.state.anatomy.opacity = 0.8
+    _curve_fit_message(view, "test")
+    _curve_fit_message(view, "run")
+    t2 = view.curve_fit_result["t2"].values
+    np.testing.assert_allclose(t2[:, 0, 0], [20.0, 30.0, 40.0, 50.0], rtol=1e-3)
+    overlay = view.state.overlay
+    assert (overlay.alpha, overlay.range_mode) == (1.0, "Min/Max")
+    assert (overlay.vmin, overlay.vmax) == (float(t2.min()), float(t2.max()))
+    assert view.state.anatomy.opacity == 0.0
+    assert view._curve_fit_table["row"]["label"] == "map"
 
 
 def _echo_image(offset_hz=15.0):

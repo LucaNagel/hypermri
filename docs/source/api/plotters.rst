@@ -361,14 +361,14 @@ meaning. ``view.set_view_plane("read_idx")`` and ``view.set_rotation(90)`` do
 the same from Python.
 
 The "display" controls switch how the map is drawn, as the display
-checkboxes of ``plot``: smoothing between voxel centres ("off", "fast" or
-"best"; ``state.spatial.interpolation`` and ``zsmooth_mode``), "min → NaN"
-(values below the colour minimum stay transparent, their tooltip still shows
-the value), a scalebar in the lower right corner (only when the image axes
+checkboxes of ``plot``: smoothing between voxel centres ("off", "fast",
+"best" or "cubic"; ``state.spatial.interpolation`` and ``zsmooth_mode``),
+"min → NaN" (values below the colour minimum stay transparent, their tooltip
+still shows the value), a scalebar in the lower right corner (only when the image axes
 carry a physical voxel spacing), the colour bar of the map, grid lines in all
 panels, hover tooltips (values under the mouse on the map, the spectrum and
 the time course) and the crosshair. They start from the state, so image
-data begin with "best" smoothing and the scalebar, and tooltips and grid lines
+data begin with "cubic" smoothing and the scalebar, and tooltips and grid lines
 are off as in ``plot``. The colour bar starts on only for fitted maps such as
 ``plot_scan(scan.fit_results, scan=scan)``. ``view.set_display(smoothing="off", show_tooltips=True)`` sets them
 from Python. "map colours" in the same group and "anatomy colours" in the
@@ -378,9 +378,23 @@ another, for example ``plot_scan(image, anatomy=other)``, two different
 colormaps tell the two grey images apart. The lists offer common colormaps;
 ``set_display(map_cmap=...)`` accepts any name the ``cmap`` package knows.
 
+"best" interpolates linearly between the voxel centres. "cubic" draws a
+smoother Catmull-Rom interpolation with up to four samples per voxel and axis.
+Larger images get fewer samples to stay fast: four up to 128 voxels along the
+longer axis, then three up to 170 and two up to 256; above that the image is
+drawn as with "best". "cubic" can go slightly above or below the voxel values,
+so peaks may look higher and an edge at the colour minimum may shift, and it
+does not pass exactly through the voxel values. Use "off" to see the measured
+voxels. With "best" and "cubic", "min → NaN" applies to the smoothed image;
+with "off" and "fast" it hides whole voxels first. Smoothing never changes the
+data: clicks, tooltips, curves and percentage limits use the original voxels.
+Voxels that are missing (NaN) in the data stay empty; "best" draws blocks
+beside them, and "cubic" interpolates linearly there.
+
 .. code-block:: python
 
    view = plot_scan(scan)
+   view.set_display(smoothing="cubic", min_to_nan=True)
    view.set_display(smoothing="off", show_scalebar=False, show_grid_lines=True)
    view.set_display(map_cmap="inferno", anatomy_cmap="gray")
 
@@ -451,8 +465,10 @@ views, links and settings stay. ``plot_study`` keeps the chosen arrangement
 when scans are ticked. The menu "under" of each view lays it under another
 view later on: that view is shown again with the image underneath, in the
 plane of its slices, and the lower view is hidden until "none" is chosen
-(``box.set_underlays({0: 2})`` lays the first view under the third). The
-opacity slider of the upper view then fades between both. Each image gets a
+(``box.set_underlays({0: 2})`` lays the first view under the third). Masks
+are shared with the hidden lower view too, and "none" keeps every mask as
+drawn. While one view lies under another, the opacity slider of the upper view
+fades between both. Each image gets a
 coloured bar, and the slice currently shown in each other image appears as a
 semi-transparent band in that image's colour, where it crosses this one
 (like the slice position lines of a scanner console). The band follows when
@@ -530,7 +546,9 @@ own. Several rows may lie under the same scan, for example a coronal and a
 sagittal anatomy under a 3D bSSFP scan: the upper scan is then shown once
 over each lower scan, in the plane of that scan's slices. Only the first of
 these images has the curve panel; all show the same repetition
-(``StudyView.underlay_views`` holds them by ``(upper, lower)``). In Python, ``underlays={upper: lower}`` or
+(``StudyView.underlay_views`` holds them by ``(upper, lower)``). Masks are
+also shared with the lower scans, each on its own grid in ``scan.masks``; the
+status line names a lower scan for which this is not possible. In Python, ``underlays={upper: lower}`` or
 ``underlays={upper: [lower, ...]}`` does the same; the upper scan is in
 ``scans``, the lower ones are not. Scans are read only when they are
 first shown; a scan
@@ -703,8 +721,14 @@ The tool "curve_fit" fits along the curve axis instead: ADC for b-values
 (``bvalue_idx`` in s/mm2), T2 for echo times (``echo_idx`` in s) and T1 for
 inversion times (``inversion_idx`` in ms, optionally with a baseline). The
 map of all voxels becomes the overlay ``curve_fit``; the curve panel shows
-fit and residual of the selected voxel. The result stays in the view until
-it is saved (see below).
+fit and residual of the selected voxel and a table below it lists the fitted
+parameters of that voxel, tinted when one lies at a bound. For T2 the field
+"max T2 ms" sets the upper T2 bound (default 5000 ms). "Test fit" fits only
+the selected voxel, which helps to choose this bound before "Run fit". After
+"Run fit" the overlay is shown opaque on top, the map below it is hidden and
+the overlay range is set to the minimum and maximum of the fitted values; all
+three can be changed afterwards. The result stays in the view until it is
+saved (see below).
 
 .. code-block:: python
 

@@ -284,6 +284,9 @@ class ScanView(
     _fit_curves = Dict().tag(sync=True)
     # Fitted values of the selected voxel from the fit tool (voxel_fit_table).
     _fit_table = Dict().tag(sync=True)
+    # Fitted values of the selected voxel from the curve-fit tool
+    # (curve_fit_table); empty without a fit of the shown curve axis.
+    _curve_fit_table = Dict().tag(sync=True)
     # Mean and spread of the fitted values inside each mask (mask_fit_table).
     _mask_statistics = Dict().tag(sync=True)
     _other_metabolite = Dict().tag(sync=True)
@@ -428,6 +431,11 @@ class ScanView(
         self._curve_fit_state = CurveFitState()
         # (model, result) of the last curve-fit run.
         self._curve_fit: tuple[CurveModel, xr.Dataset] | None = None
+        # (model, voxel indices, result) of the last curve-fit test of one
+        # voxel; cleared by the next fit of all voxels.
+        self._curve_test_fit: tuple[CurveModel, dict[str, int], xr.Dataset] | None = (
+            None
+        )
         self._ideal_state = IdealToolState()
         # Result of the last IDEAL run (fit_ideal), or None.
         self._ideal: xr.Dataset | None = None
@@ -706,12 +714,13 @@ class ScanView(
         selection, the colour range and the name. In any browser, without a
         kernel, a click or the arrow keys choose a voxel, hover shows values,
         and the colour range, curve axes and display switches work as in the
-        notebook. Every slice of an anatomy drawn under the map is saved
-        too, so the anatomy slice slider and "follow map" work; the view is
-        rendered once per anatomy slice for this and then shows what it
-        showed before. Other controls that ask Python for a new block (map
-        slices, processing, overlays, masks) are shown switched off, and the
-        tools are left out.
+        notebook. Every slice of an anatomy drawn under the map and every
+        metabolite are saved too, so the anatomy slice slider, "follow map"
+        and the ``metabolite_idx`` slider work; the view is rendered once
+        per combination for this and then shows what it showed before.
+        Other controls that ask Python for a new block (map slices,
+        processing, overlays, masks) are shown switched off, and the tools
+        are left out.
 
         Parameters
         ----------

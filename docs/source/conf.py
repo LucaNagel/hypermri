@@ -10,6 +10,8 @@ import sys
 sys.path.insert(0, os.path.abspath("../../src"))  # for the source code
 sys.path.insert(0, os.path.abspath("external_docs"))  # for git submodule docs
 
+from hypermri.datasets import is_dataset_cached  # noqa: E402
+
 # Ensure Matplotlib writes caches to a writable location during docs builds.
 _docs_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("MPLCONFIGDIR", os.path.join(_docs_dir, "_build", "mplconfig"))
@@ -97,7 +99,6 @@ nb_merge_streams = True
 # (``scripts/build_docs_snapshots.py``), so they stay interactive either way.
 PHANTOM_FOLDER = "20200612_094625_lego_phantom_3_1_2"
 PHANTOM_PAGES = [
-    "getting_started/first_look.md",
     "tutorials/loading.md",
     "tutorials/reconstruction.md",
     "tutorials/viewer.md",
@@ -125,6 +126,19 @@ else:
     # The executed pages read this variable in a hidden cell.
     os.environ["HYPERMRI_DOCS_PHANTOM"] = _phantom
     nb_execution_excludepatterns = []
+
+# Pages that read the hyperpolarized bSSFP example run only where it is in the
+# dataset cache; Read the Docs downloads it before the build. With the data,
+# the HTML build also writes the views of these pages and of the landing page
+# to ``_static/generated`` and sets the tag ``bssfp_views``, which shows them.
+BSSFP_DATASET = "hp_pyruvate_bssfp_mouse"
+BSSFP_PAGES = [
+    "getting_started/first_look.md",
+    "tutorials/pyruvate_bssfp.md",
+]
+_has_bssfp = is_dataset_cached(BSSFP_DATASET)
+if not _has_bssfp:
+    nb_execution_excludepatterns += BSSFP_PAGES
 
 templates_path = ["_templates"]
 exclude_patterns = [
@@ -206,7 +220,52 @@ def setup(app):
                 node["reftarget"] = "builtins.type"
 
     app.connect("doctree-read", _qualify_builtin_type_references)
+    app.connect("builder-inited", _show_bssfp_views)
+    # The card images are photographed from the views, so the views come first.
+    app.connect("build-finished", _write_bssfp_views)
     app.connect("build-finished", _write_tutorial_thumbnails)
+
+
+def _load_script(name):
+    """Import a documentation script from the ``scripts`` folder."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses look up their module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _show_bssfp_views(app):
+    """Set the tag ``bssfp_views`` when this build writes the bSSFP views."""
+    from sphinx.util import logging
+
+    if not _has_bssfp:
+        logging.getLogger(__name__).info(
+            "Dataset %s is not in the cache: its pages show code without output. "
+            "Run 'hypermri-download-example-data %s' to add the output.",
+            BSSFP_DATASET,
+            BSSFP_DATASET,
+        )
+    elif app.builder.name in ("html", "dirhtml"):
+        app.tags.add("bssfp_views")
+
+
+def _write_bssfp_views(app, exception):
+    """Write the bSSFP views into the finished HTML build.
+
+    They hold measured data of many slices and are too large for the
+    repository. An error stops the build, because the pages link to them.
+    """
+    from pathlib import Path
+
+    if exception is None and app.tags.has("bssfp_views"):
+        _load_script("build_docs_snapshots").build_example_views(
+            Path(app.outdir) / "_static" / "generated"
+        )
 
 
 def _write_tutorial_thumbnails(app, exception):
@@ -216,7 +275,6 @@ def _write_tutorial_thumbnails(app, exception):
     Without Playwright, a browser or network access the cards show only
     their icon and text, so a failure is reported and never stops the build.
     """
-    import importlib.util
     from pathlib import Path
 
     from sphinx.util import logging
@@ -224,15 +282,12 @@ def _write_tutorial_thumbnails(app, exception):
     if exception is not None or app.builder.format != "html":
         return
     logger = logging.getLogger(__name__)
-    script = (
-        Path(__file__).resolve().parents[2] / "scripts" / "build_docs_thumbnails.py"
-    )
-    spec = importlib.util.spec_from_file_location("build_docs_thumbnails", script)
-    thumbnails = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = thumbnails  # dataclasses look up their module
     try:
-        spec.loader.exec_module(thumbnails)
-        written = thumbnails.build_thumbnails(Path(app.outdir))
+        thumbnails = _load_script("build_docs_thumbnails")
+        names = sorted(thumbnails.THUMBNAILS)
+        if not app.tags.has("bssfp_views"):
+            names.remove("pyruvate_bssfp")
+        written = thumbnails.build_thumbnails(Path(app.outdir), names)
     except Exception as error:  # noqa: BLE001 - the images are optional
         logger.info("Tutorial card images skipped: %s", error)
     else:

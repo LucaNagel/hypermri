@@ -77,8 +77,9 @@ PANEL_DESCRIPTIONS = {
 #: Control groups the browser can build, with what each one sets.
 CONTROL_GROUPS = {
     "slices": (
-        "variable of a fit result and index sliders for dimensions that are "
-        "neither image nor curve"
+        "variable of a fit result, index sliders for dimensions that are "
+        "neither image nor curve, and the curve position (for example the "
+        "repetition shown) when the curve is not a spectrum"
     ),
     "spectrum": "complex part, frequency unit and line broadening",
     "colour_range": "colour range mode and limits of the map",

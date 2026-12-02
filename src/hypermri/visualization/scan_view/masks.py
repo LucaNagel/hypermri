@@ -7,8 +7,9 @@ class is only meant as a base of ``ScanView``.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import xarray as xr
@@ -42,6 +43,9 @@ from hypermri.visualization.scan_view.options import (  # noqa: E402
     _check_mask_style,
     _json_values,
 )
+
+if TYPE_CHECKING:
+    from hypermri.visualization.scan_view.widget import ScanView
 
 
 class _Masks:
@@ -317,12 +321,40 @@ class _Masks:
         self._mask_alphas.update(alphas)
         self._mask_outlines.update(outlines)
 
+    def _copy_masks_from(self, view: ScanView) -> None:
+        """Replace the masks and undo steps by those of a view of the same image.
+
+        Both views have the same mask grid, so the coverage and the drawn
+        outlines are exact copies. Nothing is stored on the scan.
+        """
+        copied = copy.deepcopy(
+            (
+                view._mask_store,
+                view._mask_colors,
+                view._mask_alphas,
+                view._mask_outlines,
+                view._mask_undo,
+            )
+        )
+        (
+            self._mask_store,
+            self._mask_colors,
+            self._mask_alphas,
+            self._mask_outlines,
+            self._mask_undo,
+        ) = copied
+        self._refresh_masks()
+
     def _masks_changed(self) -> None:
         """Refresh measurements, store the masks on the scan and send them."""
         for mask in self._mask_store.values():
             update_mask_measurements(mask, self._data, self._scan)
         if self._scan is not None:
             self._scan.masks = self.masks
+        self._refresh_masks()
+
+    def _refresh_masks(self) -> None:
+        """Send the masks and the curves that depend on them."""
         self._mask_planes = self._displayed_mask_planes()
         self._update_roi_mean()
         self._update_mask_statistics()

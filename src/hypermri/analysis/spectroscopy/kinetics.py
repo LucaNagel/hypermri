@@ -3,7 +3,9 @@
 :func:`calculate_auc_ratio` integrates the pyruvate and lactate signal of a
 region of interest (ROI) over time and corrects the positive offset that noise
 adds to magnitude data. :func:`plot_auc_ratio` draws its result with
-Matplotlib. :func:`calculate_pyruvate_to_lactate_auc` is the plain ratio of two
+Matplotlib. :func:`compute_phase_aligned_data` applies the phase alignment of
+its ``"phase_aligned"`` method to a whole image series.
+:func:`calculate_pyruvate_to_lactate_auc` is the plain ratio of two
 already reduced curves without any noise correction.
 
 Notes
@@ -27,6 +29,7 @@ import numpy as np
 import xarray as xr
 from scipy.special import i0e, i1e
 
+from ...utils.mri.signal import rotate_phase
 from ..anatomical.masks import extract_masked_data
 
 if TYPE_CHECKING:
@@ -37,6 +40,7 @@ __all__ = [
     "AUC_RATIO_METHODS",
     "calculate_auc_ratio",
     "calculate_pyruvate_to_lactate_auc",
+    "compute_phase_aligned_data",
     "plot_auc_ratio",
     "rice_mean",
     "invert_rice_mean",
@@ -295,6 +299,175 @@ def _weighted_roi_mean(
     )
 
 
+def compute_phase_aligned_data(
+    data: xr.DataArray,
+    *,
+    time_dim: str = "repetition_idx",
+    n_interleaved: int = 1,
+) -> xr.Dataset:
+    """Rotate the signal of every voxel onto the positive real axis.
+
+    Each voxel gets one constant phase per metabolite: that of its complex sum
+    over time. The phases are returned together with the rotated images.
+    This is the phase alignment of :func:`calculate_auc_ratio` with
+    ``method="phase_aligned"``, applied to the whole array. Afterwards the
+    signal is in the real part, where noise has zero mean except for the small
+    bias described in the notes.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        Complex images in arbitrary signal units with dimension ``time_dim``
+        and any other dimensions in any order. Every index of the other
+        dimensions, for example every receive channel, gets its own phase. Not
+        modified.
+    time_dim : str, optional
+        Dimension along which the phase of a voxel must be constant.
+    n_interleaved : int, optional
+        Number of metabolites acquired in turn along ``time_dim``, at least 1
+        and at most the number of frames. Frames ``i, i + n_interleaved, ...``
+        share one phase. Use 2 for alternating pyruvate and lactate frames:
+        the metabolites have different phases, so one common phase would
+        cancel signal. Keep 1 for data that already have a
+        ``metabolite_idx`` dimension; its entries get their own phases.
+
+    Returns
+    -------
+    xarray.Dataset
+        Dataset with the coordinates of ``data`` and two variables:
+
+        - ``aligned_data``: new complex array with the dimensions, attributes,
+          dtype and units of ``data``. Magnitudes are unchanged up to
+          rounding. The attributes ``phase_alignment``
+          (``"time_integral"``), ``phase_alignment_dim`` and
+          ``phase_alignment_n_interleaved`` record the operation.
+        - ``phase_rad``: float64 phase in radians, from -pi to pi, that was
+          removed from each voxel (``aligned_data = data * exp(-1j *
+          phase_rad)``). It has the dimensions of ``data`` without
+          ``time_dim``. With ``n_interleaved > 1``, a new first dimension
+          ``metabolite_idx`` is added; entry ``i`` belongs to frames
+          ``i, i + n_interleaved, ...``.
+
+    Raises
+    ------
+    TypeError
+        If ``data`` is not a complex DataArray or ``n_interleaved`` is not an
+        integer.
+    ValueError
+        If ``time_dim`` is missing, ``n_interleaved`` is out of range, or
+        ``n_interleaved > 1`` and ``data`` already has ``metabolite_idx``.
+
+    See Also
+    --------
+    calculate_auc_ratio : Area ratio of an ROI; also corrects the bias below.
+
+    Notes
+    -----
+    Use the real part of ``aligned_data`` and average it over an ROI. Its
+    magnitude equals the magnitude of the input, so taking the magnitude
+    restores the noise offset. In voxels without signal, ``phase_rad`` is
+    random.
+
+    - The phase is estimated from the same noisy frames. The real part of a
+      voxel therefore always sums to a value of at least zero. With noise
+      ``sigma`` per quadrature and ``n`` frames per metabolite, a voxel
+      without signal keeps a mean of ``sigma * sqrt(pi / (2 * n))`` per frame.
+      Averaging over voxels does not remove this bias, and this function does
+      not correct it.
+    - A phase that changes over time by ``delta`` relative to the estimated
+      phase reduces the real part to ``cos(delta)``. Such changes, for example
+      from frequency drift or motion, remain visible as signal in the
+      imaginary part. A phase error that is constant over time does not: the
+      imaginary part of every voxel sums to zero by construction.
+    - ``aligned_data`` no longer has the sign and phase differences between
+      voxels and metabolites; they are only in ``phase_rad``. Do not use
+      ``aligned_data`` where the image phase carries information, for example
+      for field maps, channel combination or a Fourier transform back to
+      k-space.
+    - A constant artefact in all frames adds to the sum and can determine the
+      phase of voxels with little signal.
+
+    Non-finite samples are left out of the sum; they stay non-finite in the
+    result. A voxel whose sum is zero is not rotated and has phase 0. The
+    calculation is eager and deterministic. Applying it to ``aligned_data``
+    changes the images only within rounding, but the new ``phase_rad`` is then
+    about 0, so keep the first one.
+
+    Examples
+    --------
+    Alternating pyruvate and lactate frames of a 3D bSSFP scan::
+
+        result = compute_phase_aligned_data(bssfp.data, n_interleaved=2)
+        signal = result["aligned_data"].real
+        residual = result["aligned_data"].imag  # noise if the phase is constant
+        pyruvate = signal.isel(repetition_idx=slice(0, None, 2))
+        lactate = signal.isel(repetition_idx=slice(1, None, 2))
+        pyruvate_phase_rad = result["phase_rad"].sel(metabolite_idx=0)
+        lactate_phase_rad = result["phase_rad"].sel(metabolite_idx=1)
+    """
+    if not isinstance(data, xr.DataArray) or not np.issubdtype(
+        data.dtype, np.complexfloating
+    ):
+        raise TypeError(
+            "compute_phase_aligned_data needs a complex xarray.DataArray; magnitude "
+            "images have no phase. Load or reconstruct the complex images."
+        )
+    if time_dim not in data.dims:
+        raise ValueError(
+            f"compute_phase_aligned_data time dimension {time_dim!r} is missing; "
+            f"the data has {data.dims}. Set time_dim."
+        )
+    if isinstance(n_interleaved, (bool, np.bool_)) or not isinstance(
+        n_interleaved, (int, np.integer)
+    ):
+        raise TypeError(
+            "compute_phase_aligned_data n_interleaved must be an integer; "
+            f"got {n_interleaved!r}."
+        )
+    if not 1 <= n_interleaved <= data.sizes[time_dim]:
+        raise ValueError(
+            "compute_phase_aligned_data n_interleaved must be between 1 and the "
+            f"{data.sizes[time_dim]} frames along {time_dim!r}; got {n_interleaved}."
+        )
+    if n_interleaved > 1 and (
+        "metabolite_idx" in data.dims or "metabolite_idx" in data.coords
+    ):
+        raise ValueError(
+            "compute_phase_aligned_data data already have 'metabolite_idx', so the "
+            "metabolites are no longer interleaved; use n_interleaved=1."
+        )
+
+    time_axis = data.get_axis_num(time_dim)
+    frames = np.moveaxis(data.values, time_axis, 0)
+    aligned = np.empty_like(frames)
+    phases_rad = np.empty((n_interleaved, *frames.shape[1:]), dtype=np.float64)
+    for start in range(n_interleaved):
+        group = frames[start::n_interleaved]
+        time_integral = np.sum(
+            group, axis=0, dtype=np.complex128, where=np.isfinite(group)
+        )
+        phases_rad[start] = np.angle(time_integral)
+        aligned[start::n_interleaved] = rotate_phase(group, -phases_rad[start])
+
+    aligned_data = data.copy(data=np.moveaxis(aligned, 0, time_axis))
+    aligned_data.attrs.update(
+        phase_alignment="time_integral",
+        phase_alignment_dim=time_dim,
+        phase_alignment_n_interleaved=int(n_interleaved),
+    )
+    time_coords = [
+        name for name, coord in data.coords.items() if time_dim in coord.dims
+    ]
+    template = data.drop_vars(time_coords).isel({time_dim: 0}, drop=True)
+    if n_interleaved > 1:
+        template = template.expand_dims(metabolite_idx=np.arange(n_interleaved))
+        phase_rad = template.copy(data=phases_rad)
+    else:
+        phase_rad = template.copy(data=phases_rad[0])
+    phase_rad.attrs = {"units": "rad", "long_name": "Removed phase"}
+    return xr.Dataset({"aligned_data": aligned_data, "phase_rad": phase_rad})
+
+
 def _metabolite_curves(
     data: xr.DataArray,
     weights: xr.DataArray,
@@ -312,17 +485,14 @@ def _metabolite_curves(
         signal_curve = sigma * invert_rice_mean(magnitude_curve / sigma)
         return magnitude_curve, signal_curve, float(signal_curve.sum())
 
-    # Per voxel, the phase of the time integral aligns all frames to the real axis.
-    time_integral = data.sum(dim=time_dim)
-    rotation = time_integral.copy(data=np.exp(-1j * np.angle(time_integral.values)))
-    aligned = (data * rotation).real
+    phase_aligned = compute_phase_aligned_data(data, time_dim=time_dim)
+    aligned = phase_aligned["aligned_data"].real
     signal_curve = _weighted_roi_mean(aligned, weights, spatial_dims)
     signal_curve = np.asarray(signal_curve.transpose(time_dim).values)
-    # The ROI mean of |time integral| is Rice distributed with sigma*sqrt(n).
+    # The aligned frames of a voxel add up to |time integral|, which is Rice
+    # distributed with sigma*sqrt(n); the curve sum is its ROI mean.
     integral_sigma = sigma * np.sqrt(frame_count)
-    integral_magnitude = float(
-        _weighted_roi_mean(abs(time_integral), weights, spatial_dims).values
-    )
+    integral_magnitude = float(signal_curve.sum())
     area = integral_sigma * float(invert_rice_mean(integral_magnitude / integral_sigma))
     return magnitude_curve, signal_curve, area
 
@@ -456,6 +626,7 @@ def calculate_auc_ratio(
     See Also
     --------
     plot_auc_ratio : Draw the curves and cumulative areas of the result.
+    compute_phase_aligned_data : Phase alignment of a whole image series.
     rice_mean, invert_rice_mean : The noise-bias model.
 
     Notes

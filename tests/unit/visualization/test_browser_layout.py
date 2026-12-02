@@ -1,8 +1,12 @@
 """Tests for the browser viewer layout and the joining of its browser parts."""
 
+import json
 import re
+import shutil
+import subprocess
 from importlib.resources import files as resource_files
 
+import numpy as np
 import pytest
 
 from hypermri.visualization.layout import (
@@ -204,8 +208,112 @@ def test_overlay_values_are_shown_in_the_map_label_and_clicks_reach_the_map():
     )
     assert "display.show_overlay_tooltips" in template.group(1)
     assert "%{customdata[3]}" in template.group(1)
-    assert "hovertemplate: mapHoverTemplate(v, display)" in script
+    assert "const template = mapHoverTemplate(v, display);" in script
+    assert "hovertemplate: template" in script
     assert "overlay_smoothing" in script and "show_overlay_tooltips" in script
+
+
+def test_cubic_smoothing_keeps_an_invisible_voxel_map_for_clicks():
+    script = browser_script()
+    traces = re.search(r"function mapTraces\(.*?\) \{(.*?)\n\}", script, re.S).group(1)
+    smoothed, voxels = traces.split('name: "csi smoothed"')[1].split("...voxels", 1)
+    assert 'hoverinfo: "skip"' in smoothed
+    assert "z: values" in voxels and "opacity: 0" in voxels
+    assert 'item.data.name === "csi"' in script
+    # Plotly does not know "cubic"; map and overlay both go through this helper.
+    assert script.count("...smoothedImage(") == 1
+    assert "= smoothedImage(values" in traces
+    assert "zsmooth: display." not in script
+
+
+def _run_smoothing_script(expression):
+    """Evaluate a JavaScript expression with the smoothing helpers of the viewer."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = browser_script()
+    start = script.index("function hideBelowMinimumColours")
+    helpers = script[start : script.index("// The CSI map.", start)]
+    result = subprocess.run(
+        [node, "-e", f"{helpers}\nconsole.log(JSON.stringify({expression}));"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return json.loads(result.stdout)
+
+
+def test_cubic_smoothing_interpolates_and_keeps_the_map_edges():
+    # Catmull-Rom reproduces a plane exactly away from the repeated outer
+    # voxels; 1e-12 allows double-precision rounding only.
+    rows, columns = np.mgrid[0:6, 0:5]
+    plane = (2.0 * rows - 3.0 * columns).tolist()
+    drawn = np.array(_run_smoothing_script(f"cubicValues({json.dumps(plane)}, 4)"))
+    assert drawn.shape == (24, 20)
+    r = (np.arange(24) + 0.5) / 4 - 0.5
+    c = (np.arange(20) + 0.5) / 4 - 0.5
+    expected = 2.0 * r[:, None] - 3.0 * c[None, :]
+    inner = (slice(6, -6), slice(6, -6))
+    np.testing.assert_allclose(drawn[inner], expected[inner], atol=1e-12)
+
+    # Cubic interpolation may exceed the voxel values.
+    peak = np.array(_run_smoothing_script("cubicValues([[0, 1, 1, 0]], 4)"))
+    assert peak.shape == (4, 16) and peak.max() > 1.0
+
+    # Descending axes and a single voxel keep their outer edges.
+    for axis, edges in (([3, 1, -1], (4, -2)), ([7], (6.5, 7.5))):
+        x = _run_smoothing_script(f"cubicAxis({axis}, 4)")
+        half = (x[1] - x[0]) / 2
+        assert len(x) == 4 * len(axis)
+        assert (x[0] - half, x[-1] + half) == pytest.approx(edges)
+
+
+def test_cubic_smoothing_does_not_spread_missing_voxels():
+    values = np.arange(25.0).reshape(5, 5).tolist()
+    values[2][2] = None
+    drawn = np.array(
+        _run_smoothing_script(f"cubicValues({json.dumps(values)}, 4)"), dtype=float
+    )
+    missing = np.zeros((20, 20), dtype=bool)
+    missing[8:12, 8:12] = True
+    np.testing.assert_array_equal(np.isnan(drawn), missing)
+    # Linear interpolation beside the gap stays within the voxel values.
+    assert np.nanmin(drawn[7:13, 7:13]) >= 6.0
+    assert np.nanmax(drawn[7:13, 7:13]) <= 18.0
+
+
+def test_cubic_smoothing_draws_fewer_samples_for_large_images():
+    factors = _run_smoothing_script(
+        "[1, 128, 129, 170, 171, 256, 257, 1024].map("
+        "(n) => cubicFactor([new Array(n).fill(0)]))"
+    )
+    assert factors == [4, 4, 3, 3, 2, 2, 1, 1]
+    # With one sample per voxel the voxels themselves are drawn, as with "best".
+    assert _run_smoothing_script(
+        "((z) => { const image = smoothedImage(z, [0], [0], 'cubic');"
+        " return [image.z === z, image.zsmooth]; })([new Array(257).fill(0)])"
+    ) == [True, "best"]
+    assert "if (image.z === values) return [" in browser_script()
+
+
+def test_the_minimum_of_a_smoothed_map_is_a_transparent_colour():
+    scale = '[[0, "rgb(1,2,3)"], [1, "rgb(4,5,6)"]]'
+    colours = _run_smoothing_script(f"hideBelowMinimumColours({scale}, 10, 30)")
+    positions = [position for position, _ in colours["colorscale"]]
+    assert positions == sorted(positions)
+    assert (positions[0], positions[-1]) == (0, 1)
+    assert colours["colorscale"][0][1] == "rgba(0,0,0,0)"
+    assert colours["zmax"] == 30
+    # A value equal to the minimum has the first visible colour.
+    share = (10 - colours["zmin"]) / (30 - colours["zmin"])
+    assert colours["colorscale"][2][0] < share
+    assert colours["colorscale"][3] == [pytest.approx(share), "rgb(1,2,3)"]
+    # Without a colour range the values are hidden instead.
+    assert _run_smoothing_script(
+        f"[hideBelowMinimumColours({scale}, 5, 5),"
+        f" hideBelowMinimumColours({scale}, NaN, 5)]"
+    ) == [None, None]
 
 
 def test_colour_bars_sit_next_to_the_image_at_its_height():
@@ -476,3 +584,87 @@ def test_show_parameters_starts_a_line_below_an_open_tool():
         r"\.hm-csi-tool-open \.hm-csi-parameter-head \{(.*?)\}", _viewer_css(), re.S
     )
     assert "flex-basis: 100%" in rule.group(1)
+
+
+def _run_curve_position_script(view, actions):
+    """Build the curve position slider with stand-ins for the page helpers."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = browser_script()
+    start = script.index("function curvePositionSlider")
+    functions = script[start : script.index("function spectrumControls", start)]
+    stand_ins = """
+    const listeners = {};
+    const element = (tag, cls, text = "") => ({
+      tag, classList: { names: [cls].filter(Boolean), add(name) { this.names.push(name); } },
+      textContent: text, value: "0",
+      addEventListener(type, f) { listeners[type] = f; },
+      append(...nodes) { this.children = [...(this.children ?? []), ...nodes]; },
+    });
+    const labelled = (label, input) => { const g = element("label"); g.append(input); return g; };
+    const nCurve = (v) => v.view.shape[2];
+    const formatPosition = (x) => (Number.isInteger(x) ? String(x) : x.toPrecision(4));
+    const chosen = [];
+    const choose = (v, { k }) => { chosen.push(k); v.selection.curve_index = k; };
+    """
+    body = f"""
+    const v = {{ view: {json.dumps(view)}, selection: {{ curve_index: 2 }} }};
+    const group = curvePositionSlider(v);
+    const out = {{ built: group !== null }};
+    if (group) {{
+      {actions}
+      out.slider = v.curvePosition.slider.value;
+      out.text = v.curvePosition.value.textContent;
+      out.browserOnly = v.curvePosition.slider.classList.names.includes("hm-csi-browser-only");
+      out.chosen = chosen;
+    }}
+    console.log(JSON.stringify(out));
+    """
+    result = subprocess.run(
+        [node, "-e", stand_ins + functions + body],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return json.loads(result.stdout)
+
+
+def test_curve_position_slider_follows_repetitions():
+    view = {
+        "curve_dim": "repetition_idx",
+        "curve_is_spectrum": False,
+        "shape": [4, 4, 10],
+        "curve_x": [3.0 * k for k in range(10)],
+        "curve_label": "repetition_idx [s]",
+    }
+    shown = _run_curve_position_script(view, "")
+    assert shown["built"] and shown["browserOnly"]
+    assert shown == {**shown, "slider": 2, "text": "2 (6 s)", "chosen": []}
+
+    # Dragging chooses the repetition; a choice made elsewhere moves the slider.
+    dragged = _run_curve_position_script(
+        view,
+        'v.curvePosition.slider.value = "7"; listeners.input();'
+        " v.selection.curve_index = 4; syncCurvePositionSlider(v);",
+    )
+    assert dragged["chosen"] == [7]
+    assert dragged["slider"] == 4
+    assert dragged["text"] == "4 (12 s)"
+
+
+def test_curve_position_slider_is_not_built_for_spectra_or_single_entries():
+    spectrum = {
+        "curve_dim": "acquisition_idx",
+        "curve_is_spectrum": True,
+        "shape": [4, 4, 64],
+        "curve_x": list(range(64)),
+        "curve_label": "ppm",
+    }
+    assert _run_curve_position_script(spectrum, "") == {"built": False}
+    single = {**spectrum, "curve_dim": "repetition_idx", "curve_is_spectrum": False}
+    single["shape"] = [4, 4, 1]
+    assert _run_curve_position_script(single, "") == {"built": False}
+    image = {**spectrum, "curve_dim": None, "curve_is_spectrum": False}
+    assert _run_curve_position_script(image, "") == {"built": False}

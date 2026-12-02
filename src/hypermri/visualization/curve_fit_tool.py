@@ -14,8 +14,10 @@ curve axis              model       axis unit            result map
 The fits themselves are :func:`~hypermri.analysis.quantitative.fit_adc`,
 :func:`~hypermri.analysis.quantitative.fit_t2` and
 :func:`~hypermri.analysis.quantitative.fit_t1`; the fitted curves come from
-the model equations of those fits. This module only chooses the model,
-checks the axis and prepares what the browser shows. It builds no widgets.
+the model equations of those fits. A test fit (:func:`run_curve_test_fit`)
+fits only the selected voxel, for example to choose the upper T2 bound
+before fitting all voxels. This module only chooses the model, checks the
+axis and prepares what the browser shows. It builds no widgets.
 """
 
 from __future__ import annotations
@@ -58,9 +60,12 @@ __all__ = [
     "curve_fit_curves",
     "curve_fit_settings",
     "curve_fit_summary",
+    "curve_fit_table",
     "curve_model",
+    "curve_test_fit_summary",
     "model_signal",
     "run_curve_fit",
+    "run_curve_test_fit",
     "set_curve_fit_option",
     "voxel_parameters",
 ]
@@ -69,6 +74,16 @@ __all__ = [
 _FIT_CURVE_POINTS = 200
 # Colour of the drawn fit curve, as for the spectral fit.
 _FIT_COLOUR = "#d62728"
+# Upper T2 bound of the tool in ms, the default of T2FitOptions.
+_DEFAULT_MAXIMUM_T2_MS = 5000.0
+# A T2 within this relative distance of the upper bound counts as at the bound.
+_BOUND_TOLERANCE = 1e-6
+# Fit parameters of each model in the result table: (variable, label).
+_TABLE_COLUMNS = {
+    "adc": (("adc", "ADC mm²/s"), ("s0", "S0"), ("rss_adc", "RSS")),
+    "t2": (("t2", "T2 ms"), ("s0", "S0"), ("rss_t2", "RSS")),
+    "t1": (("t1", "T1 ms"), ("A", "A"), ("B", "B"), ("rss_t1", "RSS")),
+}
 
 
 @dataclass(frozen=True)
@@ -128,11 +143,16 @@ class CurveFitState:
     fit_baseline : bool
         T1 only: fit a constant offset ``B`` besides the amplitude ``A``
         (:class:`~hypermri.analysis.quantitative.T1FitOptions`).
+    maximum_t2_ms : float
+        T2 only: upper bound of the fitted T2 in ms
+        (:class:`~hypermri.analysis.quantitative.T2FitOptions`), finite and
+        positive. A voxel at the bound decays more slowly than it allows.
     message : str
         Last note or error shown below the tool.
     """
 
     fit_baseline: bool = False
+    maximum_t2_ms: float = _DEFAULT_MAXIMUM_T2_MS
     message: str = ""
 
 
@@ -222,18 +242,34 @@ def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
     state : CurveFitState
         Tool state; the attribute ``name`` is replaced.
     name : str
-        ``"fit_baseline"``.
+        ``"fit_baseline"`` or ``"maximum_t2_ms"``.
     value : Any
-        New value, converted to bool.
+        New value: converted to bool for ``fit_baseline``, to a float in ms
+        for ``maximum_t2_ms``.
 
     Raises
     ------
     ValueError
-        If the setting does not exist.
+        If the setting does not exist, or ``maximum_t2_ms`` is not a finite
+        positive number.
     """
-    if name != "fit_baseline":
-        raise ValueError(f"Curve fit: unknown setting {name!r}; choose 'fit_baseline'.")
-    state.fit_baseline = bool(value)
+    if name == "fit_baseline":
+        state.fit_baseline = bool(value)
+    elif name == "maximum_t2_ms":
+        try:
+            maximum = float(value)
+        except (TypeError, ValueError):
+            maximum = float("nan")
+        if not (np.isfinite(maximum) and maximum > 0):
+            raise ValueError(
+                f"Curve fit: max T2 must be a positive number of ms; got {value!r}."
+            )
+        state.maximum_t2_ms = maximum
+    else:
+        raise ValueError(
+            f"Curve fit: unknown setting {name!r}; choose 'fit_baseline' or "
+            "'maximum_t2_ms'."
+        )
 
 
 def run_curve_fit(
@@ -253,7 +289,8 @@ def run_curve_fit(
     model : CurveModel
         Model to fit.
     state : CurveFitState
-        Tool settings. Not modified.
+        Tool settings: ``fit_baseline`` for T1, ``maximum_t2_ms`` for T2.
+        Not modified.
     execution : ExecutionConfig or None, optional
         Parallel execution of the fit; None uses the default of the fit
         options (all CPU cores).
@@ -264,7 +301,8 @@ def run_curve_fit(
         The result of :func:`~hypermri.analysis.quantitative.fit_adc`,
         :func:`~hypermri.analysis.quantitative.fit_t2` or
         :func:`~hypermri.analysis.quantitative.fit_t1`, with the voxel
-        dimensions of ``data``. Failed voxels are NaN.
+        dimensions of ``data``. Failed voxels are NaN. A T2 result records
+        its bound as ``attrs["maximum_t2_s"]``.
 
     Raises
     ------
@@ -275,9 +313,58 @@ def run_curve_fit(
     if model.key == "adc":
         return fit_adc(data, ADCFitOptions(execution=execution))
     if model.key == "t2":
-        return fit_t2(data, T2FitOptions(execution=execution))
+        return fit_t2(
+            data,
+            T2FitOptions(maximum_t2_ms=state.maximum_t2_ms, execution=execution),
+        )
     return fit_t1(
         data, T1FitOptions(fit_baseline=state.fit_baseline, execution=execution)
+    )
+
+
+def run_curve_test_fit(
+    data: xr.DataArray,
+    model: CurveModel,
+    state: CurveFitState,
+    indices: dict[str, int],
+) -> xr.Dataset:
+    """Fit the model in one voxel only.
+
+    A test fit is quick and shows whether the settings suit the data, for
+    example whether T2 stays below ``state.maximum_t2_ms``, before
+    :func:`run_curve_fit` fits all voxels with the same settings.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        Signal with dimension ``model.dim``. Not modified.
+    model : CurveModel
+        Model to fit.
+    state : CurveFitState
+        Tool settings, as for :func:`run_curve_fit`. Not modified.
+    indices : dict
+        Zero-based position of the voxel per dimension of ``data``;
+        dimensions not named use 0, ``model.dim`` is ignored, indices
+        outside a dimension are clamped to it.
+
+    Returns
+    -------
+    xarray.Dataset
+        Fit result as of :func:`run_curve_fit`, with every voxel dimension
+        of size 1 and the coordinates of the voxel. Runs in this process.
+
+    Raises
+    ------
+    ValueError
+        As :func:`run_curve_fit`.
+    """
+    voxel = {
+        dim: [min(max(int(indices.get(dim, 0)), 0), size - 1)]
+        for dim, size in data.sizes.items()
+        if dim != model.dim
+    }
+    return run_curve_fit(
+        data.isel(voxel), model, state, ExecutionConfig(use_multiprocessing=False)
     )
 
 
@@ -428,10 +515,124 @@ def curve_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
     finite = values[np.isfinite(values)]
     if finite.size == 0:
         return f"{model.label}: no voxel could be fitted."
-    return (
+    summary = (
         f"{model.label}: {finite.size} of {values.size} voxels fitted, median "
         f"{model.result_variable} {np.median(finite):.4g} {model.result_unit}."
     )
+    maximum_ms = _maximum_t2_ms(model, result)
+    if maximum_ms is not None:
+        at_bound = int(np.count_nonzero(_at_upper_bound(finite, maximum_ms)))
+        if at_bound:
+            summary += f" {at_bound} at the upper bound {maximum_ms:.4g} ms."
+    return summary
+
+
+def curve_test_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
+    """Return a one-line note on a test fit of one voxel.
+
+    Parameters
+    ----------
+    model : CurveModel
+        Fitted model.
+    result : xarray.Dataset
+        Result of :func:`run_curve_test_fit`. Not modified.
+
+    Returns
+    -------
+    str
+        The fitted value with its unit and, for T2, whether it lies at the
+        upper bound, with a hint to raise the bound.
+    """
+    value = float(np.asarray(result[model.result_variable].values).ravel()[0])
+    if not np.isfinite(value):
+        return f"Test fit {model.label}: the selected voxel could not be fitted."
+    note = (
+        f"Test fit {model.label}: {model.result_variable} = {value:.4g} "
+        f"{model.result_unit} in the selected voxel."
+    )
+    maximum_ms = _maximum_t2_ms(model, result)
+    if maximum_ms is not None and _at_upper_bound(np.array(value), maximum_ms):
+        note += f" It lies at the upper bound {maximum_ms:.4g} ms; raise max T2."
+    return note
+
+
+def curve_fit_table(
+    model: CurveModel,
+    result: xr.Dataset,
+    indices: dict[str, int],
+    *,
+    test_fit: bool = False,
+) -> dict[str, Any]:
+    """Return the fitted values of one voxel as a small table.
+
+    The browser shows this table in the curve-fit tool for the selected
+    voxel, like the result table of the spectral fit tool.
+
+    Parameters
+    ----------
+    model : CurveModel
+        Fitted model.
+    result : xarray.Dataset
+        Fit result of :func:`run_curve_fit` or :func:`run_curve_test_fit`.
+        Not modified.
+    indices : dict
+        Position of the voxel per dimension of ``result``; dimensions not
+        named use 0.
+    test_fit : bool, optional
+        The result is a test fit of this voxel; only changes the row label.
+
+    Returns
+    -------
+    dict
+        ``{"columns": [...], "row": {...}}``. ``columns`` lists
+        ``{"name", "label"}`` of each fit parameter (for example ``t2`` with
+        label ``"T2 ms"``); ``row`` holds ``label`` (``"test fit"`` or
+        ``"map"``), ``values`` (one float or None per column, None for a
+        failed fit) and ``status`` (one per column). A status is
+        ``"at_upper_bound"`` for a T2 at ``attrs["maximum_t2_s"]``,
+        ``"estimated"`` for the other T2 values, ``"at_lower_bound"`` for
+        S0 = 0 of a T2 fit and ``""`` where the model reports no bound. The
+        result can be sent as JSON.
+    """
+    parameters = voxel_parameters(result, indices)
+    maximum_ms = _maximum_t2_ms(model, result)
+    columns, values, status = [], [], []
+    for name, label in _TABLE_COLUMNS[model.key]:
+        if name not in parameters:
+            continue
+        value = float(np.real(parameters[name]))
+        finite = np.isfinite(value)
+        columns.append({"name": name, "label": label})
+        values.append(value if finite else None)
+        if maximum_ms is None or not finite:
+            status.append("")
+        elif name == "t2":
+            at_bound = bool(_at_upper_bound(np.array(value), maximum_ms))
+            status.append("at_upper_bound" if at_bound else "estimated")
+        elif name == "s0":
+            status.append("at_lower_bound" if value <= 0 else "estimated")
+        else:
+            status.append("")
+    return {
+        "columns": columns,
+        "row": {
+            "label": "test fit" if test_fit else "map",
+            "values": values,
+            "status": status,
+        },
+    }
+
+
+def _maximum_t2_ms(model: CurveModel, result: xr.Dataset) -> float | None:
+    """Return the upper T2 bound of a T2 result in ms, or None."""
+    if model.key != "t2" or "maximum_t2_s" not in result.attrs:
+        return None
+    return float(result.attrs["maximum_t2_s"]) * 1000.0
+
+
+def _at_upper_bound(t2_ms: np.ndarray, maximum_ms: float) -> np.ndarray:
+    """Return where a T2 in ms lies at the upper bound."""
+    return np.asarray(t2_ms) >= maximum_ms * (1.0 - _BOUND_TOLERANCE)
 
 
 def curve_fit_settings(

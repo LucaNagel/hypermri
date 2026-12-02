@@ -79,9 +79,12 @@ of a view with the same browser code into one HTML file;
 in ``PYTHON_GROUPS`` in ``browser/viewer.js`` are switched off there; a new
 control group that needs Python belongs in that list, and a single input in an
 otherwise browser-only group is marked with ``needsPython``. The anatomy slice
-is the one Python answer saved for every choice: ``to_html`` stores the
-changed traits per slice as ``_anatomy_slices``, and the snapshot model shows
-them when the slider sends its controls. The documentation's viewer frames
+and the dimensions in ``SAVED_INDEX_DIMS`` (the metabolite) are the Python
+answers saved for every choice: ``to_html`` renders each combination and
+stores the traits that change as ``_saved_choices``, with equal values kept
+once, and the snapshot model shows them when a slider sends its controls. A
+slider whose values are saved carries the class ``hm-csi-snapshot-saved`` and
+stays switched on. The documentation's viewer frames
 are written by ``scripts/build_docs_snapshots.py``; run it after a visible
 change to the viewer.
 

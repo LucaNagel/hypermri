@@ -6,7 +6,7 @@
 // colour scales of map and anatomy, which Python sends with the view.
 
 const DISPLAY_SWITCHES = [
-  ["min_to_nan", "min → NaN", "Leave voxels below the colour minimum transparent"],
+  ["min_to_nan", "min → NaN", "Leave values below the colour minimum transparent (best and cubic: of the smoothed map)"],
   ["show_scalebar", "scalebar", "Scalebar in the corner (only with a physical voxel spacing)"],
   ["show_colorbar", "colorbar", "Colour bar beside the map"],
   ["show_grid_lines", "grid", "Axis grid lines over the map"],
@@ -31,7 +31,7 @@ function displayControls(v) {
   if (v.view.single_voxel) return [];
   const display = v.model.get("_display");
   const smoothing = select(v.view.smoothing_options, display.smoothing);
-  smoothing.title = "Smoothing between voxel centres (the voxel values stay the same)";
+  smoothing.title = "Smoothing between voxel centres (the voxel values stay the same); cubic can go slightly above or below them";
   smoothing.addEventListener("change", () => setDisplay(v, { smoothing: smoothing.value }));
   const cmap = select(v.view.map_cmaps, display.map_cmap);
   cmap.title = "Colour scale of the map (Python sends the new scale)";

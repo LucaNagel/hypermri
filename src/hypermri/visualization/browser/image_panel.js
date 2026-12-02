@@ -58,6 +58,172 @@ function hideBelowMinimum(z, zmin) {
   return z.map((line) => line.map((value) => (value < zmin ? null : value)));
 }
 
+// The same for a smoothed map, as a colour scale: Plotly's "best" smoothing
+// cannot interpolate next to missing voxels and draws blocks there, so every
+// value stays and the colours below the minimum are transparent. Plotly
+// looks up the colour after interpolating, so the edge follows the smoothed
+// image. The scale starts slightly lower: a value equal to the minimum stays
+// visible. Returns null for limits without a range, which leave no scale.
+function hideBelowMinimumColours(colorscale, zmin, zmax) {
+  if (!Number.isFinite(zmin) || !Number.isFinite(zmax) || !(zmax > zmin)) return null;
+  const share = 1e-6;
+  const start = share / (1 + share);
+  return {
+    zmin: zmin - share * (zmax - zmin),
+    zmax,
+    colorscale: [
+      [0, "rgba(0,0,0,0)"],
+      [start / 2, "rgba(0,0,0,0)"],
+      [start / 2, colorscale[0][1]],
+      ...colorscale.map(([position, colour]) => [start + position * (1 - start), colour]),
+    ],
+  };
+}
+
+// Samples drawn per voxel and axis with "cubic" smoothing; Plotly's "best"
+// smoothing interpolates between them. Large images get fewer samples: more
+// than CUBIC_MAX_SAMPLES per axis would be finer than the screen and slow.
+const CUBIC_FACTOR = 4;
+const CUBIC_MAX_SAMPLES = 512;
+
+function cubicFactor(z) {
+  const size = Math.max(z.length, z[0]?.length ?? 0, 1);
+  return Math.max(1, Math.min(CUBIC_FACTOR, Math.floor(CUBIC_MAX_SAMPLES / size)));
+}
+
+// Neighbours and weights of every drawn sample along an axis of n voxels,
+// for cubic (Catmull-Rom) and linear interpolation. Beyond the outer voxel
+// centres the outermost voxel is repeated.
+function cubicSamples(n, factor) {
+  return Array.from({ length: n * factor }, (_, i) => {
+    const position = (i + 0.5) / factor - 0.5;
+    const first = Math.floor(position);
+    const t = position - first;
+    return {
+      nearest: Math.floor(i / factor),
+      voxels: [-1, 0, 1, 2].map((step) => Math.min(n - 1, Math.max(0, first + step))),
+      cubic: [
+        (-t + 2 * t * t - t * t * t) / 2,
+        (2 - 5 * t * t + 3 * t * t * t) / 2,
+        (t + 4 * t * t - 3 * t * t * t) / 2,
+        (-t * t + t * t * t) / 2,
+      ],
+      linear: [0, 1 - t, t, 0],
+    };
+  });
+}
+
+// Cubic interpolation of a map, first along the rows, then along the columns.
+// Missing voxels stay missing and do not spread: samples in them are null,
+// and samples whose cubic neighbours include one are interpolated linearly
+// between the voxels that have a value.
+function cubicValues(z, factor) {
+  if (!z.length || !z[0].length) return z;
+  const values = z.map((line) => line.map((value) => (Number.isFinite(value) ? value : NaN)));
+  const columns = cubicSamples(values[0].length, factor);
+  const rows = cubicSamples(values.length, factor);
+  const alongRows = values.map((line) =>
+    columns.map(({ voxels: c, cubic: w }) =>
+      w[0] * line[c[0]] + w[1] * line[c[1]] + w[2] * line[c[2]] + w[3] * line[c[3]],
+    ),
+  );
+  return rows.map((row) => {
+    const [a, b, c, d] = row.voxels.map((r) => alongRows[r]);
+    const w = row.cubic;
+    return columns.map((column, i) => {
+      const value = w[0] * a[i] + w[1] * b[i] + w[2] * c[i] + w[3] * d[i];
+      return Number.isNaN(value) ? linearValue(values, row, column) : value;
+    });
+  });
+}
+
+function linearValue(values, row, column) {
+  if (Number.isNaN(values[row.nearest][column.nearest])) return null;
+  let sum = 0;
+  let total = 0;
+  row.voxels.forEach((r, i) => {
+    column.voxels.forEach((c, j) => {
+      const weight = row.linear[i] * column.linear[j];
+      if (!weight || Number.isNaN(values[r][c])) return;
+      sum += weight * values[r][c];
+      total += weight;
+    });
+  });
+  return sum / total;
+}
+
+// Positions of the drawn samples; the outer edges of the map stay in place.
+// Plotly draws a single voxel one unit wide.
+function cubicAxis(axis, factor) {
+  const step = axis.length > 1 ? axis[1] - axis[0] : 1;
+  return Array.from(
+    { length: axis.length * factor },
+    (_, i) => axis[0] + ((i + 0.5) / factor - 0.5) * step,
+  );
+}
+
+// Heatmap data for a smoothing option: "off", "fast" and "best" are Plotly's
+// own, "cubic" interpolates here first. An image too large for more than one
+// sample per voxel is drawn as with "best".
+function smoothedImage(z, x, y, smoothing) {
+  if (smoothing === "cubic") {
+    const factor = cubicFactor(z);
+    if (factor === 1) return { z, x, y, zsmooth: "best" };
+    return {
+      z: cubicValues(z, factor),
+      x: cubicAxis(x, factor),
+      y: cubicAxis(y, factor),
+      zsmooth: "best",
+    };
+  }
+  return { z, x, y, zsmooth: !smoothing || smoothing === "off" ? false : smoothing };
+}
+
+// The CSI map. Where "cubic" adds samples, it draws them without hover and, above
+// them, an invisible "csi" map of the voxels for clicks, labels and the
+// colour bar.
+function mapTraces(v, values, zmin, zmax) {
+  const view = v.view;
+  const display = v.model.get("_display");
+  const opacity = anatomyShown(v) ? v.model.get("_anatomy_opacity") : 1;
+  const image = smoothedImage(values, view.x, view.y, display.smoothing);
+  const colours = { zmin, zmax, colorscale: view.colorscale };
+  let drawn = { ...image, ...colours };
+  if (display.min_to_nan) {
+    const hidden =
+      image.zsmooth === "best" ? hideBelowMinimumColours(view.colorscale, zmin, zmax) : null;
+    drawn = hidden ? { ...image, ...hidden } : { ...drawn, z: hideBelowMinimum(image.z, zmin) };
+  }
+  const template = mapHoverTemplate(v, display);
+  const voxels = {
+    type: "heatmap",
+    name: "csi",
+    customdata: v.cachedHoverIndices,
+    // The value of voxels hidden by "min -> NaN" too.
+    text: values,
+    // "none" (not "skip") keeps the click events that select a voxel.
+    // A hovertemplate would show a label even with "none", so it is
+    // only set while tooltips are on. The overlay above has no hover
+    // of its own, so clicks reach this map; its value is shown here.
+    hoverinfo: template ? undefined : "none",
+    hovertemplate: template,
+    showscale: Boolean(display.show_colorbar),
+    colorbar: colourBarPlace(v, 0),
+  };
+  if (image.z === values) return [{ ...voxels, ...drawn, opacity }];
+  return [
+    {
+      type: "heatmap",
+      name: "csi smoothed",
+      ...drawn,
+      opacity,
+      showscale: false,
+      hoverinfo: "skip",
+    },
+    { ...voxels, z: values, x: view.x, y: view.y, ...colours, zsmooth: false, opacity: 0 },
+  ];
+}
+
 // Index of the voxel centre nearest to `value`, or -1 outside the voxels
 // (more than half a voxel beyond the first or last centre).
 function nearestCentre(centres, value) {
@@ -163,13 +329,10 @@ function overlayTraces(v) {
   return [
     {
       type: "heatmap",
-      z: v.overlayZ,
-      x: layer.x,
-      y: layer.y,
+      ...smoothedImage(v.overlayZ, layer.x, layer.y, display.overlay_smoothing),
       zmin: layer.zmin ?? undefined,
       zmax: layer.zmax ?? undefined,
       colorscale: layer.colorscale,
-      zsmooth: display.overlay_smoothing && display.overlay_smoothing !== "off" ? display.overlay_smoothing : false,
       opacity: v.model.get("_overlay_opacity"),
       hoverinfo: "skip",
       name: "overlay",
@@ -569,7 +732,6 @@ function drawImagePanel(v) {
   const display = v.model.get("_display");
   const values = planeValues(v, k);
   const [zmin, zmax] = mapColourLimits(v, values);
-  const z = display.min_to_nan ? hideBelowMinimum(values, zmin) : values;
   const x = view.x[column];
   const y = view.y[row];
   const dx = view.x.length > 1 ? Math.abs(view.x[1] - view.x[0]) / 2 : 0.5;
@@ -590,29 +752,7 @@ function drawImagePanel(v) {
     panel,
     [
       ...anatomyTraces(v),
-      {
-        type: "heatmap",
-        name: "csi",
-        z,
-        x: view.x,
-        y: view.y,
-        zmin,
-        zmax,
-        opacity: anatomyShown(v) ? v.model.get("_anatomy_opacity") : 1,
-        colorscale: view.colorscale,
-        zsmooth: display.smoothing === "off" ? false : display.smoothing,
-        customdata: v.cachedHoverIndices,
-        // The value of voxels hidden by "min -> NaN" too.
-        text: values,
-        // "none" (not "skip") keeps the click events that select a voxel.
-        // A hovertemplate would show a label even with "none", so it is
-        // only set while tooltips are on. The overlay above has no hover
-        // of its own, so clicks reach this map; its value is shown here.
-        hoverinfo: mapHoverTemplate(v, display) ? undefined : "none",
-        hovertemplate: mapHoverTemplate(v, display),
-        showscale: Boolean(display.show_colorbar),
-        colorbar: colourBarPlace(v, 0),
-      },
+      ...mapTraces(v, values, zmin, zmax),
       ...overlayTraces(v),
       ...(display.show_masks === false ? [] : maskTraces(v)),
       ...(display.show_masks === false || display.show_mask_outlines === false

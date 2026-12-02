@@ -286,12 +286,27 @@ def _validate_dataset_entry(name: str, dataset: dict, path: Path) -> None:
         )
 
 
+def _registry_entries(registry: dict) -> dict:
+    """Return the example and reference entries of a registry by name.
+
+    Reference datasets are public datasets that the real-data tests also read
+    from their own cache (``test_data_root_env``); they can be downloaded like
+    any example dataset. The registry validation keeps the names unique across
+    both sections.
+    """
+    return {**registry.get("datasets", {}), **registry.get("reference_datasets", {})}
+
+
 def list_datasets(
     registry: dict | None = None,
     *,
     include_unavailable: bool = False,
 ) -> list[str]:
     """Return example dataset names that are approved for use.
+
+    The names cover both registry sections: example datasets and the public
+    reference datasets of the real-data tests, such as the BrukerAPI Lego
+    phantom ``"brukerapi_pv601_lego_phantom"``.
 
     Parameters
     ----------
@@ -309,7 +324,7 @@ def list_datasets(
     """
     if registry is None:
         registry = load_registry()
-    datasets = registry.get("datasets", {})
+    datasets = _registry_entries(registry)
     if include_unavailable:
         return sorted(datasets)
     return sorted(
@@ -345,9 +360,8 @@ def get_dataset_info(name: str = "tutorial", registry: dict | None = None) -> di
     """
     if registry is None:
         registry = load_registry()
-    datasets = registry.get("datasets", {})
     try:
-        return datasets[name]
+        return _registry_entries(registry)[name]
     except KeyError as exc:
         available = ", ".join(list_datasets(registry)) or "none"
         raise DatasetError(
@@ -851,7 +865,7 @@ def fetch_example_data(
     --------
     >>> from hypermri import Study
     >>> from hypermri.datasets import fetch_example_data
-    >>> path = fetch_example_data("example_session")  # doctest: +SKIP
+    >>> path = fetch_example_data("brukerapi_pv601_lego_phantom")  # doctest: +SKIP
     >>> study = Study(path)  # doctest: +SKIP
     """
     registry = load_registry(registry_path)
