@@ -221,15 +221,29 @@ class _Display:
 
         Parameters
         ----------
-        smoothing : {"off", "fast", "best"} or None, optional
+        smoothing : {"off", "fast", "best", "cubic"} or None, optional
             Smoothing between voxel centres: ``"off"`` shows each voxel as a
-            square, ``"fast"`` and ``"best"`` are Plotly's heatmap smoothing.
+            square, ``"fast"`` and ``"best"`` are Plotly's heatmap smoothing
+            (``"best"`` is bilinear). ``"cubic"`` draws a Catmull-Rom
+            interpolation with up to four samples per voxel and axis and
+            at most 512 samples per axis; images with more than 256 voxels
+            along an axis are drawn as with ``"best"``. Views that start
+            smoothed use ``"cubic"``. It is smoother than ``"best"``, but can
+            go slightly above or below the voxel values, also near the
+            threshold of ``min_to_nan``, and does not pass exactly through
+            them. Next to missing (NaN) voxels it
+            interpolates linearly; missing voxels stay empty.
             Stored as ``state.spatial.interpolation`` (False for ``"off"``)
             and ``state.spatial.zsmooth_mode``. Voxel values and indices are
             unchanged; only the drawing is smoothed.
         min_to_nan : bool or None, optional
-            Leave voxels below the lower colour limit transparent
+            Leave values below the lower colour limit transparent
             (``state.spatial.min_to_nan``), so an anatomy below shows through.
+            With ``"best"`` and ``"cubic"`` smoothing the limit applies to the
+            smoothed image, so the edge can cross voxels; with ``"off"`` and
+            ``"fast"`` whole voxels are hidden before smoothing. If the lower
+            limit is not below the upper one, values are always hidden before
+            Plotly's smoothing.
         show_scalebar : bool or None, optional
             Draw a scalebar in the lower right corner
             (``state.spatial.show_scalebar``). It appears only when the image
@@ -274,7 +288,7 @@ class _Display:
             drawn area is shown instead. A choice of this view,
             not stored in :attr:`state`; on by default. Only shown while
             ``show_masks`` is on.
-        overlay_smoothing : {"off", "fast", "best"} or None, optional
+        overlay_smoothing : {"off", "fast", "best", "cubic"} or None, optional
             Smoothing of the overlay drawn above the map, as ``smoothing``
             for the map (``state.overlay.smoothing``, ``"off"`` by default).
             The overlay values are unchanged.
@@ -290,7 +304,8 @@ class _Display:
         ------
         ValueError
             If ``smoothing`` or ``overlay_smoothing`` is not one of
-            ``"off"``, ``"fast"``, ``"best"``, or a colormap name is unknown.
+            ``"off"``, ``"fast"``, ``"best"``, ``"cubic"``, or a colormap
+            name is unknown.
 
         Examples
         --------

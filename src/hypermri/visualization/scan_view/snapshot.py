@@ -4,10 +4,11 @@ The snapshot holds the browser code of the viewer, its style, Plotly.js and
 the values the widget has sent to the browser, so it opens in any browser
 without Python. Everything the browser does on its own keeps working: voxel
 and curve-position selection, hover values, colour range, curve axes and
-the display switches. Every slice of an anatomy drawn under a map is saved
-as well, so its slider and "follow map" also work. Other controls that need
-Python to compute a new block (map slices, processing, overlays, masks and
-tools) are shown switched off.
+the display switches. Every slice of an anatomy drawn under a map and every
+metabolite (:data:`SAVED_INDEX_DIMS`) are saved as well, so their sliders
+and "follow map" also work. Other controls that need Python to compute a new
+block (map slices, processing, overlays, masks and tools) are shown switched
+off.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import base64
 import copy
 import dataclasses
 import html
+import itertools
 import json
 from importlib.resources import files as resource_files
 from typing import TYPE_CHECKING, Any, Literal
@@ -25,7 +27,7 @@ from hypermri.visualization.layout import browser_script
 if TYPE_CHECKING:
     from hypermri.visualization.scan_view.widget import ScanView
 
-__all__ = ["PLOTLY_JS_SOURCES", "snapshot_html"]
+__all__ = ["PLOTLY_JS_SOURCES", "SAVED_INDEX_DIMS", "snapshot_html"]
 
 #: Where a snapshot takes Plotly.js from: ``"inline"`` embeds the copy of the
 #: installed plotly package (about 4.6 MB, works offline), ``"cdn"`` loads
@@ -79,58 +81,105 @@ def _snapshot_state(view: ScanView) -> dict[str, Any]:
     return state
 
 
-def _anatomy_slice_states(
-    view: ScanView, shown: dict[str, Any]
-) -> dict[str, dict[str, Any]] | None:
-    """Return the traits that change with each anatomy slice under the map.
+#: Slider dimensions whose every index is saved in a snapshot, so the slider
+#: works without Python. Each index costs one render per anatomy choice and
+#: adds the plane of the map to the page.
+SAVED_INDEX_DIMS = ("metabolite_idx",)
 
-    The view is rendered once with the anatomy following the map and once
-    per anatomy slice, as the slider in the notebook does. Its display
-    state is then put back and rendered again, so the view shows what it
-    showed before.
+
+def _restore(view: ScanView, saved: Any) -> None:
+    """Put the display state *saved* back and render the view again."""
+    for field in dataclasses.fields(saved):
+        setattr(view.state, field.name, copy.deepcopy(getattr(saved, field.name)))
+    view._render()
+    view._controls = view._current_controls()
+
+
+def _saved_choices(view: ScanView, shown: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the traits of every slider choice the snapshot can show.
+
+    The choices are the anatomy slice under the map (each slice and "follow
+    map") and every index of the dimensions in :data:`SAVED_INDEX_DIMS`
+    that has a slider, in all combinations. For each combination the view
+    starts from the shown state, gets the same ``_controls`` the browser
+    sliders send (anatomy first, as it may move the map slice) and is
+    rendered. Afterwards the display state is put back and rendered again,
+    so the view shows what it showed before.
 
     Parameters
     ----------
     view : ScanView
-        Viewer with an anatomy drawn under its map.
+        Viewer to save.
     shown : dict
         :func:`_snapshot_state` of the view as it is shown.
 
     Returns
     -------
     dict or None
-        ``"follow"`` and the slice index as text (``"0"``, ``"1"``, ...)
-        mapped to the values of every trait that differs between the
-        choices, such as the anatomy plane, its range and ``_controls``.
-        None when no anatomy is drawn under a map or it has a single slice.
+        ``{"anatomy": bool, "dims": [...], "values": [...], "choices":
+        [...]}``. ``anatomy`` tells whether the anatomy slider is saved,
+        ``dims`` names the saved index dimensions. Each entry of
+        ``choices`` has ``"indices"`` (dimension to index), ``"anatomy"``
+        (slice index or None for "follow map", only when ``anatomy`` is
+        true) and ``"traits"``: every trait that differs between choices,
+        mapped to its value as a position in ``values``. Equal values are
+        stored once, so a map plane shared by several anatomy slices and an
+        anatomy plane shared by several metabolites cost no extra space.
+        None when there is nothing to choose.
     """
-    if view._anatomy_data() is None or view._outline is not None:
-        return None
-    _, count = view._anatomy_slice_axis()
-    if count < 2:
+    anatomy_choices: list[int | None] = []
+    if view._anatomy_data() is not None and view._outline is None:
+        _, count = view._anatomy_slice_axis()
+        if count > 1:
+            anatomy_choices = [None, *range(count)]
+    sizes = view._view.get("other_dims", {})
+    dims = [dim for dim in SAVED_INDEX_DIMS if sizes.get(dim, 1) > 1]
+    if not anatomy_choices and not dims:
         return None
     saved = copy.deepcopy(view.state)
-    states = {}
+    rendered = []
     try:
-        for choice in (None, *range(count)):
-            view.set_anatomy_slice(choice)
-            key = "follow" if choice is None else str(choice)
-            states[key] = _snapshot_state(view)
+        for anatomy in anatomy_choices or [None]:
+            for combination in itertools.product(*(range(sizes[d]) for d in dims)):
+                _restore(view, saved)
+                if anatomy_choices:
+                    view.set_anatomy_slice(anatomy)
+                choice: dict[str, Any] = {
+                    "indices": dict(zip(dims, combination, strict=True))
+                }
+                if choice["indices"]:
+                    controls = view._controls
+                    indices = {**controls["indices"], **choice["indices"]}
+                    view._controls = {**controls, "indices": indices}
+                if anatomy_choices:
+                    choice["anatomy"] = anatomy
+                rendered.append((choice, _snapshot_state(view)))
     finally:
-        for field in dataclasses.fields(saved):
-            setattr(view.state, field.name, getattr(saved, field.name))
-        view._render()
-        view._controls = view._current_controls()
+        _restore(view, saved)
     changed = sorted(
         {
             name
-            for state in states.values()
+            for _, state in rendered
             for name, value in state.items()
             if value != shown[name]
         }
     )
+    values: list[Any] = []
+    positions: dict[str, int] = {}
+    for choice, state in rendered:
+        traits = {}
+        for name in changed:
+            text = json.dumps(state[name], sort_keys=True, allow_nan=False)
+            if text not in positions:
+                positions[text] = len(values)
+                values.append(state[name])
+            traits[name] = positions[text]
+        choice["traits"] = traits
     return {
-        key: {name: state[name] for name in changed} for key, state in states.items()
+        "anatomy": bool(anatomy_choices),
+        "dims": dims,
+        "values": values,
+        "choices": [choice for choice, _ in rendered],
     }
 
 
@@ -148,8 +197,9 @@ def snapshot_html(
     ----------
     view : ScanView
         Viewer whose shown plane, selection, colour range, masks, layers and
-        name are saved. With an anatomy under the map the view is rendered
-        once per anatomy slice and then shows what it showed before.
+        name are saved. With an anatomy under the map or several
+        metabolites, the view is rendered once per combination of anatomy
+        slice and metabolite and then shows what it showed before.
     plotly_js : {"inline", "cdn"}, optional
         Source of Plotly.js, see :data:`PLOTLY_JS_SOURCES`. Default
         ``"inline"``.
@@ -160,7 +210,9 @@ def snapshot_html(
         Complete HTML document (UTF-8). Its size is dominated by Plotly.js
         when ``plotly_js="inline"`` and otherwise by the float32 block of
         the shown plane, stored as base64 text (4/3 of its size in bytes).
-        An anatomy under the map adds one anatomy plane per slice.
+        An anatomy under the map adds one anatomy plane per slice, and
+        each further metabolite one map plane per map slice the anatomy
+        slider reaches.
 
     Raises
     ------
@@ -184,9 +236,9 @@ def snapshot_html(
     css = folder.joinpath("viewer.css").read_text(encoding="utf-8")
     start = folder.joinpath("snapshot.js").read_text(encoding="utf-8")
     shown = _snapshot_state(view)
-    anatomy_slices = _anatomy_slice_states(view, shown)
-    if anatomy_slices is not None:
-        shown["_anatomy_slices"] = anatomy_slices
+    choices = _saved_choices(view, shown)
+    if choices is not None:
+        shown["_saved_choices"] = choices
     state = json.dumps(shown, allow_nan=False).replace("</", "<\\/")
     title = html.escape(view.name or "hypermri scan view")
     return f"""<!doctype html>

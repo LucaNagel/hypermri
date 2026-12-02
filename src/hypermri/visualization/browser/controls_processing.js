@@ -53,6 +53,7 @@ function sliceControls(v) {
     slider.min = 0;
     slider.max = size - 1;
     slider.value = controls.indices?.[dim] ?? 0;
+    if (v.isSnapshot && savedInSnapshot(v, dim)) slider.classList.add("hm-csi-snapshot-saved");
     const value = element("span", "hm-csi-value", shown(slider.value));
     // While the slider is dragged, every new index is sent, so the image and
     // the slice bands of linked views follow.

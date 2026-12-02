@@ -86,6 +86,7 @@ class FigureSource:
 
 THUMBNAILS: dict[str, ViewerSource | FigureSource] = {
     "loading": ViewerSource("snapshots/rare.html", (125, 60, 705, 440)),
+    "pyruvate_bssfp": ViewerSource("generated/bssfp_t2_cor.html", (0, 75, 800, 480)),
     "reconstruction": ViewerSource("snapshots/flash_raw.html", (125, 85, 705, 465)),
     "spectroscopy_fitting": FigureSource("spectroscopy_fitting", 0),
     "viewer": ViewerSource("snapshots/csi_map.html", (0, 50, 800, 455)),

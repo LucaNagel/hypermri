@@ -41,7 +41,10 @@ def _fit_adc_voxel(signal, dynamic_coords, fit_params, indices):
 
 def _fit_t2_voxel(signal, dynamic_coords, fit_params, indices):
     return t2._fit_decay(
-        signal, dynamic_coords, fit_params["signal_threshold"]
+        signal,
+        dynamic_coords,
+        fit_params["signal_threshold"],
+        t2.maximum_t2_s(fit_params),
     ), indices
 
 
@@ -268,8 +271,9 @@ def fit_t2(
         times and at least two distinct times. All other dimensions are fitted
         independently, retaining their order, coordinates and orientation.
     fit_params : T2FitOptions or dict or xarray.Dataset or None, optional
-        Signal threshold, dynamic_dim and shared worker options. None uses
-        threshold 1e-5 in input units and existing worker defaults. Ordinary
+        Signal threshold, upper T2 bound in ms, dynamic_dim and shared worker
+        options. None uses threshold 1e-5 in input units, at most 5000 ms and
+        existing worker defaults. Ordinary
         settings are prepared once; prepared datasets are validated and reused.
     return_params_info : bool, optional
         Validate settings/sampling and return None without reading/fitting signal.
@@ -277,7 +281,7 @@ def fit_t2(
     Returns
     -------
     xarray.Dataset or None
-        Float64 t2 in ms (maximum 5000 ms), s0 in input signal units and rss_t2,
+        Float64 t2 in ms (at most ``maximum_t2_ms``, default 5000 ms), s0 in input signal units and rss_t2,
         the sum of squared magnitude signal residuals over included echoes, in
         squared signal units.
         echo_times_s supports model reconstruction. Compatible coordinates and
@@ -293,8 +297,10 @@ def fit_t2(
     Notes
     -----
     Uses unweighted nonlinear least squares, no offset, all echoes, S0 >= 0 and
-    0 < T2 <= 5 s; S0 has no finite upper bound. The fixed model bound is
-    applied during optimization and recorded as maximum_t2_s in result attributes.
+    0 < T2 <= maximum_t2_ms (default 5000 ms); S0 has no finite upper bound.
+    The bound is applied during optimization and recorded as maximum_t2_s in
+    result attributes. A voxel whose T2 lies at the bound decays more slowly
+    than the bound allows; raise the bound or treat its T2 as a lower limit.
     Only finite magnitudes strictly above threshold participate; at least three
     valid echoes and two distinct times are required per voxel. A log regression
     initializes the signal-space solver.

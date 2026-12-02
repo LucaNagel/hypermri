@@ -21,7 +21,10 @@ from typing import Any
 
 from hypermri._optional import _import_optional
 from hypermri.visualization.scan_view import ScanView, plot_scan, plot_side_by_side
-from hypermri.visualization.scan_view.side_by_side import views_over
+from hypermri.visualization.scan_view.side_by_side import (
+    share_masks_between,
+    views_over,
+)
 
 _import_optional("ipywidgets")
 
@@ -73,6 +76,9 @@ class StudyView(ipywidgets.VBox):
         self._shown: dict[
             Hashable, tuple[tuple[Hashable, ...], tuple[ScanView, ...]]
         ] = {}
+        # Scan key to the hidden view through which a scan under another one
+        # shares the masks.
+        self._hidden: dict[Hashable, ScanView] = {}
         self._updating = False
         self._ticks: dict[Hashable, ipywidgets.Checkbox] = {}
         self._unders: dict[Hashable, ipywidgets.Dropdown] = {}
@@ -176,7 +182,9 @@ class StudyView(ipywidgets.VBox):
             slices lie (:meth:`ScanView.show_anatomy_plane
             <hypermri.visualization.scan_view.ScanView.show_anatomy_plane>`).
             Lower scans should share the session's scanner coordinates; they
-            get no view of their own. None or an empty list draws nothing
+            get no view of their own, but masks are shared with them and
+            stored in their ``scan.masks``. If that is not possible, the
+            status line says why. None or an empty list draws nothing
             underneath.
 
         Raises
@@ -290,6 +298,35 @@ class StudyView(ipywidgets.VBox):
         for _, scan_views in shown.values():
             if len(scan_views) > 1:
                 scan_views[0].link_frames(*scan_views[1:])
+        self._share_masks_underneath(views)
+
+    def _share_masks_underneath(self, views: list[ScanView]) -> None:
+        """Share the masks of the shown *views* with the scans under them.
+
+        Every lower scan gets a hidden view, which keeps the masks on the
+        grid of that scan. The status line names the scans for which this is
+        not possible; the links of the other views stay.
+        """
+        unders = [under for keys, _ in self._shown.values() for under in keys]
+        for key in [key for key in self._hidden if key not in unders]:
+            view = self._hidden.pop(key)
+            view.unlink()
+            view.close()
+        for view in self._hidden.values():
+            view.unlink()
+        if self._status.value:
+            return  # the shown views could not be linked either
+        linked: list[ScanView] = []
+        problems = []
+        for key in unders:
+            try:
+                if key not in self._hidden:
+                    self._hidden[key] = plot_scan(self._study[key], image_only=True)
+                share_masks_between(views, [*linked, self._hidden[key]])
+                linked.append(self._hidden[key])
+            except ValueError as error:
+                problems.append(f"Masks not shared with {_key_text(key)}: {error}")
+        self._status.value = "<br>".join(problems)
 
     def _scan_views(
         self, key: Hashable, unders: tuple[Hashable, ...]

@@ -319,12 +319,14 @@ class _FitResults:
         the fit tool and the mask statistics follow the selected voxel, too.
         """
         self._update_fit_table()
+        self._update_curve_fit_table()
         self._update_mask_statistics()
         if self._kspace_shown():
             self._fit_voxel = None
             self._fit_curves = {}
             return
-        if self._curve_fit is not None and self._curve_dim == self._curve_fit[0].dim:
+        curve_fits = [fit[0] for fit in (self._curve_fit, self._curve_test_fit) if fit]
+        if any(model.dim == self._curve_dim for model in curve_fits):
             self._update_curve_fit_curves(force=force)
             return
         fits = self._fit_datasets() if self._curve_dim == SPECTRAL_DIM else {}

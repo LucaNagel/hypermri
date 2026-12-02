@@ -21,6 +21,7 @@ from plotly.offline import get_plotlyjs_version  # noqa: E402
 # Pytest puts this test directory on sys.path (rootdir-less "prepend" import
 # mode), so the sibling module imports by its basename even under python -I.
 from test_scan_view import (  # noqa: E402
+    _interleaved_image,
     _stacked_anatomy_scan,
     _stacked_csi,
     _view,
@@ -90,48 +91,124 @@ def test_snapshot_rejects_an_unknown_plotly_source():
         view.to_html(plotly_js="local")
 
 
-def test_snapshot_saves_every_anatomy_slice_and_keeps_the_view():
+def _decoded(choices, choice, name):
+    """Return the saved value of trait *name* for *choice*, decoded."""
+    value = choices["values"][choice["traits"][name]]
+    if isinstance(value, dict) and "base64" in value:
+        return base64.b64decode(value["base64"])
+    return value
+
+
+def _shown(view):
+    """Return what the view sends to the browser, to compare before and after."""
+    return {
+        "state": repr(view.state),
+        "controls": view._controls,
+        "block": bytes(view._block),
+        "anatomy": bytes(view._anatomy),
+        "selection": view.selection,
+    }
+
+
+def _anatomy_view(split_metabolites=False):
     scan = SimpleNamespace(primary_data=_stacked_csi(), is_spectroscopic=True)
     # Invented anatomy whose pixel value also tells its slice: x + 100 y +
     # 1000 z (mm), so every anatomy slice is a different plane.
     anatomy = _stacked_anatomy_scan()
     anatomy.primary_data = anatomy.primary_data + 1000.0 * anatomy.primary_data.z
-    view = plot_scan(scan, anatomy=anatomy, state=_plot_state())
+    return plot_scan(
+        scan,
+        anatomy=anatomy,
+        state=_plot_state(),
+        split_metabolites=split_metabolites,
+    )
+
+
+def _metabolite_controls(view, metabolite):
+    indices = {**view._controls["indices"], "metabolite_idx": metabolite}
+    return {**view._controls, "indices": indices}
+
+
+def test_snapshot_saves_every_anatomy_slice_and_keeps_the_view():
+    view = _anatomy_view()
     view.set_anatomy_slice(4)
-    before = {
-        "state": repr(view.state),
-        "controls": view._controls,
-        "block": bytes(view._block),
-        "anatomy": bytes(view._anatomy),
-        "selection": view.selection,
-    }
+    before = _shown(view)
     state = _state(view.to_html(plotly_js="cdn"))
 
-    slices = state["_anatomy_slices"]
-    assert sorted(slices) == ["0", "1", "2", "3", "4", "follow"]
+    choices = state["_saved_choices"]
+    assert choices["anatomy"] is True and choices["dims"] == []
+    by_slice = {choice["anatomy"]: choice for choice in choices["choices"]}
+    assert sorted(by_slice, key=str) == [0, 1, 2, 3, 4, None]
     # Each choice carries what the notebook slider would show: the drawn
     # anatomy slice, the controls and, for this stacked map, the map slice
     # nearest to it (anatomy z = -4..4 mm, map z = 0, 4, 8 mm).
-    for key, saved in slices.items():
-        assert {"_anatomy", "_controls", "_view"} <= set(saved)
+    for slice_, choice in by_slice.items():
+        assert {"_anatomy", "_controls", "_view"} <= set(choice["traits"])
         # Following the map at z = 4 mm draws anatomy slice 4 as well.
-        expected = 4 if key == "follow" else int(key)
-        assert saved["_view"]["anatomy"]["slice_index"] == expected
-    assert slices["4"]["_controls"]["indices"]["slice_idx"] == 1
-    assert slices["follow"]["_controls"]["anatomy"] == {"slice": None}
-    assert slices["4"]["_anatomy"] == state["_anatomy"]
-    assert slices["0"]["_anatomy"] != state["_anatomy"]
+        expected = 4 if slice_ is None else slice_
+        view_trait = _decoded(choices, choice, "_view")
+        assert view_trait["anatomy"]["slice_index"] == expected
+    assert _decoded(choices, by_slice[4], "_controls")["indices"]["slice_idx"] == 1
+    assert _decoded(choices, by_slice[None], "_controls")["anatomy"] == {"slice": None}
+    assert _decoded(choices, by_slice[4], "_anatomy") == before["anatomy"]
+    assert _decoded(choices, by_slice[0], "_anatomy") != before["anatomy"]
+    # "Follow map" and slice 4 draw the same anatomy plane, stored once.
+    assert by_slice[None]["traits"]["_anatomy"] == by_slice[4]["traits"]["_anatomy"]
 
-    after = {
-        "state": repr(view.state),
-        "controls": view._controls,
-        "block": bytes(view._block),
-        "anatomy": bytes(view._anatomy),
-        "selection": view.selection,
+    assert _shown(view) == before
+
+
+def test_snapshot_saves_every_metabolite_and_keeps_the_view():
+    scan = _interleaved_image()
+    view = plot_scan(scan)
+    expected = {}
+    for metabolite in (0, 1):
+        view._controls = _metabolite_controls(view, metabolite)
+        expected[metabolite] = bytes(view._block)
+    assert expected[0] != expected[1]
+    before = _shown(view)
+    state = _state(view.to_html(plotly_js="cdn"))
+
+    choices = state["_saved_choices"]
+    assert choices["anatomy"] is False and choices["dims"] == ["metabolite_idx"]
+    by_metabolite = {
+        choice["indices"]["metabolite_idx"]: choice for choice in choices["choices"]
     }
-    assert after == before
+    assert sorted(by_metabolite) == [0, 1]
+    for metabolite, choice in by_metabolite.items():
+        assert "anatomy" not in choice
+        assert _decoded(choices, choice, "_block") == expected[metabolite]
+        controls = _decoded(choices, choice, "_controls")
+        assert controls["indices"]["metabolite_idx"] == metabolite
+    assert _shown(view) == before
 
 
-def test_snapshot_without_anatomy_saves_no_slices():
+def test_snapshot_saves_every_anatomy_slice_for_every_metabolite():
+    view = _anatomy_view(split_metabolites=True)
+    assert view._view["other_dims"]["metabolite_idx"] == 2
+    before = _shown(view)
+    choices = _state(view.to_html(plotly_js="cdn"))["_saved_choices"]
+
+    assert choices["anatomy"] is True and choices["dims"] == ["metabolite_idx"]
+    keys = {
+        (choice["anatomy"], choice["indices"]["metabolite_idx"])
+        for choice in choices["choices"]
+    }
+    assert keys == {(s, m) for s in (None, 0, 1, 2, 3, 4) for m in (0, 1)}
+    by_key = {
+        (choice["anatomy"], choice["indices"]["metabolite_idx"]): choice["traits"]
+        for choice in choices["choices"]
+    }
+    # The anatomy plane does not depend on the metabolite, so both share it.
+    for slice_ in (None, 0, 4):
+        assert by_key[(slice_, 0)]["_anatomy"] == by_key[(slice_, 1)]["_anatomy"]
+    # Anatomy slices 0 and 1 (z = -4, -2 mm) both move the map to its slice
+    # at z = 0 mm, so they share the map plane of each metabolite.
+    assert by_key[(0, 1)]["_block"] == by_key[(1, 1)]["_block"]
+    assert by_key[(4, 0)]["_block"] != by_key[(4, 1)]["_block"]
+    assert _shown(view) == before
+
+
+def test_snapshot_without_anatomy_or_metabolites_saves_no_choices():
     view, _ = _view()
-    assert "_anatomy_slices" not in _state(view.to_html(plotly_js="cdn"))
+    assert "_saved_choices" not in _state(view.to_html(plotly_js="cdn"))

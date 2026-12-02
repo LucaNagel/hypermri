@@ -54,6 +54,19 @@ coupling weights, singular-design zeros and clipping policy are preserved.
 .. automodule:: hypermri.analysis.spectroscopy.metabolites
    :members:
 
+Metabolite time curves
+~~~~~~~~~~~~~~~~~~~~~~
+
+``calculate_auc_ratio`` aligns the phase of the ROI voxels itself, so pass it
+the unmodified complex images. ``compute_phase_aligned_data`` applies the same
+alignment to a whole image series, for example for time curves or maps. For
+alternating pyruvate and lactate frames set ``n_interleaved=2``, use the real
+part of ``aligned_data``, and check its imaginary part for phase changes over
+time. ``phase_rad`` in the same Dataset holds the phase removed from each voxel
+and metabolite.
+A small positive bias from noise remains; its size and the other limits are
+listed in the function notes.
+
 .. automodule:: hypermri.analysis.spectroscopy.kinetics
    :members:
 

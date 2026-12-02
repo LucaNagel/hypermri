@@ -97,13 +97,16 @@ function gridItems(node) {
 
 const NEEDS_PYTHON = "Needs Python: open the notebook with a running kernel to change this.";
 
+// Inputs that only move the browser's selection, and sliders whose every
+// value the snapshot saved, keep working; the others are greyed out with
+// their label.
 function switchOffGroup(group) {
-  group.classList.add("hm-csi-needs-python");
-  group.title = NEEDS_PYTHON;
-  // Inputs that only move the browser's selection keep working.
   for (const input of group.querySelectorAll("input, select, button, textarea")) {
-    if (input.classList.contains("hm-csi-browser-only")) continue;
+    if (input.classList.contains("hm-csi-browser-only") || input.classList.contains("hm-csi-snapshot-saved")) continue;
     input.disabled = true;
+    const shown = input.closest(".hm-csi-control") ?? input;
+    shown.classList.add("hm-csi-needs-python");
+    shown.title = NEEDS_PYTHON;
   }
 }
 
@@ -215,10 +218,22 @@ function onSelection(v) {
   if (v.Plotly) draw(v);
 }
 
-// In a snapshot only the anatomy slice has values saved for every choice.
+// In a snapshot only the anatomy slice and the indices of saved dimensions
+// (the metabolite) have values saved for every choice.
 function snapshotAnswers(v, update) {
-  const names = Object.keys(update);
-  return names.length === 1 && names[0] === "anatomy" && Boolean(v.model.get("_anatomy_slices"));
+  const saved = v.model.get("_saved_choices");
+  if (!saved) return false;
+  const shown = v.model.get("_controls").indices ?? {};
+  return Object.entries(update).every(([name, value]) => {
+    if (name === "anatomy") return saved.anatomy;
+    if (name !== "indices") return false;
+    return Object.entries(value).every(([dim, index]) => saved.dims.includes(dim) || index === shown[dim]);
+  });
+}
+
+// True when a snapshot saved every index of the slider dimension `dim`.
+function savedInSnapshot(v, dim) {
+  return Boolean(v.model.get("_saved_choices")?.dims.includes(dim));
 }
 
 function sendControls(v, update) {
@@ -480,6 +495,7 @@ function render({ model, el }) {
     "change:_roi_mean": onRoiMean,
     "change:_fit_curves": onFitCurves,
     "change:_fit_table": onFitTable,
+    "change:_curve_fit_table": onCurveFitTable,
     "change:_mask_statistics": onMaskStatistics,
     "change:_other_metabolite": onOtherMetabolite,
     "change:tool": onTool,

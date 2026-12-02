@@ -4,12 +4,21 @@ Each tutorial is a short notebook: the code cells are run while the
 documentation is built, and the output below them is the real result.
 Copy the cells into Jupyter to follow along.
 
-The loading, reconstruction and viewer tutorials use the public Lego phantom
-session described in {doc}`../getting_started/first_look`.
+The data of the pyruvate tutorial are restricted for now; use your own study
+to follow along. The loading, reconstruction
+and viewer tutorials use the public *Lego phantom* session of the BrukerAPI
+test data set (Pšorn, Zenodo,
+[doi:10.5281/zenodo.4048253](https://doi.org/10.5281/zenodo.4048253),
+CC-BY-4.0): 45 Bruker ParaVision 6.0.1 scans of a Lego brick in water,
+including FLASH, RARE, EPI, diffusion, CSI and single-voxel spectroscopy.
+Download
+[20200612_094625_lego_phantom_3_1_2.zip](https://zenodo.org/records/4048253/files/20200612_094625_lego_phantom_3_1_2.zip?download=1)
+(780 MB) and unpack it.
 
 ```{toctree}
 :hidden:
 
+pyruvate_bssfp
 loading
 reconstruction
 spectroscopy_fitting
@@ -19,6 +28,19 @@ viewer
 ::::{grid} 1 2 2 3
 :gutter: 3
 :class-container: hm-tutorial-cards
+
+:::{grid-item-card} {octicon}`beaker` Pyruvate bSSFP in vivo
+:link: pyruvate_bssfp
+:link-type: doc
+
+```{raw} html
+<img class="hm-card-thumb" src="../_static/thumbnails/pyruvate_bssfp.png"
+     alt="Hyperpolarized pyruvate on a T2 image" loading="lazy" onerror="this.remove()">
+```
+
+Hyperpolarized pyruvate in a mouse: overlays, kidney masks, time courses and
+the lactate/pyruvate ratio.
+:::
 
 :::{grid-item-card} {octicon}`file-directory` Loading data
 :link: loading

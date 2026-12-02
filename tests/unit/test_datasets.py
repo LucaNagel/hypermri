@@ -21,10 +21,17 @@ from hypermri.datasets.fetch import (
 )
 
 
-def test_packaged_registry_releases_no_example_yet():
-    """No example is released; the placeholder stays blocked."""
-    assert list_datasets() == []
-    assert list_datasets(include_unavailable=True) == ["tutorial"]
+def test_packaged_registry_releases_the_bssfp_example_and_the_lego_phantom():
+    """The bSSFP example and the Lego phantom are released; the placeholder is not."""
+    assert list_datasets() == [
+        "brukerapi_pv601_lego_phantom",
+        "hp_pyruvate_bssfp_mouse",
+    ]
+    assert list_datasets(include_unavailable=True) == [
+        "brukerapi_pv601_lego_phantom",
+        "hp_pyruvate_bssfp_mouse",
+        "tutorial",
+    ]
 
     info = get_dataset_info("tutorial")
     assert info["enabled"] is False
@@ -57,18 +64,60 @@ def test_packaged_registry_refuses_fetch_before_filesystem_or_network_access(
     assert not cache.exists()
 
 
-def test_dataset_cli_list_says_when_nothing_is_released(capsys):
-    """The CLI list states that no example is released instead of printing nothing."""
+def test_pyruvate_bssfp_example_is_pinned_to_one_zenodo_version():
+    """The example fetches one fixed Zenodo file, verified by its SHA-256.
+
+    Provenance: Zenodo record 24723495 (version 2, CC-BY-4.0, restricted
+    files). The size and the SHA-256 were computed from the author's local copy of the archive.
+    """
+    info = get_dataset_info("hp_pyruvate_bssfp_mouse")
+    assert info["doi"] == "10.5281/zenodo.24742011"
+    assert info["license"] == "CC-BY-4.0"
+    assert info["source"] == "archive"
+    assert info["archive_url"].startswith("https://zenodo.org/records/24742011/")
+    assert info["archive_size_bytes"] == 23881735
+    assert info["checksum"] == (
+        "sha256:a71d6c11e0777b2d220d42b410656fbc55553702de6f476567bcc1752c6f37f1"
+    )
+    assert info["access_token_env"] == "HYPERMRI_ZENODO_TOKEN"
+    assert {"21/method", "22/method"} <= set(info["required_paths"])
+
+
+def test_dataset_cli_list_names_the_released_datasets(capsys):
+    """The CLI lists each released dataset with its description."""
     from hypermri.datasets.fetch import main
 
     assert main(["--list"]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert [line.split("\t", 1)[0] for line in lines] == [
+        "brukerapi_pv601_lego_phantom",
+        "hp_pyruvate_bssfp_mouse",
+    ]
+
+
+def test_dataset_cli_list_says_when_nothing_is_released(tmp_path: Path, capsys):
+    """The CLI list states that no example is released instead of printing nothing."""
+    from hypermri.datasets.fetch import main
+
+    registry = tmp_path / "registry.json"
+    registry.write_text(
+        json.dumps({"version": 1, "data_root_env": "HYPERMRI_DATA", "datasets": {}})
+    )
+    assert main(["--list", "--registry", str(registry)]) == 0
     assert capsys.readouterr().out.strip() == (
         "No public example datasets are currently released."
     )
 
 
-def test_fetch_example_data_extracts_archive_from_registry(tmp_path: Path):
-    """A registry archive entry downloads, verifies, and extracts into the cache."""
+@pytest.mark.parametrize("section", ["datasets", "reference_datasets"])
+def test_fetch_example_data_extracts_archive_from_registry(
+    tmp_path: Path, section: str
+):
+    """An archive entry of either registry section is fetched into the example cache.
+
+    Reference datasets keep their own test cache variable for the real-data
+    tests, but ``fetch_example_data`` uses ``data_home`` like for any example.
+    """
     archive_path = tmp_path / "demo.zip"
     with zipfile.ZipFile(archive_path, "w") as archive:
         archive.writestr("demo-study/ScanProgram.scanProgram", "scan program")
@@ -76,29 +125,23 @@ def test_fetch_example_data_extracts_archive_from_registry(tmp_path: Path):
 
     checksum = hashlib.md5(archive_path.read_bytes()).hexdigest()
     registry_path = tmp_path / "registry.json"
-    registry_path.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "data_root_env": "HYPERMRI_DATA",
-                "datasets": {
-                    "demo": {
-                        "description": "Local demo archive",
-                        "source": "archive",
-                        "archive_url": archive_path.as_uri(),
-                        "checksum": f"md5:{checksum}",
-                        "cache_subdir": "demo",
-                        "relative_path": "demo-study",
-                        "required_paths": [
-                            "ScanProgram.scanProgram",
-                            "subject",
-                        ],
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    entry = {
+        "description": "Local demo archive",
+        "source": "archive",
+        "archive_url": archive_path.as_uri(),
+        "checksum": f"md5:{checksum}",
+        "cache_subdir": "demo",
+        "relative_path": "demo-study",
+        "required_paths": ["ScanProgram.scanProgram", "subject"],
+    }
+    registry = {
+        "version": 1,
+        "data_root_env": "HYPERMRI_DATA",
+        "datasets": {},
+        "test_data_root_env": "HYPERMRI_TEST_DATA",
+    }
+    registry[section] = {"demo": entry}
+    registry_path.write_text(json.dumps(registry), encoding="utf-8")
 
     data_path = fetch_example_data(
         "demo",
@@ -289,8 +332,8 @@ def test_safe_extract_tar_extracts_regular_files_and_directories(tmp_path: Path)
     assert (target / "dataset" / "payload.txt").read_bytes() == payload
 
 
-def test_reference_corpus_has_one_owner_apart_from_the_examples():
-    """The shared registry separates pinned integration references from examples."""
+def test_reference_corpus_has_one_owner_and_is_downloadable():
+    """The Lego phantom has one registry entry, shared by tests and downloads."""
     registry = load_registry()
     assert registry["test_data_root_env"] == "HYPERMRI_TEST_DATA"
     reference = registry["reference_datasets"]["brukerapi_pv601_lego_phantom"]
@@ -300,7 +343,8 @@ def test_reference_corpus_has_one_owner_apart_from_the_examples():
     assert reference["checksum"].startswith("sha256:")
     assert reference["stable_raw_cases"]["csi"] == 30
     assert reference["archive_size_bytes"] == 783667029
-    assert "brukerapi_pv601_lego_phantom" not in list_datasets()
+    assert "brukerapi_pv601_lego_phantom" in list_datasets()
+    assert get_dataset_info("brukerapi_pv601_lego_phantom") == reference
     assert not (
         Path(__file__).resolve().parents[1] / "real_data_manifest.json"
     ).exists()

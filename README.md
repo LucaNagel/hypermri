@@ -52,8 +52,6 @@ The documentation is hosted on Read the Docs:
 
 * [hypermri.readthedocs.io/en/stable](https://hypermri.readthedocs.io/en/stable/)
   describes the latest release on PyPI.
-* [hypermri.readthedocs.io/en/latest](https://hypermri.readthedocs.io/en/latest/)
-  follows the `develop` branch.
 
 
 ## Installation
@@ -236,22 +234,23 @@ covers troubleshooting and building the documentation locally.
 
 ```python
 from hypermri import Study
+from hypermri.datasets import fetch_example_data
 
-# Point Study to a Bruker study folder that you are authorised to use, for
-# example the public Lego phantom of the documentation.
-study = Study("path/to/20200612_094625_lego_phantom_3_1_2")
+# Download the public BrukerAPI Lego phantom (about 780 MB) on the first call;
+# later calls return the cached copy without network access.
+study_path = fetch_example_data("brukerapi_pv601_lego_phantom")
+study = Study(study_path)
 
-# Show the CSI scan on its anatomical image
-study[30].plot(anatomy=study[8])
+# In a Jupyter notebook: Show all scans and select the ones to plot
+from hypermri.visualization.study_view import plot_study
+plot_study(study)
 ```
 
-The [first look](https://hypermri.readthedocs.io/en/stable/getting_started/first_look.html)
-describes where to download the Lego phantom.
-
-The separate optional real-data integration suite uses Tomáš Pšorn's public
-[BrukerAPI ParaVision 6.0.1 Lego-phantom corpus](https://doi.org/10.5281/zenodo.4048253)
-(version 1.1.0, CC BY 4.0); it is not downloaded during installation or normal
-unit tests.
+For your own data, pass the Bruker study folder to `Study` instead.
+The Lego phantom is Tomáš Pšorn's
+[BrukerAPI ParaVision 6.0.1 test data](https://doi.org/10.5281/zenodo.4048253)
+(version 1.1.0, CC BY 4.0). The optional real-data integration tests use the
+same files; neither the installation nor the normal unit tests download them.
 
 For stock Bruker CSI, `raw-reco` removes the first 70
 digital-filter/transient samples once per FID and rebuilds the time and

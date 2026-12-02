@@ -240,3 +240,24 @@ def test_t2_bound_applies_to_generic_prepared_and_threaded_fits():
         assert np.isfinite(result.t2).all()
         assert float(result.t2.max()) <= 5000.0
         assert result.attrs["maximum_t2_s"] == 5.0
+
+
+def test_t2_upper_bound_follows_maximum_t2_option():
+    """A 200 ms bound caps the 300 ms voxel and leaves the 80 ms voxel alone."""
+    serial = ExecutionConfig(False, 1)
+    data = _echo_data().copy()
+    data.values[1] = 2 * np.exp(-data.echo_idx.values / 0.3)
+    result = fit_t2(data, T2FitOptions(maximum_t2_ms=200.0, execution=serial))
+    assert result.attrs["maximum_t2_s"] == pytest.approx(0.2)
+    assert result.t2.values[0] == pytest.approx(80.0, rel=1e-6)
+    assert result.t2.values[1] == pytest.approx(200.0, rel=1e-6)
+    prepared = api.prepare_fit_params(
+        data, "t2", {"use_multiprocessing": False, "maximum_t2_ms": 200.0}
+    )
+    xr.testing.assert_allclose(api.fit(data, "t2", prepared).t2, result.t2)
+
+
+@pytest.mark.parametrize("value", [0.0, -5.0, np.nan, np.inf])
+def test_t2_rejects_invalid_maximum_t2(value):
+    with pytest.raises(ValueError, match="maximum_t2_ms"):
+        fit_t2(_echo_data(), T2FitOptions(maximum_t2_ms=value))

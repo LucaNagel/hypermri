@@ -67,7 +67,24 @@ images are not committed.
 Measurement data
 ----------------
 
-Pages with measured data use the public Lego phantom (BrukerAPI test data,
+The pages in ``BSSFP_PAGES`` of ``docs/source/conf.py`` use the example dataset
+``hp_pyruvate_bssfp_mouse`` (Zenodo DOI 10.5281/zenodo.24723495). Read the Docs
+downloads it before the build. The files are restricted, so the download needs
+the token of a Zenodo share link (the part after ``token=`` in the link) in the
+environment variable ``HYPERMRI_ZENODO_TOKEN``. On Read the Docs, keep this
+variable non-public. Locally, set the variable and run::
+
+   hypermri-download-example-data hp_pyruvate_bssfp_mouse
+
+Without the dataset these pages show their code without output. With it, the
+HTML build runs them, writes the views in ``EXAMPLE_VIEWS`` of
+``scripts/build_docs_snapshots.py`` to ``_static/generated`` of the build and
+sets the tag ``bssfp_views``. These views are too large for the repository.
+Put their iframes in an ``{only} bssfp_views`` block. Saved views leave out the
+animal's name and ID; do not print ``params``, ``study.subject`` or the
+subject rows of ``paper_summary`` on a page.
+
+The other pages with measured data use the public Lego phantom (BrukerAPI test data,
 Zenodo DOI 10.5281/zenodo.4048253). Each page shows the user's path in a
 visible cell and reads the build's copy in a hidden one:
 

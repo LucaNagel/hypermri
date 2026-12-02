@@ -105,10 +105,10 @@ in signal space, without an offset, using echo coordinates explicitly in seconds
 It reports ``t2`` in ms, ``s0`` in signal units, ``rss_t2`` in squared signal
 units and ``echo_times_s`` for reconstruction. At least three finite magnitudes
 strictly above threshold (default 1e-5) and two distinct echo times are required
-per voxel. Bounds are S0 >= 0 and 0 < T2 <= 5 s; S0 has no finite upper bound.
-The numerical optimizer enforces the fixed T2 bound, recorded in
-``maximum_t2_s``. Stored T2 maps use ms and cannot exceed 5000 ms. Refit existing
-results explicitly to apply this changed scientific constraint. All echoes
+per voxel. Bounds are S0 >= 0 and 0 < T2 <= ``maximum_t2_ms`` (default
+5000 ms); S0 has no finite upper bound. The numerical optimizer enforces the T2
+bound, recorded in seconds as ``maximum_t2_s``. A voxel fitted at the bound
+gives only a lower limit of its T2; raise ``maximum_t2_ms`` or exclude it. All echoes
 are considered; no uncertainty or physiological quality estimate is calculated.
 Failed numerical fits retain NaNs. The named, generic/prepared and legacy registry
 paths delegate to the same operation; ``result.hp.reconstruct()`` evaluates the

@@ -10,7 +10,12 @@ change to the viewer or to the reconstruction of these scans::
 
     python scripts/build_docs_snapshots.py /path/to/20200612_094625_lego_phantom_3_1_2
 
-Each snapshot loads Plotly.js from jsDelivr (``plotly_js="cdn"``), so a page
+The views of the hyperpolarized bSSFP example (``EXAMPLE_VIEWS``) are too large
+for the repository. The documentation build writes them into its HTML output
+when the dataset is in the local cache (see ``docs/source/conf.py``).
+
+Animal names and IDs are left out of every snapshot. Each snapshot loads
+Plotly.js from jsDelivr (``plotly_js="cdn"``), so a page
 holds only the viewer code and the data of the shown plane.
 """
 
@@ -22,6 +27,9 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_DIR = PROJECT_ROOT / "docs" / "source" / "_static" / "snapshots"
+EXAMPLE_DATASET = "hp_pyruvate_bssfp_mouse"
+IDENTIFYING_PARAMETERS = frozenset({"subject_name", "subject_id"})
+"""Rows of the viewer's parameter table that are never published."""
 
 
 def _rare(study):
@@ -64,6 +72,108 @@ SNAPSHOTS: dict[str, Callable] = {
 }
 
 
+def _bssfp_t2_cor(study):
+    """Pyruvate bSSFP (scan 21) on the coronal T2 image: the landing page."""
+    return study[21].plot(anatomy=study[22])
+
+
+def _axial_kidney_slice(view):
+    """Show the axial bSSFP slice that contains both kidneys."""
+    view.state.spatial.slice_indices["read_idx"] = 14
+    view.set_view_plane("read_idx")
+    return view
+
+
+def _bssfp_t2_ax(study):
+    """Pyruvate bSSFP on the axial T2 image, in the axial plane of the kidneys."""
+    return _axial_kidney_slice(study[21].plot(anatomy=study[20]))
+
+
+def _kidney_coverage(study):
+    """Share of every bSSFP voxel that lies in a kidney mask, on the axial T2."""
+    from hypermri.datasets import fetch_example_data
+    from hypermri.utils.io.files import load_data
+
+    masks = fetch_example_data(EXAMPLE_DATASET, quiet=True) / "masks"
+    t2_ax, bssfp = study[20], study[21]
+    t2_ax.masks = t2_ax.masks.assign(
+        Kidney_Left=load_data(file_path=str(masks), file_name="t2_ax_left_kidney"),
+        Kidney_Right=load_data(file_path=str(masks), file_name="t2_ax_right_kidney"),
+    )
+    coverage = t2_ax.project_masks_to(
+        bssfp, spatial_dims=("read_idx", "phase_idx", "slice_idx")
+    )
+    return _axial_kidney_slice(bssfp.plot(overlay=coverage, anatomy=t2_ax))
+
+
+EXAMPLE_VIEWS: dict[str, Callable] = {
+    "bssfp_t2_cor": _bssfp_t2_cor,
+    "bssfp": lambda study: study[21].plot(),
+    "t2_cor": lambda study: study[22].plot(),
+    "t2_ax": lambda study: study[20].plot(),
+    "bssfp_t2_ax": _bssfp_t2_ax,
+    "t2_ax_fieldmap": lambda study: study[20].plot(overlay=study[9]),
+    # Last, because it adds masks to the axial scan.
+    "kidney_coverage": _kidney_coverage,
+}
+"""Views of the bSSFP example, written only by the documentation build."""
+
+
+def remove_identifiers(view) -> None:
+    """Remove the animal's name and ID from the parameter table of a view.
+
+    Parameters
+    ----------
+    view : hypermri.visualization.scan_view.ScanView
+        View that will be saved. Its parameter table is changed in place; the
+        scan keeps its parameters.
+    """
+    view._parameters = [
+        row for row in view._parameters if row["name"] not in IDENTIFYING_PARAMETERS
+    ]
+
+
+def _write_views(study, views: dict[str, Callable], output: Path) -> list[Path]:
+    """Save each view of ``study`` as ``<name>.html`` without identifiers."""
+    output.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, make_view in views.items():
+        path = output / f"{name}.html"
+        view = make_view(study)
+        remove_identifiers(view)
+        view.to_html(path, plotly_js="cdn")
+        written.append(path)
+    return written
+
+
+def build_example_views(output: Path) -> list[Path]:
+    """Write the views of the cached bSSFP example dataset.
+
+    Parameters
+    ----------
+    output : pathlib.Path
+        Directory for the HTML files, normally ``_static/generated`` of a
+        built documentation; created when missing.
+
+    Returns
+    -------
+    list of pathlib.Path
+        Written files, one ``<name>.html`` per key of :data:`EXAMPLE_VIEWS`.
+
+    Notes
+    -----
+    The dataset is downloaded first when it is not in the cache. Call
+    :func:`hypermri.datasets.is_dataset_cached` before to avoid that. The
+    kidney masks are pickle files; they are loaded only from the archive whose
+    checksum the dataset registry pins.
+    """
+    from hypermri import Study
+    from hypermri.datasets import fetch_example_data
+
+    study = Study(fetch_example_data(EXAMPLE_DATASET, quiet=True), verbose=False)
+    return _write_views(study, EXAMPLE_VIEWS, output)
+
+
 def build_snapshots(phantom: Path, output: Path, names: list[str]) -> list[Path]:
     """Write the selected snapshots and return their paths.
 
@@ -95,13 +205,7 @@ def build_snapshots(phantom: Path, output: Path, names: list[str]) -> list[Path]
             "https://doi.org/10.5281/zenodo.4048253 and unpack the zip file."
         )
     study = Study(phantom, verbose=False)
-    output.mkdir(parents=True, exist_ok=True)
-    written = []
-    for name in names:
-        path = output / f"{name}.html"
-        SNAPSHOTS[name](study).to_html(path, plotly_js="cdn")
-        written.append(path)
-    return written
+    return _write_views(study, {name: SNAPSHOTS[name] for name in names}, output)
 
 
 def main(argv: list[str] | None = None) -> int:

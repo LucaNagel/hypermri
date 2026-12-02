@@ -56,7 +56,7 @@ class RenderPayload:
     spatial_interpolation : bool, optional
         Whether displayed image samples are interpolated.
     spatial_zsmooth : str, optional
-        Plotly image smoothing selection, normally off, fast or best.
+        Image smoothing selection: off, fast, best or cubic (default).
     spatial_crosshair : Optional[tuple], optional
         Optional selected horizontal/vertical position in plot coordinates.
     spatial_scalebar : Optional[Dict[str, Any]], optional
@@ -153,7 +153,7 @@ class RenderPayload:
     spatial_cmap: str = DEFAULT_SPATIAL_CMAP_NON_SPECTRO
     spatial_clim: Optional[tuple] = None  # [vmin, vmax] for colormap
     spatial_interpolation: bool = False
-    spatial_zsmooth: str = "best"
+    spatial_zsmooth: str = "cubic"
     spatial_crosshair: Optional[tuple] = None  # [x, y] in plot coordinates
     spatial_scalebar: Optional[Dict[str, Any]] = None
 

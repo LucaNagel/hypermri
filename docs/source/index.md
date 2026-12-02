@@ -22,10 +22,23 @@ scan.plot()                      # interactive viewer in Jupyter
 The viewer below is such a view, saved as a plain HTML page. Click a voxel or
 use the arrow keys; no Python is running behind it.
 
+````{only} bssfp_views
+It shows hyperpolarized [1-13C]pyruvate in a healthy mouse on a T2-weighted
+image, made with `bssfp.plot(anatomy=t2_cor)`; see
+{doc}`tutorials/pyruvate_bssfp`.
+
+```{raw} html
+<iframe class="hm-snapshot" src="_static/generated/bssfp_t2_cor.html" loading="lazy"
+        title="Hyperpolarized pyruvate on a T2 image in the HyperMRI viewer"></iframe>
+```
+````
+
+````{only} not bssfp_views
 ```{raw} html
 <iframe class="hm-snapshot" src="_static/snapshots/csi_map.html" loading="lazy"
         title="CSI scan of the Lego phantom in the HyperMRI viewer"></iframe>
 ```
+````
 
 ::::{grid} 1 2 2 4
 :gutter: 3

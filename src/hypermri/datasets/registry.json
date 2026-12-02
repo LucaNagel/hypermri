@@ -2,6 +2,37 @@
   "version": 1,
   "data_root_env": "HYPERMRI_DATA",
   "datasets": {
+    "hp_pyruvate_bssfp_mouse": {
+      "enabled": true,
+      "release_status": "released",
+      "description": "Hyperpolarized [1-13C]pyruvate in a healthy mouse kidney: spectrally selective 3D bSSFP with T2 anatomy in three orientations, a field map, kidney masks and PC-SAM physiology, Bruker 7 T, ParaVision 7. The files are restricted: downloading them needs an access token.",
+      "creator": "Luca Nagel",
+      "title": "HP 13C Pyruvate 3D spectrally selective bSSFP healthy mouse kidney",
+      "dataset_version": "v4",
+      "publisher": "Zenodo",
+      "doi": "10.5281/zenodo.24742011",
+      "source_url": "https://zenodo.org/records/24742011",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "source": "archive",
+      "archive_url": "https://zenodo.org/records/24742011/files/HP%2013C%20Pyruvate%203D%20bSSFP%20healthy%20mouse%20kidney.zip?download=1",
+      "archive_name": "hp_pyruvate_bssfp_mouse.zip",
+      "archive_size_bytes": 23881735,
+      "checksum": "sha256:a71d6c11e0777b2d220d42b410656fbc55553702de6f476567bcc1752c6f37f1",
+      "access_token_env": "HYPERMRI_ZENODO_TOKEN",
+      "relative_path": "HP 13C Pyruvate 3D bSSFP healthy mouse kidney",
+      "required_paths": [
+        "subject",
+        "2/method",
+        "9/pdata/1/2dseq",
+        "20/method",
+        "21/method",
+        "22/method",
+        "Trend3.txt",
+        "masks/t2_ax_left_kidney.pkl",
+        "masks/t2_ax_right_kidney.pkl"
+      ]
+    },
     "tutorial": {
       "enabled": false,
       "release_status": "unreleased",

@@ -257,7 +257,9 @@ class SideBySideView(ipywidgets.VBox):
             ``anatomy``, and shows the plane of the lower image's slices
             (:meth:`ScanView.show_anatomy_plane`). Views kept over the same
             lower views keep their settings; views no longer needed are
-            closed.
+            closed. Masks stay shared with the lower views while they are
+            hidden (unless ``share_masks`` is off), and a view that replaces
+            another one of the same image takes over its masks.
 
         Raises
         ------
@@ -295,6 +297,7 @@ class SideBySideView(ipywidgets.VBox):
             raise
         for view in (*self._given, *self._views):
             view.unlink()
+        self._hand_over_masks(overlays, built)
         for upper, (_, views) in self._overlays.items():
             if overlays.get(upper, ((), ()))[1] is not views:
                 for view in views:
@@ -311,7 +314,12 @@ class SideBySideView(ipywidgets.VBox):
         )
         self._status.value = ""
         try:
-            link_side_by_side(self._views, self._show_slices, self._share_masks)
+            link_side_by_side(
+                self._views,
+                self._show_slices,
+                self._share_masks,
+                hidden=[self._given[lower] for lower in sorted(wanted)],
+            )
         except ValueError as error:
             for view in self._views:
                 view.unlink()
@@ -327,6 +335,27 @@ class SideBySideView(ipywidgets.VBox):
         finally:
             self._updating = False
         self._arrange()
+
+    def _hand_over_masks(
+        self,
+        overlays: Mapping[int, tuple[tuple[int, ...], tuple[ScanView, ...]]],
+        built: Sequence[ScanView],
+    ) -> None:
+        """Give the views that replace others the current masks.
+
+        A given view with an image underneath is replaced by views over it
+        and misses their mask edits, so it takes their masks when it is used
+        again. New views have read the masks of their scan already; those of
+        a DataArray, which stores none, take them from the view they replace.
+        """
+        for index, given in enumerate(self._given):
+            old = self._overlays.get(index, ((), (given,)))[1]
+            new = overlays.get(index, ((), (given,)))[1]
+            if new is old:
+                continue
+            for view in new:
+                if view is not old[0] and (view not in built or view._scan is None):
+                    view._copy_masks_from(old[0])
 
     def _shown_for(self, index: int) -> tuple[ScanView, ...]:
         """Return the shown views that stand for the given view *index*."""
@@ -390,7 +419,10 @@ class SideBySideView(ipywidgets.VBox):
 
 
 def link_side_by_side(
-    views: Sequence[ScanView], show_slices: bool, share_masks: bool
+    views: Sequence[ScanView],
+    show_slices: bool,
+    share_masks: bool,
+    hidden: Sequence[ScanView] = (),
 ) -> None:
     """Link views shown together and give each a coloured bar.
 
@@ -412,6 +444,9 @@ def link_side_by_side(
     share_masks : bool
         Share the masks; needs scanner coordinates and a grid with at least
         two dimensions of more than one voxel for every view.
+    hidden : sequence of ScanView, optional
+        Views of images that lie under a shown view. They are not shown and
+        only share the masks, so that their scans store them too.
 
     Raises
     ------
@@ -432,10 +467,39 @@ def link_side_by_side(
         view.layout.border_top = f"3px solid {colours[index]}"
     if show_slices and len(views) > 1:
         views[0].link_pointer(*views[1:])
-    if share_masks and len(views) > 1:
-        views[0].link_masks(*views[1:])
-        for view in views[1:]:
-            view._mask_tool_shown = False
+    if share_masks:
+        share_masks_between(views, hidden)
+
+
+def share_masks_between(
+    views: Sequence[ScanView], hidden: Sequence[ScanView] = ()
+) -> None:
+    """Link the masks of shown views and of hidden views of images underneath.
+
+    Only the first shown view keeps the inputs of the mask tool. Earlier mask
+    links of the views are replaced; a single view without hidden views stays
+    as it is.
+
+    Parameters
+    ----------
+    views : sequence of ScanView
+        Views in their shown order, at least one.
+    hidden : sequence of ScanView, optional
+        Views of images that lie under a shown view. They are not shown, but
+        their scans store the shared masks on their own grid.
+
+    Raises
+    ------
+    ValueError
+        If a view cannot share masks (see :meth:`ScanView.link_masks`). No
+        mask link is changed then.
+    """
+    others = [*views[1:], *hidden]
+    if not others:
+        return
+    views[0].link_masks(*others)
+    for view in others:
+        view._mask_tool_shown = False
 
 
 def views_over(

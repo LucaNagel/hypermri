@@ -47,7 +47,8 @@ class SpatialState:
     rotation : int, optional
         Display rotation in degrees, normally 0, 90, 180 or 270.
     zsmooth_mode : str, optional
-        Plotly image smoothing setting: off, fast or best.
+        Image smoothing while ``interpolation`` is on: off, fast, best or cubic
+        (default).
     min_to_nan : bool, optional
         Mask intensities below the effective lower limit for transparent rendering.
     show_scalebar : bool, optional
@@ -99,8 +100,8 @@ class SpatialState:
     overlay_alpha: float = 0.5
     # Rotation in degrees (0, 90, 180, 270)
     rotation: int = 0
-    # Smoothing mode for image display ("off", "fast", "best")
-    zsmooth_mode: str = "best"
+    # Smoothing mode for image display ("off", "fast", "best", "cubic")
+    zsmooth_mode: str = "cubic"
     # When True, all values below the computed vmin are set to NaN (transparent)
     min_to_nan: bool = True
     # Show a spatial scalebar when physical axis spacing is available
@@ -328,9 +329,10 @@ class OverlayState(SecondarySliceState):
     alpha : float, optional
         Overlay opacity from zero to one.
     smoothing : str, optional
-        Plotly heatmap smoothing of the drawn overlay: ``"off"`` (each overlay
-        voxel as a square), ``"fast"`` or ``"best"``. Only the drawing is
-        smoothed; the overlay values stay unchanged.
+        Smoothing of the drawn overlay: ``"off"`` (each overlay voxel as a
+        square), Plotly's ``"fast"`` or ``"best"``, or ``"cubic"``
+        (Catmull-Rom). Only the drawing is smoothed; the overlay values stay
+        unchanged.
     show_tooltips : bool, optional
         Add the overlay value to the hover label of the map.
 
