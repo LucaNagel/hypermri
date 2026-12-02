@@ -67,7 +67,7 @@ def test_packaged_registry_refuses_fetch_before_filesystem_or_network_access(
 def test_pyruvate_bssfp_example_is_pinned_to_one_zenodo_version():
     """The example fetches one fixed Zenodo file, verified by its SHA-256.
 
-    Provenance: Zenodo record 24723495 (version 2, CC-BY-4.0, restricted
+    Provenance: Zenodo record 24742011 (version 2, CC-BY-4.0, restricted
     files). The size and the SHA-256 were computed from the author's local copy of the archive.
     """
     info = get_dataset_info("hp_pyruvate_bssfp_mouse")

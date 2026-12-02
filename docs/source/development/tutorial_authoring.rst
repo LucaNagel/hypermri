@@ -68,7 +68,7 @@ Measurement data
 ----------------
 
 The pages in ``BSSFP_PAGES`` of ``docs/source/conf.py`` use the example dataset
-``hp_pyruvate_bssfp_mouse`` (Zenodo DOI 10.5281/zenodo.24723495). Read the Docs
+``hp_pyruvate_bssfp_mouse`` (Zenodo DOI 10.5281/zenodo.24742011). Read the Docs
 downloads it before the build. The files are restricted, so the download needs
 the token of a Zenodo share link (the part after ``token=`` in the link) in the
 environment variable ``HYPERMRI_ZENODO_TOKEN``. On Read the Docs, keep this

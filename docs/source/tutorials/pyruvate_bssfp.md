@@ -15,7 +15,7 @@ Hi! In this notebook, we explore how to load data, using hypermri. I will show y
 The study we explore was conducted on a healthy mouse. After positioning and shimming, a [spectrally-selective 3D bSSFP](https://onlinelibrary.wiley.com/doi/10.1002/mrm.29676) was performed. The sequence was started before hyperpolarized [1-13C]pyruvate was injected into the animal.
 
 The example data are on Zenodo
-([doi:10.5281/zenodo.24723495](https://doi.org/10.5281/zenodo.24723495),
+([doi:10.5281/zenodo.24723495](https://doi.org/10.5281/zenodo.24742011),
 CC-BY-4.0). The files are restricted for now and are used to build this
 documentation. The frames on this page are views saved with `view.to_html()`.
 Controls that need a running Python, such as tools and processing, are
