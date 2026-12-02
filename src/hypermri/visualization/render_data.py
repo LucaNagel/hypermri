@@ -242,8 +242,6 @@ def apply_display_defaults(
     state: PlotState,
     data: xr.DataArray,
     model: "PlotDataModel",
-    *,
-    has_overlays: bool = False,
 ) -> None:
     """Fill display settings that the caller left at their factory defaults.
 
@@ -268,9 +266,6 @@ def apply_display_defaults(
     model : PlotDataModel
         Data preparation owner supplying sequence defaults and the optional
         anatomy reference.
-    has_overlays : bool, optional
-        True when overlay layers are shown; their opacity then starts at 1
-        unless the state came from saved settings or was set explicitly.
 
     Returns
     -------
@@ -279,13 +274,6 @@ def apply_display_defaults(
         full-volume FFT for spectroscopic data; nothing is cached.
     """
     seq_defaults = model.get_sequence_defaults()
-
-    if (
-        has_overlays
-        and not getattr(state, "_loaded_from_persistence", False)
-        and state.overlay.alpha == OverlayState.alpha
-    ):
-        state.overlay.alpha = 1.0
 
     if (
         "cmap" in seq_defaults

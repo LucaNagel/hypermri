@@ -138,8 +138,9 @@ def plot_scan(
         named ``"overlay_<variable>"``) or a dict of named DataArrays and
         Datasets. Layers need the spatial dimensions of a map and no
         ``acquisition_idx``; a ``metabolite`` dimension is selectable. Fit
-        amplitudes are shown first, with opacity 1 and the whole value range
-        as colour range; layer, metabolite, opacity and range can be changed
+        amplitudes are shown first, with the opacity of
+        ``state.overlay.alpha`` (default 0.4, so the map stays visible) and
+        the whole value range as colour range; layer, metabolite, opacity and range can be changed
         in the browser or with :meth:`ScanView.set_overlay` and
         :meth:`ScanView.set_overlay_opacity`. The overlay is matched to the
         shown plane through scanner coordinates (or, without them, its
@@ -353,7 +354,7 @@ def plot_scan(
         coordinate_mode=state.spatial.coordinate_mode,
         geometry_reference=data,
     )
-    apply_display_defaults(state, data, model, has_overlays=bool(overlays))
+    apply_display_defaults(state, data, model)
     if slice_indices:
         state.spatial.slice_indices = {
             **state.spatial.slice_indices,

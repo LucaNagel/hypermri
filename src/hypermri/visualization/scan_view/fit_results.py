@@ -240,7 +240,6 @@ class _FitResults:
             overlay = self.state.overlay
             overlay.active_variable = f"{name}_{variable}"
             overlay.visible = False
-            overlay.alpha = 1.0
 
     # ── Other split metabolite ────────────────────────────────────────
 

@@ -100,7 +100,9 @@ const NEEDS_PYTHON = "Needs Python: open the notebook with a running kernel to c
 function switchOffGroup(group) {
   group.classList.add("hm-csi-needs-python");
   group.title = NEEDS_PYTHON;
+  // Inputs that only move the browser's selection keep working.
   for (const input of group.querySelectorAll("input, select, button, textarea")) {
+    if (input.classList.contains("hm-csi-browser-only")) continue;
     input.disabled = true;
   }
 }
@@ -170,6 +172,7 @@ function draw(v, { image = true, curve = true, time = true } = {}) {
   if (image) drawImagePanel(v);
   if (curve) drawCurvePanel(v);
   if (time) drawTimePanel(v);
+  syncCurvePositionSlider(v);
   sizeImagePanel(v);
   v.lastDrawMs = performance.now() - start;
   updateStatus(v);

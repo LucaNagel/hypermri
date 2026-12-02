@@ -1,6 +1,9 @@
 """Tests for the browser viewer layout and the joining of its browser parts."""
 
+import json
 import re
+import shutil
+import subprocess
 from importlib.resources import files as resource_files
 
 import pytest
@@ -476,3 +479,87 @@ def test_show_parameters_starts_a_line_below_an_open_tool():
         r"\.hm-csi-tool-open \.hm-csi-parameter-head \{(.*?)\}", _viewer_css(), re.S
     )
     assert "flex-basis: 100%" in rule.group(1)
+
+
+def _run_curve_position_script(view, actions):
+    """Build the curve position slider with stand-ins for the page helpers."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = browser_script()
+    start = script.index("function curvePositionSlider")
+    functions = script[start : script.index("function spectrumControls", start)]
+    stand_ins = """
+    const listeners = {};
+    const element = (tag, cls, text = "") => ({
+      tag, classList: { names: [cls].filter(Boolean), add(name) { this.names.push(name); } },
+      textContent: text, value: "0",
+      addEventListener(type, f) { listeners[type] = f; },
+      append(...nodes) { this.children = [...(this.children ?? []), ...nodes]; },
+    });
+    const labelled = (label, input) => { const g = element("label"); g.append(input); return g; };
+    const nCurve = (v) => v.view.shape[2];
+    const formatPosition = (x) => (Number.isInteger(x) ? String(x) : x.toPrecision(4));
+    const chosen = [];
+    const choose = (v, { k }) => { chosen.push(k); v.selection.curve_index = k; };
+    """
+    body = f"""
+    const v = {{ view: {json.dumps(view)}, selection: {{ curve_index: 2 }} }};
+    const group = curvePositionSlider(v);
+    const out = {{ built: group !== null }};
+    if (group) {{
+      {actions}
+      out.slider = v.curvePosition.slider.value;
+      out.text = v.curvePosition.value.textContent;
+      out.browserOnly = v.curvePosition.slider.classList.names.includes("hm-csi-browser-only");
+      out.chosen = chosen;
+    }}
+    console.log(JSON.stringify(out));
+    """
+    result = subprocess.run(
+        [node, "-e", stand_ins + functions + body],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return json.loads(result.stdout)
+
+
+def test_curve_position_slider_follows_repetitions():
+    view = {
+        "curve_dim": "repetition_idx",
+        "curve_is_spectrum": False,
+        "shape": [4, 4, 10],
+        "curve_x": [3.0 * k for k in range(10)],
+        "curve_label": "repetition_idx [s]",
+    }
+    shown = _run_curve_position_script(view, "")
+    assert shown["built"] and shown["browserOnly"]
+    assert shown == {**shown, "slider": 2, "text": "2 (6 s)", "chosen": []}
+
+    # Dragging chooses the repetition; a choice made elsewhere moves the slider.
+    dragged = _run_curve_position_script(
+        view,
+        'v.curvePosition.slider.value = "7"; listeners.input();'
+        " v.selection.curve_index = 4; syncCurvePositionSlider(v);",
+    )
+    assert dragged["chosen"] == [7]
+    assert dragged["slider"] == 4
+    assert dragged["text"] == "4 (12 s)"
+
+
+def test_curve_position_slider_is_not_built_for_spectra_or_single_entries():
+    spectrum = {
+        "curve_dim": "acquisition_idx",
+        "curve_is_spectrum": True,
+        "shape": [4, 4, 64],
+        "curve_x": list(range(64)),
+        "curve_label": "ppm",
+    }
+    assert _run_curve_position_script(spectrum, "") == {"built": False}
+    single = {**spectrum, "curve_dim": "repetition_idx", "curve_is_spectrum": False}
+    single["shape"] = [4, 4, 1]
+    assert _run_curve_position_script(single, "") == {"built": False}
+    image = {**spectrum, "curve_dim": None, "curve_is_spectrum": False}
+    assert _run_curve_position_script(image, "") == {"built": False}

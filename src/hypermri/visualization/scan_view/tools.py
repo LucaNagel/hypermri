@@ -181,7 +181,6 @@ class _Tools:
             if first_overlay:
                 # Shown only when the overlay is switched on.
                 overlay.visible = False
-                overlay.alpha = 1.0
         self._fit_tool_state.message = (
             f"Stored fit {name} shown as overlay {FIT_OVERLAY_NAME!r}; "
             "'Lines from fit' takes its lines and start values."
@@ -349,12 +348,9 @@ class _Tools:
             self.state.spatial.coordinate_mode,
             geometry_reference=self._data,
         )
-        first_overlay = not self._overlays
         self._overlays = {**self._overlays, **overlays}
         self._overlay_cache = None
         overlay = self.state.overlay
-        if first_overlay:
-            overlay.alpha = 1.0
         overlay.active_variable = f"{name}_{variable}"
         overlay.visible = True
         _follow_map(overlay)

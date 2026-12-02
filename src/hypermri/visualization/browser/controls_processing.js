@@ -65,7 +65,45 @@ function sliceControls(v) {
     group.append(value);
     items.push(group);
   }
+  const curve = curvePositionSlider(v);
+  if (curve) items.push(curve);
   return items;
+}
+
+// The curve position along a curve that is not a spectrum, for example the
+// repetition shown in the map. It moves only the browser's selection, as
+// the , and . keys and a click on the curve do; Python is not asked.
+// syncCurvePositionSlider moves it with the other ways of choosing.
+function curvePositionSlider(v) {
+  v.curvePosition = null;
+  const dim = v.view.curve_dim;
+  if (dim === null || v.view.curve_is_spectrum || nCurve(v) < 2) return null;
+  const slider = element("input");
+  slider.type = "range";
+  slider.min = 0;
+  slider.max = nCurve(v) - 1;
+  slider.title = `Position along ${dim} shown in the map`;
+  slider.classList.add("hm-csi-browser-only");
+  const value = element("span", "hm-csi-value");
+  slider.addEventListener("input", () => choose(v, { k: Number(slider.value) }));
+  v.curvePosition = { slider, value };
+  syncCurvePositionSlider(v);
+  const group = labelled(dim, slider);
+  group.append(value);
+  return group;
+}
+
+// Show the selected curve index and its position on the curve axis.
+function syncCurvePositionSlider(v) {
+  if (!v.curvePosition) return;
+  const { slider, value } = v.curvePosition;
+  const k = v.selection.curve_index;
+  if (Number(slider.value) !== k) slider.value = k;
+  const position = v.view.curve_x[k];
+  // The axis label ends with its unit in brackets, as "repetition_idx [s]".
+  const unit = v.view.curve_label.match(/\[(.+)\]$/)?.[1];
+  value.textContent =
+    position !== undefined && position !== k ? `${k} (${formatPosition(position)}${unit ? ` ${unit}` : ""})` : `${k}`;
 }
 
 // Images get only the complex part; unit and line broadening act on spectra.

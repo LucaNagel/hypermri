@@ -21,7 +21,7 @@ from hypermri.visualization.render_data import (
     apply_display_defaults,
     curve_range_mean,
 )
-from hypermri.visualization.state import PlotState
+from hypermri.visualization.state import OverlayState, PlotState
 
 pytest.importorskip("anywidget")
 from cmap import Colormap  # noqa: E402
@@ -1335,8 +1335,10 @@ def test_plot_scan_draws_fit_overlay_on_the_shown_voxels(rotation, coordinate_mo
         [pyruvate.min(), pyruvate.max()]
     )
     assert layer["colorscale"]
-    assert view._overlay_opacity == pytest.approx(1.0)
-    assert view.state.overlay.alpha == pytest.approx(1.0)
+    # The overlay starts half transparent, so the map under it stays visible.
+    assert view._overlay_opacity == pytest.approx(OverlayState.alpha)
+    assert view.state.overlay.alpha == pytest.approx(OverlayState.alpha)
+    assert OverlayState.alpha < 1.0
     # Same plane as the shared preparation used by plot.
     model = view._model
     payload = model.get_render_payload(
@@ -2040,6 +2042,9 @@ def test_plot_scan_curve_over_repetitions():
     view = plot_scan(data, curve_dim="repetition_idx")
     assert view.state.spectral.secondary_dim == "repetition_idx"
     assert view._view["curve_dim"] == "repetition_idx"
+    # A curve that is no spectrum gets a curve position slider in the browser.
+    assert view._view["curve_is_spectrum"] is False
+    assert plot_scan(data)._view["curve_is_spectrum"] is True
     assert view._view["shape"][2] == data.sizes["repetition_idx"]
     assert len(view._view["curve_x"]) == data.sizes["repetition_idx"]
     # The spectral position becomes a slider like the other dimensions.
