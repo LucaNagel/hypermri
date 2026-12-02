@@ -11,5 +11,6 @@ Spectroscopy utilities and fitting pipelines exposed for scripting and notebook 
    analysis/dce
    analysis/denoising
    analysis/fitting
+   analysis/physiology
    analysis/spectroscopy
    analysis/spatial_filtering

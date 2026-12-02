@@ -50,6 +50,14 @@ See :doc:`../concepts/coordinate_systems` for a complete example.
 .. automodule:: hypermri.visualization.image_planes
    :members:
 
+Breathing rate and temperature
+------------------------------
+
+``study.plot_physiology()`` opens this view for the PC-SAM exports of a study.
+
+.. automodule:: hypermri.visualization.physiology
+   :members: plot_physiology, draw_physiology, PhysiologyView
+
 Render data and state
 ---------------------
 

@@ -66,7 +66,7 @@ Studies
 ^^^^^^^
 
 .. autoclass:: hypermri.study.Study
-   :members: fit_maps
+   :members: fit_maps, load_physiology, physiology, plot_physiology
 
 ``fit_maps`` fits ADC and T2 maps of a whole study on request; its
 docstring lists the settings, suitability checks and execution statuses.
