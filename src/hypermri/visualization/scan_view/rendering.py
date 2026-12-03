@@ -70,7 +70,7 @@ class _Rendering:
             "rotation": int(self.state.spatial.rotation),
             "processing": self._processing_settings(),
         }
-        if len(view_plane_choices(self._data)) > 1:
+        if len(self._view_plane_choices()) > 1:
             controls["view_plane"] = self._view_plane()
         if self._variable is not None:
             controls["variable"] = self._variable
@@ -295,8 +295,7 @@ class _Rendering:
             "row_dim": row_dim,
             "column_dim": column_dim,
             "view_plane_options": [
-                [get_spatial_dim_label(dim), dim]
-                for dim in view_plane_choices(self._data)
+                [get_spatial_dim_label(dim), dim] for dim in self._view_plane_choices()
             ],
             "row_indices": self._block_indices[row_dim].tolist(),
             "column_indices": self._block_indices[column_dim].tolist(),

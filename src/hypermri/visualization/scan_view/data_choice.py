@@ -249,7 +249,9 @@ class _DataChoice:
         and the image shows the other two, as the view-plane menu of ``plot``
         does. The curve dimension is chosen again when the old one is now
         shown in the image; slider indices, masks, overlay and anatomy are
-        kept.
+        kept. For single-voxel or slab spectroscopy shown on an anatomy, the
+        anatomy under the outline of the excited volume is cut instead,
+        starting at its slice nearest the volume centre.
 
         Parameters
         ----------
@@ -267,14 +269,23 @@ class _DataChoice:
         Raises
         ------
         ValueError
-            If ``slicing_dim`` is not one of the view planes of the data.
+            If ``slicing_dim`` is not one of the view planes of the data
+            (or of the anatomy under a volume outline).
 
         Examples
         --------
         >>> view = plot_scan(scan.seq2d)  # doctest: +SKIP
         >>> view.set_view_plane("read_idx")  # doctest: +SKIP
         """
-        choices = view_plane_choices(self._data)
+        if self._outline is not None:
+            # Single voxel or slab: the image is the anatomy under the
+            # outline, so the menu cuts the anatomy.
+            if slicing_dim != self._view_plane():
+                self._outline.set_plane(slicing_dim)
+                self._render()
+            self._controls = self._current_controls()
+            return
+        choices = self._view_plane_choices()
         if slicing_dim not in choices:
             raise ValueError(
                 f"ScanView.set_view_plane: slicing_dim must be one of {choices} "
@@ -286,8 +297,23 @@ class _DataChoice:
             self._show_data(self._data)
         self._controls = self._current_controls()
 
+    def _view_plane_choices(self) -> list[str]:
+        """Return the through-plane dimensions the view-plane menu offers.
+
+        With a volume outline these are the planes of the anatomy under it.
+        A single voxel without anatomy has no plane to choose; otherwise
+        these are the planes of the shown data.
+        """
+        if self._outline is not None:
+            return self._outline.plane_choices()
+        if _is_single_voxel(self._data):
+            return []
+        return view_plane_choices(self._data)
+
     def _view_plane(self) -> str:
         """Return the spatial dimension perpendicular to the shown image."""
+        if self._outline is not None:
+            return self._outline.state.spatial.slicing_dim
         return next(
             dim
             for dim in view_plane_choices(self._data)

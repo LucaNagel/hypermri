@@ -504,6 +504,7 @@ function render({ model, el }) {
     "change:show_timings": updateStatus,
     "change:_time_course": onTimeCourse,
     "change:_time_block": onTimeCourse,
+    "change:_fit_time_course": onFitTimeCourse,
     "msg:custom": onCustomMessage,
   };
   for (const [name, listener] of Object.entries(listeners)) {

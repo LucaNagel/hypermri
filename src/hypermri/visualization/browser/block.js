@@ -12,7 +12,8 @@
 // repetitions. With
 // spectra and several repetitions, `_time_block` holds every voxel's time
 // course ([row][column][time]) and `_time_course` the chosen spectral range
-// and the mask time course. While repetitions are averaged (or channels
+// and the mask time course; with a fit along the time axis,
+// `_fit_time_course` holds the fitted amplitudes of the selected voxel. While repetitions are averaged (or channels
 // combined) along the curve, `_map_plane` holds the processed map
 // ([row][column]) and the curves keep every entry (`view.map_fixed`).
 //
@@ -30,6 +31,7 @@ function readBlock(v) {
   v.roiMean = model.get("_roi_mean") || {};
   v.fitCurves = model.get("_fit_curves") || {};
   v.otherMetabolite = model.get("_other_metabolite") || {};
+  v.fitTimeCourse = model.get("_fit_time_course") || {};
   v.selection = { ...model.get("selection") };
   readTimeCourse(v);
 }

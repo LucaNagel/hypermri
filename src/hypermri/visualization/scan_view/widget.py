@@ -89,6 +89,7 @@ from hypermri.visualization.scan_view.options import (  # noqa: E402
     SPEC_UNIT_OPTIONS,
     SPECTRAL_DIM,
     _checked_curve_axes,
+    _checked_time_window,
 )
 from hypermri.visualization.scan_view.overlay import _Overlay  # noqa: E402
 from hypermri.visualization.scan_view.rendering import _Rendering  # noqa: E402
@@ -292,6 +293,9 @@ class ScanView(
     _other_metabolite = Dict().tag(sync=True)
     _time_block = Bytes(b"").tag(sync=True)
     _time_course = Dict().tag(sync=True)
+    # Fitted amplitude of every line at the selected voxel along the time
+    # axis (voxel_amplitude_course); empty without such a fit.
+    _fit_time_course = Dict().tag(sync=True)
     _layout = Dict().tag(sync=True)
     _slice_lines = List().tag(sync=True)
     _pointer_link = Unicode("").tag(sync=True)
@@ -885,6 +889,9 @@ class ScanView(
         self._plane_curve_scale = settings["scale"] == "plane"
         spectral.display_range = window
         spectral.display_range_unit = settings["window_unit"]
+        spectral.time_course_window = _checked_time_window(
+            settings.get("time_window"), "ScanView curve axes"
+        )
         fit = bool(settings.get("fit", spectral.show_fit))
         residual = bool(settings.get("residual", spectral.show_fit_residual))
         if (fit, residual) != (spectral.show_fit, spectral.show_fit_residual):

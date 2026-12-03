@@ -112,6 +112,33 @@ def _checked_curve_axes(
     return window
 
 
+def _checked_time_window(window: Any, operation: str) -> tuple[int, int] | None:
+    """Check a time course window and return it as sorted indices.
+
+    The window is the first and last shown index along the time course
+    dimension; None shows every entry. Whole-number floats from the browser
+    are accepted. The upper end is checked against the data where it is set.
+    """
+    if window is None:
+        return None
+    try:
+        limits = [float(value) for value in window]
+    except (TypeError, ValueError):
+        limits = []
+    if (
+        len(limits) != 2
+        or not np.all(np.isfinite(limits))
+        or any(value != int(value) or value < 0 for value in limits)
+        or limits[0] == limits[1]
+    ):
+        raise ValueError(
+            f"{operation}: the time course window needs two different whole "
+            f"numbers of 0 or more (first and last index); got {window!r}."
+        )
+    first, last = sorted(int(value) for value in limits)
+    return first, last
+
+
 def _check_limits(operation: str, vmin: Any, vmax: Any) -> None:
     """Fail on colour limits that are not finite or not increasing."""
     for name, value in (("vmin", vmin), ("vmax", vmax)):

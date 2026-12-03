@@ -1,5 +1,5 @@
 // Control group "curve_scale": y axis and frequency window of the curve
-// panel, and whether the fitted spectrum and its residual are drawn. They
+// panel, the shown index window of the time panel, and whether the fitted spectrum and its residual are drawn. They
 // only change the curve; they are the synchronised `_curve_axes` trait
 // (ScanView.set_curve_scale, set_frequency_window and show_fit_curves),
 // which Python stores in state.spectral (couple_ylims, display_range,
@@ -15,7 +15,10 @@ const CURVE_SCALES = [
 function setCurveAxes(v, update) {
   v.model.set("_curve_axes", { ...v.model.get("_curve_axes"), ...update });
   v.model.save_changes();
-  if (v.Plotly) drawCurvePanel(v);
+  if (v.Plotly) {
+    drawCurvePanel(v);
+    drawTimePanel(v);
+  }
 }
 
 function curveScaleControls(v) {
@@ -27,6 +30,7 @@ function curveScaleControls(v) {
     "whole plane, or the colour limits of the map (Couple Y-Limits in plot)";
   scale.addEventListener("change", () => setCurveAxes(v, { scale: scale.value }));
   const items = [labelled("y-axis range", scale)];
+  if (v.view.time) items.push(timeWindowControls(v));
   if (!v.view.spectroscopic) return items;
 
   // Frequency window ("Limit" in plot), in the unit shown now. A window in
@@ -79,6 +83,51 @@ function curveScaleControls(v) {
   residual.addEventListener("change", () => setCurveAxes(v, { residual: residual.checked }));
   items.push(labelled("fit", needsPython(v, fit)), labelled("residual", needsPython(v, residual)));
   return items;
+}
+
+// Index window of the time panel ("limit [reps]" for repetitions): first and
+// last shown entry, kept for every voxel (ScanView.set_time_course_window).
+function timeWindowControls(v) {
+  const time = v.view.time;
+  const last = time.x.length - 1;
+  const shown = timeWindow(v);
+  const [low, high] = shown ?? [0, last];
+  const limit = element("input");
+  limit.type = "checkbox";
+  limit.checked = shown !== null;
+  limit.title = `Show only these ${time.dim} entries in the time panel; it stays for every voxel`;
+  const number = (value) => {
+    const input = element("input");
+    input.type = "number";
+    input.step = "1";
+    input.min = "0";
+    input.max = String(last);
+    input.value = String(value);
+    input.style.width = "4.5em";
+    return input;
+  };
+  const from = number(low);
+  const to = number(high);
+  const send = () => {
+    const limits = [Number(from.value), Number(to.value)];
+    const valid =
+      from.value !== "" &&
+      to.value !== "" &&
+      limits.every((i) => Number.isInteger(i) && i >= 0 && i <= last) &&
+      limits[0] !== limits[1];
+    if (!limit.checked) {
+      setCurveAxes(v, { time_window: null });
+    } else if (valid) {
+      setCurveAxes(v, { time_window: limits });
+    } else {
+      v.status.textContent = `Enter two different whole numbers from 0 to ${last} for the ${time.dim} window.`;
+    }
+  };
+  for (const input of [limit, from, to]) input.addEventListener("change", send);
+  const unit = time.dim === "repetition_idx" ? "reps" : time.dim;
+  const group = labelled(`limit [${unit}]`, limit);
+  group.append(from, to);
+  return numberEntry(group);
 }
 
 // The frequency window [low, high] that applies to the shown curve, or null:
@@ -139,5 +188,8 @@ function curveAxes(v, traces) {
 // Set from Python (ScanView.set_curve_scale, set_frequency_window).
 function onCurveAxes(v) {
   buildGroups(v, ["curve_scale"]);
-  if (v.Plotly) drawCurvePanel(v);
+  if (v.Plotly) {
+    drawCurvePanel(v);
+    drawTimePanel(v);
+  }
 }

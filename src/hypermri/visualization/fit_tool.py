@@ -1237,6 +1237,86 @@ def voxel_fit_table(fit_results: xr.Dataset, indices: dict[str, int]) -> dict[st
     }
 
 
+def voxel_amplitude_course(
+    fit_results: xr.Dataset,
+    indices: dict[str, int],
+    time_dim: str,
+    cumulative_range: tuple[int, int] | None = None,
+) -> list[dict[str, Any]]:
+    """Return the fitted amplitude of every line of one voxel along a time axis.
+
+    The browser time panel draws these courses next to the time course of
+    the measured spectrum, for example the fitted pyruvate and lactate
+    amplitudes over the repetitions of a dynamic acquisition.
+
+    Parameters
+    ----------
+    fit_results : xarray.Dataset
+        Spectral fit results with ``fit_amps`` (complex, a.u.) over a
+        ``metabolite`` dimension and the voxel dimensions. Not modified.
+    indices : dict of str to int
+        Zero-based position of the voxel along the dimensions of
+        ``fit_amps`` other than ``metabolite`` and ``time_dim``. Missing
+        dimensions count as 0; indices outside a dimension are clamped to
+        it, as in :func:`voxel_fit_table`.
+    time_dim : str
+        Dimension of ``fit_amps`` along which the course runs, for example
+        ``"repetition_idx"``.
+    cumulative_range : tuple of two int or None, optional
+        First and last index along ``time_dim`` (zero-based, inclusive) over
+        which the course is summed cumulatively, as the viewer's
+        "cumulative sum" processing sums the spectra over the same
+        repetitions. Entries before the range keep their own amplitude, and
+        entries after it too. The magnitudes are summed, so lines whose
+        phase changes between repetitions do not cancel. Entries without a
+        finite fit add nothing and stay None. None (default) gives the
+        amplitude of every entry.
+
+    Returns
+    -------
+    list of dict
+        One dict per line, in the order of the ``metabolite`` coordinate,
+        with ``name`` (line name) and ``y`` (``|fit_amps|`` in a.u. along
+        ``time_dim``, None where the fit has no finite value, so the result
+        can be sent as JSON). Empty when ``fit_amps`` is missing or lacks
+        ``time_dim`` or ``metabolite``.
+
+    Examples
+    --------
+    >>> courses = voxel_amplitude_course(
+    ...     scan.fit_results, {"x": 0, "y": 0}, "repetition_idx"
+    ... )  # doctest: +SKIP
+    >>> [course["name"] for course in courses]  # doctest: +SKIP
+    ['pyruvate', 'lactate']
+    """
+    amps = fit_results.get("fit_amps")
+    if amps is None or time_dim not in amps.dims or "metabolite" not in amps.dims:
+        return []
+    voxel = {
+        dim: min(max(int(indices.get(dim, 0)), 0), amps.sizes[dim] - 1)
+        for dim in amps.dims
+        if dim not in ("metabolite", time_dim)
+    }
+    magnitudes = np.abs(amps.isel(voxel).transpose("metabolite", time_dim).values)
+    if cumulative_range is not None:
+        n_time = magnitudes.shape[1]
+        first = min(max(int(cumulative_range[0]), 0), n_time - 1)
+        last = min(max(int(cumulative_range[1]), first), n_time - 1)
+        window = magnitudes[:, first : last + 1]
+        summed = np.cumsum(np.where(np.isfinite(window), window, 0.0), axis=1)
+        magnitudes = magnitudes.copy()
+        magnitudes[:, first : last + 1] = np.where(np.isfinite(window), summed, np.nan)
+    return [
+        {
+            "name": str(name),
+            "y": [float(value) if np.isfinite(value) else None for value in course],
+        }
+        for name, course in zip(
+            amps.coords["metabolite"].values, magnitudes, strict=True
+        )
+    ]
+
+
 # Fit variables of the mask statistics table: (variable, table key, scale).
 _MASK_TABLE_VARIABLES = (
     ("fit_amps", "amplitude", 1.0),

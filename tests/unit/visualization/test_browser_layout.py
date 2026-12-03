@@ -195,6 +195,77 @@ def test_tooltips_switch_also_hides_curve_and_time_hover_labels():
     assert "delete trace.hovertemplate;" in helper.group(1)
 
 
+def test_curve_axis_forgets_a_reversed_ppm_axis_on_the_fid():
+    # Plotly keeps the axis range and direction while uirevision stays the
+    # same; switching between spectrum (ppm, reversed) and FID (ms, t = 0 on
+    # the left) must change it.
+    script = browser_script()
+    curve = re.search(r"function drawCurvePanel\(v\) \{(.*?)\n\}", script, re.S)
+    revision = re.search(r"uirevision: `([^`]*)`", curve.group(1))
+    assert revision
+    assert "view.curve_label" in revision.group(1)
+    assert "view.curve_invert_x" in revision.group(1)
+
+
+def test_time_panel_draws_fitted_amplitudes_on_their_own_axis():
+    script = browser_script()
+    time = re.search(r"function drawTimePanel\(v\) \{(.*?)\n\}", script, re.S)
+    assert "fitAmplitudeTraces(v, row, column)" in time.group(1)
+    assert re.search(r"yaxis2:.*?side: \"right\"", time.group(1), re.S)
+    helper = re.search(
+        r"function fitAmplitudeTraces\(v, row, column\) \{(.*?)\n\}", script, re.S
+    )
+    # Only the amplitudes of the voxel the panel shows, on the right axis.
+    assert "course.row !== row || course.column !== column" in helper.group(1)
+    assert 'yaxis: "y2"' in helper.group(1)
+    assert '"change:_fit_time_course": onFitTimeCourse' in script
+
+
+def test_time_window_limits_the_time_axis_and_fits_both_y_axes():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = browser_script()
+
+    def function(name):
+        match = re.search(rf"function {name}\(.*?\n\}}\n", script, re.S)
+        return match.group(0)
+
+    functions = "".join(
+        function(name)
+        for name in ("finiteRange", "windowCurveRange", "timeWindow", "timeAxes")
+    )
+    body = """
+    const v = {
+      view: { time: { x: [0, 3, 6, 9, 12] } },
+      model: { get: () => ({ time_window: [3, 1] }) },
+    };
+    const traces = [
+      { x: [0, 3, 6, 9, 12], y: [100, 1, 2, 3, 100] },
+      { x: [0, 3, 6, 9, 12], y: [50, 4, 8, 6, 50], yaxis: "y2" },
+    ];
+    const shown = timeAxes(v, traces);
+    v.model.get = () => ({ time_window: null });
+    console.log(JSON.stringify([shown, timeAxes(v, traces)]));
+    """
+    result = subprocess.run(
+        [node, "-e", functions + body], capture_output=True, text=True, check=True
+    )
+    shown, full = json.loads(result.stdout)
+    # Repetitions 1 to 3 are the times 3 s to 9 s.
+    assert shown["xaxis"] == {"range": [3, 9], "autorange": False}
+    np.testing.assert_allclose(shown["yaxis"]["range"], [0.9, 3.1])
+    # Amplitudes start from zero.
+    np.testing.assert_allclose(shown["yaxis2"]["range"], [0.0, 8.2])
+    assert full == {
+        "xaxis": {"autorange": True},
+        "yaxis": {"autorange": True},
+        "yaxis2": {"autorange": True},
+    }
+    assert "timeWindowControls(v)" in script
+    assert "limit [${unit}]" in script
+
+
 def test_overlay_values_are_shown_in_the_map_label_and_clicks_reach_the_map():
     # The overlay trace keeps no hover of its own, so a click selects the map
     # voxel below; its value is added to the map label instead, and it has

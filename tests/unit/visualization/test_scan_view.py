@@ -1186,6 +1186,67 @@ def _fit_results(data, *, with_coordinates):
     return fit
 
 
+def test_time_panel_gets_the_fitted_amplitudes_of_the_selected_voxel():
+    data = _csi()
+    fit = _fit_results(data, with_coordinates=False)
+    view = plot_scan(data, overlay=fit, state=_state())
+
+    def expected(read, phase):
+        voxel = 1.0 + read + 10.0 * phase
+        return [
+            [voxel + 1000.0 * line + 10000.0 * rep for rep in range(3)]
+            for line in range(len(METABOLITES))
+        ]
+
+    sent = view._fit_time_course
+    indices = view.state.spatial.slice_indices
+    assert (sent["row"], sent["column"]) == (
+        view.selection["row"],
+        view.selection["column"],
+    )
+    assert [line["name"] for line in sent["lines"]] == list(METABOLITES)
+    np.testing.assert_allclose(
+        [line["y"] for line in sent["lines"]],
+        expected(indices["read_idx"], indices["phase_idx"]),
+    )
+    # Another voxel: its own amplitudes.
+    view.selection = {"row": 0, "column": 0, "curve_index": 0}
+    indices = view.state.spatial.slice_indices
+    np.testing.assert_allclose(
+        [line["y"] for line in view._fit_time_course["lines"]],
+        expected(indices["read_idx"], indices["phase_idx"]),
+    )
+    # Hidden fit curves hide the amplitudes, too.
+    view.show_fit_curves(False)
+    assert view._fit_time_course == {}
+
+
+def test_time_panel_sums_the_fitted_amplitudes_with_the_cumulative_sum():
+    data = _csi()
+    fit = _fit_results(data, with_coordinates=False)
+    view = plot_scan(data, overlay=fit, state=_state())
+    plain = np.array([line["y"] for line in view._fit_time_course["lines"]])
+
+    # The same repetitions as the spectra are summed.
+    view.set_processing(repetitions="cumulative sum", repetition_range=(1, 2))
+    summed = np.array([line["y"] for line in view._fit_time_course["lines"]])
+    np.testing.assert_allclose(summed[:, 0], plain[:, 0])
+    np.testing.assert_allclose(summed[:, 1], plain[:, 1])
+    np.testing.assert_allclose(summed[:, 2], plain[:, 1] + plain[:, 2])
+
+    view.set_processing(repetitions="off")
+    np.testing.assert_allclose(
+        [line["y"] for line in view._fit_time_course["lines"]], plain
+    )
+
+
+def test_time_panel_has_no_fitted_amplitudes_without_a_fit_along_time():
+    data = _csi()
+    fit = _fit_results(data, with_coordinates=False).isel(repetition_idx=0)
+    assert plot_scan(data, overlay=fit, state=_state())._fit_time_course == {}
+    assert plot_scan(data, state=_state())._fit_time_course == {}
+
+
 def _reconstructable_fit(data):
     """Return invented FID fit results that ``fit_results.hp`` reconstructs.
 
@@ -2257,6 +2318,47 @@ def test_time_course_range_is_the_mean_over_spectral_points():
         view.set_time_course_range(float("nan"), x[3])
 
 
+def test_time_axis_shows_the_acquisition_time_of_the_repetitions():
+    data = _csi().assign_coords(time=("repetition_idx", [0.0, 3.0, 6.0], {"unit": "s"}))
+    view, _ = _view(data, _state())
+    time_view = view._view["time"]
+    assert time_view["dim"] == "repetition_idx"
+    assert time_view["x"] == [0.0, 3.0, 6.0]
+    assert time_view["label"] == "time [s]"
+    # Without the time coordinate the indices are shown.
+    plain, _ = _view(_csi(), _state())
+    assert plain._view["time"]["label"] == "repetition_idx"
+
+
+def test_time_course_window_limits_the_shown_repetitions():
+    view, _ = _view(_csi(n_rep=5), _state())
+    block = view._block
+    view.set_time_course_window((3, 1))
+    assert view.state.spectral.time_course_window == (1, 3)
+    assert view._curve_axes["time_window"] == [1, 3]
+    # Only the browser panel is redrawn.
+    assert view._block is block
+    # The browser sends whole-number floats.
+    view._curve_axes = {**view._curve_axes, "time_window": [0.0, 2.0]}
+    assert view.state.spectral.time_course_window == (0, 2)
+    view.set_time_course_window(None)
+    assert view.state.spectral.time_course_window is None
+    assert view._curve_axes["time_window"] is None
+
+    for window, message in (
+        ((0, 5), "within 0 and 4"),
+        ((2, 2), "two different whole numbers"),
+        ((0.5, 2), "two different whole numbers"),
+        ((-1, 2), "two different whole numbers"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            view.set_time_course_window(window)
+    assert view.state.spectral.time_course_window is None
+    no_time = plot_scan(_csi(), curve_dim="repetition_idx")
+    with pytest.raises(ValueError, match="needs the time course panel"):
+        no_time.set_time_course_window((0, 1))
+
+
 def test_time_course_inside_a_mask_follows_edits_and_removal():
     view, data = _view()
     curves = _repetition_curves(data, view.state)
@@ -2469,11 +2571,57 @@ def test_anatomy_under_the_outline_uses_its_value_range():
     assert (layer["zmin"], layer["zmax"]) == pytest.approx((0.0, 1419.0))
 
 
+@pytest.mark.parametrize(
+    ("plane", "expected"),
+    [
+        # Read cut at x = 6 mm: pixels y 4..6 mm on slice 3 (z = 2 mm).
+        ("read_idx", {(6, y, 3) for y in range(4, 7)}),
+        # Phase cut at y = 5 mm: pixels x 4..8 mm on slice 3.
+        ("phase_idx", {(x, 5, 3) for x in range(4, 9)}),
+    ],
+)
+def test_view_plane_cuts_the_anatomy_through_the_single_voxel(plane, expected):
+    anatomy = _stacked_anatomy_scan()
+    # The pixel value x + 100 * y + 10000 * slice also names the slice.
+    data = anatomy.primary_data
+    anatomy.primary_data = data.copy(
+        data=data.values + 10000.0 * np.arange(data.sizes["slice_idx"])
+    )
+    view = plot_scan(_press_scan(), anatomy=anatomy)
+    assert [value for _, value in view._view["view_plane_options"]] == [
+        "slice_idx",
+        "read_idx",
+        "phase_idx",
+    ]
+
+    view.set_view_plane(plane)
+
+    assert view._controls["view_plane"] == plane
+    assert view._view["outline"]["slice_dim"] == plane
+    layer, outline = view._view["anatomy"], view._view["outline"]
+    image = np.frombuffer(view._anatomy, dtype=np.float32).reshape(layer["shape"])
+    columns, rows = np.meshgrid(layer["x"], layer["y"])
+    inside = (
+        (columns > min(outline["x"]))
+        & (columns < max(outline["x"]))
+        & (rows > min(outline["y"]))
+        & (rows < max(outline["y"]))
+    )
+    values = image[inside].astype(int)
+    assert {
+        (value % 100, value // 100 % 100, value // 10000) for value in values.tolist()
+    } == expected
+    with pytest.raises(ValueError, match="set_view_plane.*anatomy"):
+        view.set_view_plane("acquisition_idx")
+
+
 def test_single_voxel_without_anatomy_has_no_outline():
     view = plot_scan(_press_scan())
 
     assert view._view["outline"] == {}
     assert "anatomy_slice" not in view._controls
+    # A single voxel has no plane to choose without anatomy.
+    assert view._view["view_plane_options"] == []
 
 
 def test_single_voxel_outline_needs_scan_geometry():
@@ -3559,6 +3707,7 @@ def test_curve_scale_follows_the_state_and_the_browser():
         "window_unit": "ppm",
         "fit": True,
         "residual": True,
+        "time_window": None,
     }
     block = view._block
 
@@ -3605,6 +3754,7 @@ def test_frequency_window_is_stored_in_the_shown_unit():
         "window_unit": "ppm",
         "fit": True,
         "residual": True,
+        "time_window": None,
     }
 
 

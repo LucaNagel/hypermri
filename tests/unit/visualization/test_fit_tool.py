@@ -27,6 +27,7 @@ from hypermri.visualization.fit_tool import (
     set_fit_option,
     store_fit_on_scan,
     stored_fit,
+    voxel_amplitude_course,
     voxel_fit_table,
 )
 
@@ -642,6 +643,68 @@ def test_voxel_fit_table_clamps_indices_and_skips_missing_variables():
     assert table["rows"][0]["freq_ppm"] is None
     assert table["rows"][0]["t2_status"] == ""
     assert table["gauss_fwhm_hz"] is None and table["gauss_status"] == ""
+
+
+def test_voxel_amplitude_course_follows_the_fitted_amplitudes_along_time():
+    # Invented complex amplitudes that name voxel, repetition and line:
+    # |amp| = 1 + read + 10 * phase + 100 * repetition + 1000 * line.
+    read, phase, repetition, line = np.meshgrid(
+        np.arange(2), np.arange(3), np.arange(4), np.arange(2), indexing="ij"
+    )
+    magnitude = 1.0 + read + 10.0 * phase + 100.0 * repetition + 1000.0 * line
+    amps = magnitude * np.exp(1j * 0.3)
+    amps[0, 0, 2, 1] = np.nan
+    results = xr.Dataset(
+        {
+            "fit_amps": (
+                ("read_idx", "phase_idx", "repetition_idx", "metabolite"),
+                amps,
+            )
+        },
+        coords={"metabolite": ["pyruvate", "lactate"]},
+    )
+
+    courses = voxel_amplitude_course(
+        results, {"read_idx": 1, "phase_idx": 2, "repetition_idx": 3}, "repetition_idx"
+    )
+
+    assert [course["name"] for course in courses] == ["pyruvate", "lactate"]
+    np.testing.assert_allclose(courses[0]["y"], [22.0, 122.0, 222.0, 322.0])
+    np.testing.assert_allclose(courses[1]["y"], [1022.0, 1122.0, 1222.0, 1322.0])
+    # Clamped indices, and None where the fit has no finite value (JSON).
+    clamped = voxel_amplitude_course(results, {"read_idx": -3}, "repetition_idx")
+    assert clamped[1]["y"][2] is None
+    # No course along a dimension the fit does not have.
+    assert voxel_amplitude_course(results, {}, "slice_idx") == []
+    assert voxel_amplitude_course(results.drop_vars("fit_amps"), {}, "x") == []
+
+
+def test_voxel_amplitude_course_sums_magnitudes_over_the_cumulative_range():
+    # Invented amplitudes whose phase flips between repetitions: summing the
+    # magnitudes keeps them from cancelling.
+    magnitude = np.array([[1.0, 2.0, 3.0, 4.0, 5.0]])
+    amps = magnitude * np.exp(1j * np.pi * np.arange(5))
+    amps[0, 3] = np.nan
+    results = xr.Dataset(
+        {"fit_amps": (("metabolite", "repetition_idx"), amps)},
+        coords={"metabolite": ["pyruvate"]},
+    )
+
+    course = voxel_amplitude_course(
+        results, {}, "repetition_idx", cumulative_range=(1, 4)
+    )[0]["y"]
+
+    # Before the range: unchanged; inside: running sum, a missing fit adds
+    # nothing and stays None.
+    assert course[0] == pytest.approx(1.0)
+    assert course[1:3] == pytest.approx([2.0, 5.0])
+    assert course[3] is None
+    assert course[4] == pytest.approx(10.0)
+    # A range beyond the axis is clamped to it.
+    clamped = voxel_amplitude_course(
+        results, {}, "repetition_idx", cumulative_range=(0, 99)
+    )[0]["y"]
+    assert clamped[4] == pytest.approx(11.0)
 
 
 def test_mask_fit_table_gives_weighted_mean_and_spread_per_mask_and_line():
