@@ -21,9 +21,12 @@ function overlayControls(v) {
   layer.addEventListener("change", () => sendSelection({ variable: layer.value, metabolite: null }));
   const items = [labelled("show", visible), labelled("layer", layer)];
   if (options.metabolites.length) {
-    const metabolite = select(options.metabolites, settings.metabolite);
-    metabolite.addEventListener("change", () => sendSelection({ metabolite: metabolite.value }));
-    items.push(labelled("metabolite", metabolite));
+    items.push(
+      labelled(
+        "metabolite",
+        metaboliteButtons(options.metabolites, settings.metabolite, (name) => sendSelection({ metabolite: name })),
+      ),
+    );
   }
   if (options.data_sources?.length) {
     // Python chooses the layer, range and slice of the new source.
@@ -47,6 +50,27 @@ function overlayControls(v) {
     items.push(element("span", "hm-csi-mask-error", v.view.overlay.warning));
   }
   return items;
+}
+
+// One button per metabolite of the overlay layer, in the colour of its line
+// in the fit tool (fitLineColour: result table, search bands and fitted
+// amplitudes over time); the shown metabolite is filled. A click on
+// another one sends `onPick(name)`.
+function metaboliteButtons(metabolites, shown, onPick) {
+  const box = element("span", "hm-csi-metabolites");
+  metabolites.forEach((name, index) => {
+    const item = button(name, `Show the map of ${name}`);
+    item.classList.add("hm-csi-metabolite");
+    item.style.setProperty("--hm-metabolite", fitLineColour(index));
+    const on = name === shown;
+    item.classList.toggle("hm-csi-metabolite-on", on);
+    item.setAttribute("aria-pressed", String(on));
+    item.addEventListener("click", () => {
+      if (!on) onPick(name);
+    });
+    box.append(item);
+  });
+  return box;
 }
 
 // Smoothing and tooltips of the overlay are display settings

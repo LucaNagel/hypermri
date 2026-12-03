@@ -17,12 +17,14 @@ from hypermri.visualization.fit_tool import (
     align_spectra,
     detect_peaks,
     edit_peak,
+    fit_run,
     fit_tool_settings,
     lines_from_fit,
     mask_fit_table,
     next_problem_voxel,
     refit_voxel,
     remove_peak,
+    restore_fit_run,
     run_fit,
     set_fit_option,
     store_fit_on_scan,
@@ -707,6 +709,73 @@ def test_voxel_amplitude_course_sums_magnitudes_over_the_cumulative_range():
     assert clamped[4] == pytest.approx(11.0)
 
 
+def _peak_height_results(*, voigt: bool = False) -> xr.Dataset:
+    """Invented FID fit: two lines over two repetitions, 1 ms dwell, 256 samples."""
+    t2s = np.array([[0.010, 0.020], [0.040, 0.005]])  # (repetition, line), s
+    amps = np.array([[3.0, 1.0], [3.0, 2.0]]) * np.exp(1j * 0.7)
+    dims = ("repetition_idx", "metabolite")
+    results = xr.Dataset(
+        {"fit_amps": (dims, amps), "fit_t2s": (dims, t2s)},
+        coords={"metabolite": ["pyruvate", "lactate"]},
+        attrs={"sampling_time_axis_s": np.arange(256) * 1e-3},
+    )
+    if voigt:
+        results["fit_gauss_fwhm_hz"] = ("repetition_idx", np.array([5.0, 20.0]))
+    return results
+
+
+@pytest.mark.parametrize("voigt", [False, True])
+def test_peak_height_course_is_the_line_height_in_the_magnitude_spectrum(voigt):
+    # Reference: the unnormalised FFT of each fitted line, as the viewer
+    # computes the spectrum. The line at 125 Hz lies on a frequency point
+    # (1 / (256 * 1 ms) = 3.906 Hz spacing), so the FFT maximum is the
+    # height at the line itself; agreement to 1e-9 is rounding only.
+    results = _peak_height_results(voigt=voigt)
+    times = results.attrs["sampling_time_axis_s"]
+    gauss = results.get("fit_gauss_fwhm_hz")
+
+    courses = voxel_amplitude_course(
+        results, {}, "repetition_idx", quantity="peak height"
+    )
+
+    for line, course in enumerate(courses):
+        for rep in range(2):
+            decay = np.exp(-times / float(results.fit_t2s[rep, line]))
+            if gauss is not None:
+                width = float(gauss[rep])
+                decay *= np.exp(-((np.pi * width * times) ** 2) / (4 * np.log(2)))
+            fid = complex(results.fit_amps[rep, line]) * decay
+            fid = fid * np.exp(2j * np.pi * 125.0 * times)
+            peak = np.abs(np.fft.fft(fid)).max()
+            assert course["y"][rep] == pytest.approx(peak, rel=1e-9)
+    # Same amplitude, longer T2*: a higher line (pyruvate, repetitions 0, 1).
+    assert courses[0]["y"][1] > courses[0]["y"][0]
+    # Amplitude stays the plain |fit_amps|.
+    plain = voxel_amplitude_course(results, {}, "repetition_idx")
+    np.testing.assert_allclose(plain[0]["y"], [3.0, 3.0])
+
+
+def test_peak_height_course_uses_only_the_shown_samples():
+    results = _peak_height_results()
+    times = results.attrs["sampling_time_axis_s"][:10]
+
+    course = voxel_amplitude_course(
+        results, {}, "repetition_idx", quantity="peak height", n_samples=10
+    )[0]["y"]
+
+    assert course[0] == pytest.approx(3.0 * np.exp(-times / 0.010).sum())
+
+
+def test_peak_height_course_needs_t2_and_sampling_times():
+    results = _peak_height_results()
+    with pytest.raises(ValueError, match="quantity must be one of"):
+        voxel_amplitude_course(results, {}, "repetition_idx", quantity="area")
+    with pytest.raises(ValueError, match="fit_t2s"):
+        voxel_amplitude_course(
+            results.drop_vars("fit_t2s"), {}, "repetition_idx", quantity="peak height"
+        )
+
+
 def test_mask_fit_table_gives_weighted_mean_and_spread_per_mask_and_line():
     results = _invented_results()
     results["fit_freqs"][0, :, 0] = [-790.0, -800.0, -810.0]
@@ -740,3 +809,48 @@ def test_mask_fit_table_explains_a_mask_on_another_grid():
     assert table["rows"] == []
     assert "mask 'roi'" in table["message"]
     assert mask_fit_table(_invented_results(), {}, {}) == {"rows": [], "message": ""}
+
+
+def test_fit_run_keeps_a_copy_of_the_table_and_restores_it():
+    tool = FitToolState(freq_search_range_hz=30.0)
+    add_peak(tool, -800.0)
+    add_peak(tool, 300.0)
+    tool.message = "Fit done."
+    results = xr.Dataset(
+        {"fit_freqs": (("metabolite",), [-800.0, 300.0])},
+        coords={"metabolite": ["manual_1", "manual_2"]},
+    )
+    params = xr.Dataset({"lineshape": "lorentz"})
+    run = fit_run(tool, 1, "fit", params, results)
+    assert run.label == "1 lorentz · 2 lines"
+    assert run.description == "Fit 1 (fit): manual_1, manual_2"
+    assert run.settings.message == ""
+    assert run.fit_results is results and run.fit_params is params
+
+    # Later edits of the tool do not reach the kept copy.
+    edit_peak(tool, 0, "name", "pyr")
+    remove_peak(tool, 1)
+    set_fit_option(tool, "lineshape", "voigt")
+    assert [peak.name for peak in run.settings.peaks] == ["manual_1", "manual_2"]
+
+    restore_fit_run(tool, run)
+    assert [peak.name for peak in tool.peaks] == ["manual_1", "manual_2"]
+    assert tool.lineshape == "lorentz" and len(tool.couplings) == 2
+    assert tool.n_manual == 2
+    assert "Showing fit 1" in tool.message
+    # Restoring gives a copy: editing the tool keeps the run unchanged.
+    edit_peak(tool, 0, "name", "lac")
+    assert run.settings.peaks[0].name == "manual_1"
+
+
+def test_stored_fit_run_keeps_the_table_when_restored():
+    tool = FitToolState()
+    add_peak(tool, 0.0)
+    results = xr.Dataset(
+        {"fit_freqs": (("metabolite",), [5.0])}, coords={"metabolite": ["pyr"]}
+    )
+    run = fit_run(tool, 1, "stored fit", xr.Dataset(), results, keep_settings=False)
+    assert run.settings is None and run.label == "1 · 1 lines"
+    restore_fit_run(tool, run)
+    assert [peak.name for peak in tool.peaks] == ["manual_1"]
+    assert "table is unchanged" in tool.message

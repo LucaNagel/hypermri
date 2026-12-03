@@ -12,7 +12,9 @@
 // the selected voxel's residual for one more line in a range typed in Hz
 // (kept in the browser only). "result table" shows the fitted values of the
 // selected voxel above the settings, coloured by their bound status. Settings
-// and table are tables with coloured groups; each line has a colour, also
+// and table are tables with coloured groups; "History" has one button per
+// fit and voxel refit of this view, which shows that fit again with its
+// table and settings (the shown one is highlighted); each line has a colour, also
 // used for its frequency search range drawn in the spectrum.
 //
 // Python owns the table and the settings (`_fit_tool`, see
@@ -105,6 +107,19 @@ function saveFitItems(v, type, fitted) {
     v.savedFitNames[type] = "";
   });
   return [labelled("save as", name), save];
+}
+
+// One button per run of the fit history (`settings.history`, from
+// Python's ScanView._send_fit_tool); a click shows that fit again.
+function fitHistoryItems(v, settings) {
+  const history = settings.history || [];
+  if (!history.length) return [element("span", "hm-csi-mask-info", "Every fit is kept here.")];
+  return history.map((run, index) => {
+    const item = button(run.label, `${run.title}. Show this fit again with its table and settings`);
+    if (run.shown) item.classList.add("hm-csi-primary");
+    item.addEventListener("click", () => sendFit(v, "show_run", { index }));
+    return item;
+  });
 }
 
 function fitLineColour(row) {
@@ -512,6 +527,7 @@ function fitControls(v) {
           labelled("result table", showResults),
         ],
       ],
+      ["History", "run", fitHistoryItems(v, settings)],
       ["Save", "run", saveFitItems(v, "fit", settings.fitted)],
     ]),
     messageRow,

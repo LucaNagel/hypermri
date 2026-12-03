@@ -9,7 +9,8 @@ fit, each line may take its start frequency and, separately, its start T2*
 per voxel from an earlier fit (:class:`LineSeeding`). After a
 fit, :func:`align_spectra` shifts every voxel spectrum so that its lines lie
 at the common weighted mean frequency, as "Align Spectra" of the notebook
-fit workflow does.
+fit workflow does. Every fit is kept as a :class:`FitRun` in the fit history
+of the view; :func:`restore_fit_run` brings back its table and settings.
 :class:`FitToolState` holds the table and the settings;
 the functions below change it or run the fit. They create no widgets and do
 not draw: :class:`~hypermri.visualization.scan_view.ScanView` calls them for
@@ -26,9 +27,10 @@ Frequencies are in Hz and T2* values in ms, as the table shows them.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any
 
 import numpy as np
@@ -37,6 +39,7 @@ import xarray as xr
 from hypermri.analysis.anatomical.roi import mask_statistics
 from hypermri.analysis.fitting.models.spectroscopy.fid_model import (
     GAUSS_MAX_FWHM_HZ_DEFAULT,
+    reconstruct_fid_signal,
 )
 from hypermri.analysis.fitting.spectroscopy import (
     def_fit_params,
@@ -72,6 +75,7 @@ from hypermri.analysis.spectroscopy.refitting import (
 from hypermri.analysis.spectroscopy.relevance import add_line_from_residual
 
 __all__ = [
+    "FitRun",
     "FitToolState",
     "LineCoupling",
     "LineSeeding",
@@ -80,12 +84,14 @@ __all__ = [
     "align_spectra",
     "detect_peaks",
     "edit_peak",
+    "fit_run",
     "fit_tool_settings",
     "lines_from_fit",
     "mask_fit_table",
     "next_problem_voxel",
     "refit_voxel",
     "remove_peak",
+    "restore_fit_run",
     "run_fit",
     "set_fit_option",
     "store_fit_on_scan",
@@ -1108,6 +1114,107 @@ def fit_tool_settings(tool: FitToolState) -> dict[str, Any]:
     return settings
 
 
+@dataclass(frozen=True)
+class FitRun:
+    """One fit of the fit tool, kept in the fit history of a view.
+
+    Every fit of all voxels and every voxel refit becomes one run, so that
+    a later fit with other lines or settings never replaces an earlier one:
+    :func:`restore_fit_run` brings back its table and settings, and the view
+    shows its result again. The history lives only as long as the view;
+    nothing is written to the scan or to disk.
+
+    Attributes
+    ----------
+    number : int
+        Position in the history, counted from 1.
+    kind : str
+        How the run came about: ``"fit"`` (all voxels), ``"refit voxel"``
+        or ``"stored fit"`` (the fit found on the scan when the view opened).
+    settings : FitToolState or None
+        Copy of the table and settings the run used, with an empty
+        ``message``; None for a stored fit, whose settings are unknown.
+    fit_params, fit_results : xarray.Dataset
+        Fit options and results of :func:`run_fit` or :func:`refit_voxel`.
+        Kept, not copied; both functions return new Datasets.
+    """
+
+    number: int
+    kind: str
+    settings: FitToolState | None
+    fit_params: xr.Dataset
+    fit_results: xr.Dataset
+
+    @property
+    def label(self) -> str:
+        """Short button text: number, lineshape and number of fitted lines."""
+        n_lines = int(self.fit_results.sizes.get("metabolite", 0))
+        lineshape = "" if self.settings is None else f" {self.settings.lineshape}"
+        return f"{self.number}{lineshape} · {n_lines} lines"
+
+    @property
+    def description(self) -> str:
+        """Longer text for a tooltip: kind and names of the fitted lines."""
+        names = ", ".join(str(name) for name in self.fit_results["metabolite"].values)
+        return f"Fit {self.number} ({self.kind}): {names}"
+
+
+def fit_run(
+    tool: FitToolState,
+    number: int,
+    kind: str,
+    fit_params: xr.Dataset,
+    fit_results: xr.Dataset,
+    *,
+    keep_settings: bool = True,
+) -> FitRun:
+    """Return a history entry of a fit with a copy of the tool's settings.
+
+    Parameters
+    ----------
+    tool : FitToolState
+        Tool state the fit used. Not modified; a deep copy without
+        ``message`` is kept, so later edits of the table do not change it.
+    number : int
+        Position of the run in the history, counted from 1.
+    kind : str
+        ``"fit"``, ``"refit voxel"`` or ``"stored fit"``, see
+        :class:`FitRun`.
+    fit_params, fit_results : xarray.Dataset
+        Fit options and results of the run. Kept, not copied.
+    keep_settings : bool, optional
+        False stores no settings (a fit stored on the scan, whose table is
+        not known). Default True.
+
+    Returns
+    -------
+    FitRun
+        The new history entry.
+    """
+    settings = replace(copy.deepcopy(tool), message="") if keep_settings else None
+    return FitRun(number, kind, settings, fit_params, fit_results)
+
+
+def restore_fit_run(tool: FitToolState, run: FitRun) -> None:
+    """Give the tool the table and settings of an earlier fit run.
+
+    Parameters
+    ----------
+    tool : FitToolState
+        Tool state; every field is replaced by a copy of the run's
+        settings, and ``message`` names the run. Without stored settings
+        (a stored fit) only ``message`` changes.
+    run : FitRun
+        History entry. Not modified.
+    """
+    if run.settings is not None:
+        for item in fields(FitToolState):
+            setattr(tool, item.name, copy.deepcopy(getattr(run.settings, item.name)))
+        tool.message = f"Showing fit {run.number}; its table and settings are back."
+    else:
+        tool.message = f"Showing fit {run.number} ({run.kind}); the table is unchanged."
+
+
 def _selected_voxel(data: xr.DataArray, indices: dict[str, int]) -> dict[str, int]:
     """Return the view's slice indices clamped to the non-spectral dims of ``data``.
 
@@ -1237,17 +1344,39 @@ def voxel_fit_table(fit_results: xr.Dataset, indices: dict[str, int]) -> dict[st
     }
 
 
+#: Quantities of the fitted lines in the time panel: the FID amplitude
+#: ``|fit_amps|`` or the height of the line in the magnitude spectrum.
+FIT_COURSE_QUANTITIES = ("amplitude", "peak height")
+
+
 def voxel_amplitude_course(
     fit_results: xr.Dataset,
     indices: dict[str, int],
     time_dim: str,
     cumulative_range: tuple[int, int] | None = None,
+    quantity: str = "amplitude",
+    n_samples: int | None = None,
 ) -> list[dict[str, Any]]:
     """Return the fitted amplitude of every line of one voxel along a time axis.
 
     The browser time panel draws these courses next to the time course of
     the measured spectrum, for example the fitted pyruvate and lactate
     amplitudes over the repetitions of a dynamic acquisition.
+
+    ``fit_amps`` is the amplitude of a line in the FID at ``t = 0``. The
+    height of the line in the spectrum also grows with its T2*: a line that
+    decays slowly is narrow and high. With ``quantity="peak height"`` each
+    amplitude is turned into the height of the line in the magnitude
+    spectrum, as the viewer shows it (unnormalised FFT of the FID)::
+
+        peak = |fit_amps| * sum_n exp(-t_n / T2*) * g(t_n)
+
+    with the sampling times ``t_n`` of the fit
+    (``attrs["sampling_time_axis_s"]``) and the Gaussian decay ``g`` of a
+    Voigt fit (1 for Lorentz lines). For a decay much shorter than the
+    acquisition this is about ``|fit_amps| * T2* / dwell time``. The value
+    is the spectrum at the line frequency itself; a line between two
+    frequency points of the shown spectrum appears slightly lower there.
 
     Parameters
     ----------
@@ -1271,15 +1400,30 @@ def voxel_amplitude_course(
         phase changes between repetitions do not cancel. Entries without a
         finite fit add nothing and stay None. None (default) gives the
         amplitude of every entry.
+    quantity : {"amplitude", "peak height"}, optional
+        ``"amplitude"`` (default) gives ``|fit_amps|``; ``"peak height"``
+        gives the height of each line in the magnitude spectrum as above.
+        The cumulative sum adds the chosen quantity.
+    n_samples : int or None, optional
+        Number of FID samples of the shown spectrum (the viewer's "points").
+        For ``"peak height"`` the sum runs over at most this many sampling
+        times; more points (zero filling) add nothing. None uses every
+        sampling time of the fit. Ignored for ``"amplitude"``.
 
     Returns
     -------
     list of dict
         One dict per line, in the order of the ``metabolite`` coordinate,
-        with ``name`` (line name) and ``y`` (``|fit_amps|`` in a.u. along
-        ``time_dim``, None where the fit has no finite value, so the result
-        can be sent as JSON). Empty when ``fit_amps`` is missing or lacks
-        ``time_dim`` or ``metabolite``.
+        with ``name`` (line name) and ``y`` (the chosen quantity in a.u.
+        along ``time_dim``, None where the fit has no finite value, so the
+        result can be sent as JSON). Empty when ``fit_amps`` is missing or
+        lacks ``time_dim`` or ``metabolite``.
+
+    Raises
+    ------
+    ValueError
+        If ``quantity`` is unknown, or ``"peak height"`` is asked for fit
+        results without ``fit_t2s`` or ``attrs["sampling_time_axis_s"]``.
 
     Examples
     --------
@@ -1289,6 +1433,11 @@ def voxel_amplitude_course(
     >>> [course["name"] for course in courses]  # doctest: +SKIP
     ['pyruvate', 'lactate']
     """
+    if quantity not in FIT_COURSE_QUANTITIES:
+        raise ValueError(
+            f"voxel_amplitude_course: quantity must be one of "
+            f"{', '.join(FIT_COURSE_QUANTITIES)}; got {quantity!r}."
+        )
     amps = fit_results.get("fit_amps")
     if amps is None or time_dim not in amps.dims or "metabolite" not in amps.dims:
         return []
@@ -1298,6 +1447,10 @@ def voxel_amplitude_course(
         if dim not in ("metabolite", time_dim)
     }
     magnitudes = np.abs(amps.isel(voxel).transpose("metabolite", time_dim).values)
+    if quantity == "peak height":
+        magnitudes = magnitudes * _line_peak_factor(
+            fit_results, voxel, time_dim, n_samples
+        )
     if cumulative_range is not None:
         n_time = magnitudes.shape[1]
         first = min(max(int(cumulative_range[0]), 0), n_time - 1)
@@ -1315,6 +1468,50 @@ def voxel_amplitude_course(
             amps.coords["metabolite"].values, magnitudes, strict=True
         )
     ]
+
+
+def _line_peak_factor(
+    fit_results: xr.Dataset,
+    voxel: dict[str, int],
+    time_dim: str,
+    n_samples: int | None,
+) -> np.ndarray:
+    """Return the spectral peak height of a unit-amplitude line per entry.
+
+    The factor is ``sum_n exp(-t_n / T2*) * g(t_n)`` over the sampling
+    times of the fit, shape (metabolite, ``time_dim``); see
+    :func:`voxel_amplitude_course`. The decay comes from
+    :func:`reconstruct_fid_signal` at frequency 0, so it follows the same
+    lineshape model as the fit.
+    """
+    operation = "voxel_amplitude_course(quantity='peak height')"
+    times = fit_results.attrs.get("sampling_time_axis_s")
+    if "fit_t2s" not in fit_results or times is None:
+        raise ValueError(
+            f"{operation}: the fit results need fit_t2s and "
+            "attrs['sampling_time_axis_s'] (an FID fit); use "
+            "quantity='amplitude' for other fits."
+        )
+    times = np.asarray(times, dtype=float).ravel()
+    if n_samples is not None:
+        times = times[: max(int(n_samples), 0)]
+    time_axis = xr.DataArray(times, dims=["sample"])
+    t2s = fit_results["fit_t2s"].isel(
+        {dim: i for dim, i in voxel.items() if dim in fit_results["fit_t2s"].dims}
+    )
+    gauss = fit_results.get("fit_gauss_fwhm_hz")
+    if gauss is not None:
+        gauss = gauss.isel({dim: i for dim, i in voxel.items() if dim in gauss.dims})
+    decay = reconstruct_fid_signal(
+        amplitude=xr.ones_like(t2s, dtype=float),
+        freq_hz=xr.zeros_like(t2s, dtype=float),
+        t2_star_s=t2s,
+        time_axis_s=time_axis,
+        gauss_fwhm_hz=gauss,
+    )
+    factor = np.abs(decay.sum("sample"))
+    factor, _ = xr.broadcast(factor, fit_results["fit_amps"].isel(voxel))
+    return factor.transpose("metabolite", time_dim).values
 
 
 # Fit variables of the mask statistics table: (variable, table key, scale).

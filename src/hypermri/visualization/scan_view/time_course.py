@@ -195,6 +195,36 @@ class _TimeCourse:
             "time_window": None if checked is None else list(checked),
         }
 
+    def set_fit_course_quantity(self, quantity: str) -> None:
+        """Choose what the time course panel shows for the fitted lines.
+
+        The fitted lines of a spectroscopic fit are drawn on the right axis
+        of the time course panel. ``fit_amps`` is the amplitude of a line in
+        the FID; its height in the spectrum, which the left axis shows for
+        the data, also grows with T2*. ``"peak height"`` scales every
+        amplitude to that height, see
+        :func:`~hypermri.visualization.fit_tool.voxel_amplitude_course`.
+        Stored as ``state.spectral.fit_course_quantity``; the choice stays
+        when another voxel is selected.
+
+        Parameters
+        ----------
+        quantity : {"amplitude", "peak height"}
+            ``"amplitude"`` shows ``|fit_amps|``, ``"peak height"`` the
+            height of each line in the magnitude spectrum (a.u. of the
+            shown spectrum).
+
+        Raises
+        ------
+        ValueError
+            If ``quantity`` is not one of the two choices.
+
+        Examples
+        --------
+        >>> view.set_fit_course_quantity("peak height")  # doctest: +SKIP
+        """
+        self._curve_axes = {**self._curve_axes_settings(), "fit_course": quantity}
+
     def _require_time_course(self, operation: str) -> None:
         """Fail when no time course panel is shown."""
         if self._time_dim is None:

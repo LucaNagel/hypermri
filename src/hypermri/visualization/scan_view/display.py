@@ -462,6 +462,7 @@ class _Display:
             "fit": bool(spectral.show_fit),
             "residual": bool(spectral.show_fit_residual),
             "time_window": None if time_window is None else list(time_window),
+            "fit_course": spectral.fit_course_quantity,
         }
 
     def show_fit_curves(

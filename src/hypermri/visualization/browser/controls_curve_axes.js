@@ -6,6 +6,11 @@
 // show_fit, show_fit_residual). Python sends new fit curves after the
 // fit choices.
 
+const FIT_COURSE_QUANTITIES = [
+  ["amplitude", "amplitude"],
+  ["peak height", "peak height"],
+];
+
 const CURVE_SCALES = [
   ["fit to curves", "auto"],
   ["whole plane", "plane"],
@@ -82,6 +87,17 @@ function curveScaleControls(v) {
   residual.title = "Draw data − fit below the curves, shifted, with a dashed zero line";
   residual.addEventListener("change", () => setCurveAxes(v, { residual: residual.checked }));
   items.push(labelled("fit", needsPython(v, fit)), labelled("residual", needsPython(v, residual)));
+  if (v.view.time) {
+    // Fitted lines in the time panel: FID amplitude or the height of the
+    // line in the spectrum, which also grows with T2*
+    // (ScanView.set_fit_course_quantity).
+    const course = select(FIT_COURSE_QUANTITIES, axes.fit_course ?? "amplitude");
+    course.title =
+      "Fitted lines in the time panel: the FID amplitude, or the height of " +
+      "each line in the spectrum (amplitude scaled with T2*), comparable to the data";
+    course.addEventListener("change", () => setCurveAxes(v, { fit_course: course.value }));
+    items.push(labelled("fit over time", needsPython(v, course)));
+  }
   return items;
 }
 

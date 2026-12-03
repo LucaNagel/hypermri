@@ -26,6 +26,8 @@ from hypermri.visualization.curve_fit_tool import (
 )
 from hypermri.visualization.data_sources import DataSourceCatalog
 from hypermri.visualization.fit_tool import (
+    FIT_COURSE_QUANTITIES,
+    FitRun,
     FitToolState,
 )
 from hypermri.visualization.ideal_tool import (
@@ -471,6 +473,17 @@ class ScanView(
         # (name, fit_results) whose frequencies and T2* seed the next fit:
         # the fit stored on the scan, then the last fit of this view.
         self._earlier_fit: tuple[str, xr.Dataset] | None = None
+        # Fit history of the fit tool: every fit and voxel refit as
+        # (run, fitted data, _before_alignment at that time), so that any
+        # earlier fit can be shown again; the shown run's position or None.
+        self._fit_runs: list[
+            tuple[
+                FitRun,
+                xr.DataArray,
+                tuple[xr.DataArray, xr.Dataset, xr.Dataset] | None,
+            ]
+        ] = []
+        self._fit_run_shown: int | None = None
         self._load_stored_masks()
         self._load_stored_fit()
         self._load_saved_fits()
@@ -892,6 +905,15 @@ class ScanView(
         spectral.time_course_window = _checked_time_window(
             settings.get("time_window"), "ScanView curve axes"
         )
+        fit_course = settings.get("fit_course", spectral.fit_course_quantity)
+        if fit_course not in FIT_COURSE_QUANTITIES:
+            raise ValueError(
+                "ScanView curve axes: fit_course must be one of "
+                f"{', '.join(FIT_COURSE_QUANTITIES)}; got {fit_course!r}."
+            )
+        if fit_course != spectral.fit_course_quantity:
+            spectral.fit_course_quantity = fit_course
+            self._update_fit_amplitude_course()
         fit = bool(settings.get("fit", spectral.show_fit))
         residual = bool(settings.get("residual", spectral.show_fit_residual))
         if (fit, residual) != (spectral.show_fit, spectral.show_fit_residual):

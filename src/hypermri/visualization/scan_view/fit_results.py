@@ -415,7 +415,9 @@ class _FitResults:
         Empty without a time panel, without such a fit, or while fitted
         curves are hidden. With the "cumulative sum" repetition processing
         the amplitudes are summed over the same repetition range as the
-        spectra.
+        spectra. ``state.spectral.fit_course_quantity`` chooses between the
+        FID amplitude and the peak height of each line in the spectrum
+        (:meth:`set_fit_course_quantity`).
         """
         time_dim = self._time_dim
         spectral = self.state.spectral
@@ -424,6 +426,8 @@ class _FitResults:
             last = self._data.sizes[time_dim] - 1
             end = last if spectral.rep_avg_end is None else spectral.rep_avg_end
             cumulative_range = (int(spectral.rep_avg_start), int(min(end, last)))
+        quantity = spectral.fit_course_quantity
+        n_samples = spectral.npoints or self._data.sizes.get(SPECTRAL_DIM)
         candidates = [self._fit[1]] if self._fit is not None else []
         candidates += list(self._fit_datasets().values())
         if time_dim is None or not self.state.spectral.show_fit:
@@ -437,6 +441,8 @@ class _FitResults:
                 self.state.spatial.slice_indices,
                 time_dim,
                 cumulative_range=cumulative_range,
+                quantity=quantity,
+                n_samples=n_samples,
             )
             if courses and len(courses[0]["y"]) == n_time:
                 break
@@ -448,6 +454,7 @@ class _FitResults:
             "row": selection["row"],
             "column": selection["column"],
             "lines": courses,
+            "quantity": quantity,
         }
 
     def _update_curve_fit_curves(self, *, force: bool = False) -> None:

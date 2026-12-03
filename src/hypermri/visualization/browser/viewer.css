@@ -252,6 +252,26 @@
   cursor: pointer;
 }
 
+/* Metabolites of the overlay as buttons in their line colour
+   (metaboliteButtons in controls_overlay.js); the shown one is filled. */
+.hm-csi-metabolites {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.hm-csi-button.hm-csi-metabolite {
+  padding: 1px 8px;
+  border-color: var(--hm-metabolite);
+  color: var(--hm-metabolite);
+  font-weight: 600;
+}
+
+.hm-csi-button.hm-csi-metabolite.hm-csi-metabolite-on {
+  background: var(--hm-metabolite);
+  color: white;
+}
+
 /* Two choices as one split button (toggle in helpers.js). */
 .hm-csi-toggle {
   display: inline-flex;

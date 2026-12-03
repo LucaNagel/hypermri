@@ -172,6 +172,11 @@ class SpectralState:
     time_course_window : Optional[tuple], optional
         Inclusive index range ``(first, last)`` along the time-course
         dimension shown in the time-course panel; None shows all entries.
+    fit_course_quantity : str, optional
+        What the time-course panel shows for fitted lines: ``"amplitude"``
+        (default, the FID amplitude ``|fit_amps|``) or ``"peak height"``
+        (the height of the line in the magnitude spectrum, which also
+        scales with T2*).
     couple_ylims : bool, optional
         Use spatial intensity controls for secondary signal limits. False by
         default, so the spectrum's y-axis follows the shown signal.
@@ -240,6 +245,7 @@ class SpectralState:
     time_course_dim: Optional[str] = None
     time_course_range: Optional[tuple] = None
     time_course_window: Optional[tuple] = None
+    fit_course_quantity: str = "amplitude"
     # Couple spectral Y-limits to spatial Vmin/Vmax
     couple_ylims: bool = False
     # Show fit results on the spectrum

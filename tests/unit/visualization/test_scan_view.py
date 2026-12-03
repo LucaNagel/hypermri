@@ -1240,6 +1240,39 @@ def test_time_panel_sums_the_fitted_amplitudes_with_the_cumulative_sum():
     )
 
 
+def test_time_panel_shows_fitted_peak_heights_on_request():
+    data = _csi()
+    fit = _fit_results(data, with_coordinates=False)
+    # Invented T2* per line and 1 ms dwell, so the peak height of a line is
+    # |fit_amps| times the sum of its decay over the shown samples.
+    t2s = np.array([0.010, 0.020, 0.030, 0.040, 0.050, 0.060])[: len(METABOLITES)]
+    fit["fit_t2s"] = xr.ones_like(fit.fit_amps.real) * xr.DataArray(
+        t2s, dims="metabolite"
+    )
+    n_samples = data.sizes["acquisition_idx"]
+    fit.attrs["sampling_time_axis_s"] = np.arange(n_samples) * 1e-3
+    view = plot_scan(data, overlay=fit, state=_state())
+    plain = np.array([line["y"] for line in view._fit_time_course["lines"]])
+    assert view._fit_time_course["quantity"] == "amplitude"
+
+    view.set_fit_course_quantity("peak height")
+
+    times = np.arange(n_samples) * 1e-3
+    factor = np.array([np.exp(-times / t2).sum() for t2 in t2s])
+    sent = view._fit_time_course
+    assert sent["quantity"] == "peak height"
+    assert view.state.spectral.fit_course_quantity == "peak height"
+    np.testing.assert_allclose(
+        [line["y"] for line in sent["lines"]], plain * factor[:, None]
+    )
+    with pytest.raises(ValueError, match="fit_course must be one of"):
+        view.set_fit_course_quantity("area")
+    view.set_fit_course_quantity("amplitude")
+    np.testing.assert_allclose(
+        [line["y"] for line in view._fit_time_course["lines"]], plain
+    )
+
+
 def test_time_panel_has_no_fitted_amplitudes_without_a_fit_along_time():
     data = _csi()
     fit = _fit_results(data, with_coordinates=False).isel(repetition_idx=0)
@@ -3708,6 +3741,7 @@ def test_curve_scale_follows_the_state_and_the_browser():
         "fit": True,
         "residual": True,
         "time_window": None,
+        "fit_course": "amplitude",
     }
     block = view._block
 
@@ -3755,6 +3789,7 @@ def test_frequency_window_is_stored_in_the_shown_unit():
         "fit": True,
         "residual": True,
         "time_window": None,
+        "fit_course": "amplitude",
     }
 
 
@@ -4346,6 +4381,51 @@ def test_fit_tool_aligns_the_shown_spectra_and_undoes_it():
     assert settings["message"] == "Alignment undone." and settings["aligned"] is False
     assert view._data is data
     assert "frequency_alignment_offset_hz" not in scan.fit_results_review.coords
+
+
+def test_fit_history_keeps_every_fit_and_shows_an_earlier_one_again():
+    data = _fitted_csi()
+    scan = SimpleNamespace(primary_data=data, is_spectroscopic=True)
+    view = ScanView(data, PlotDataModel(scan), _state())
+    _fit_message(view, "option", name="n_jobs", value=1)
+    _fit_message(view, "detect")
+    settings = _fit_message(view, "run")
+    first = scan.fit_results_review
+    first_names = [peak["name"] for peak in settings["peaks"]]
+    assert [run["shown"] for run in settings["history"]] == [True]
+
+    # A second fit with one line less does not replace the first.
+    _fit_message(view, "remove", row=2)
+    settings = _fit_message(view, "run")
+    assert len(settings["peaks"]) == 2
+    assert [run["shown"] for run in settings["history"]] == [False, True]
+    assert settings["history"][1]["label"] == "2 lorentz · 2 lines"
+    second = scan.fit_results_review
+    assert second.sizes["metabolite"] == 2
+
+    # The first fit comes back with its table, its maps and on the scan.
+    settings = _fit_message(view, "show_run", index=0)
+    assert [run["shown"] for run in settings["history"]] == [True, False]
+    assert [peak["name"] for peak in settings["peaks"]] == first_names
+    assert "Showing fit 1" in settings["message"]
+    assert view._fit[1] is first and scan.fit_results_review is first
+    assert view._overlays["fit"].sizes["metabolite"] == 3
+
+    # A voxel refit is a new run; the full fit it started from stays.
+    settings = _fit_message(view, "refit_voxel")
+    assert len(settings["history"]) == 3
+    assert settings["history"][2]["title"].startswith("Fit 3 (refit voxel)")
+    assert view._fit_runs[0][0].fit_results is first
+
+    # Aligning shows another fit; going back restores the acquired spectra.
+    settings = _fit_message(view, "align")
+    assert settings["aligned"] and not any(run["shown"] for run in settings["history"])
+    settings = _fit_message(view, "show_run", index=1)
+    assert view._data is data and settings["aligned"] is False
+    assert view._fit[1] is second
+
+    settings = _fit_message(view, "show_run", index=7)
+    assert "there is no fit 8" in settings["message"]
 
 
 def test_magnitude_spectra_have_no_fid_view():

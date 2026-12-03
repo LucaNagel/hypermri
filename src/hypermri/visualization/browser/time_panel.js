@@ -8,10 +8,11 @@
 // changes without asking Python. A red line marks the shown repetition;
 // clicking a point shows that repetition in the map and spectrum.
 //
-// With fit results along the time axis, the fitted amplitude of every line
-// at the selected voxel (`_fit_time_course`, computed by Python) is drawn in
-// the line's colour on its own axis on the right, as its scale (a.u. of the
-// fit) differs from that of the spectrum.
+// With fit results along the time axis, every line fitted at the selected
+// voxel (`_fit_time_course`, computed by Python) is drawn in the line's
+// colour: its FID amplitude on its own axis on the right, as that scale
+// differs from the spectrum's, or ("fit over time" = peak height) its height
+// in the spectrum on the left axis, so data and fits share one scale.
 //
 // The panel is hidden when there is no time course (a single repetition, or
 // a curve panel that does not show spectra).
@@ -64,6 +65,9 @@ function drawTimePanel(v) {
   }
   const amplitudes = fitAmplitudeTraces(v, row, column);
   traces.push(...amplitudes);
+  // FID amplitudes have their own scale on a right axis; peak heights are
+  // spectrum values and share the left axis with the data.
+  const rightAxis = amplitudes.some((trace) => trace.yaxis === "y2");
   if (!v.model.get("_display").show_tooltips) hideHoverLabels(traces);
   const position = time.x[time.index];
   const { xaxis, yaxis, yaxis2 } = timeAxes(v, traces);
@@ -82,7 +86,7 @@ function drawTimePanel(v) {
         yanchor: "top",
         pad: { t: 6 },
       },
-      margin: { l: 60, r: amplitudes.length ? 60 : 10, t: 12 + 20 * legendRows, b: 42 },
+      margin: { l: 60, r: rightAxis ? 60 : 10, t: 12 + 20 * legendRows, b: 42 },
       paper_bgcolor: "rgba(0,0,0,0)",
       plot_bgcolor: "rgba(0,0,0,0)",
       font: { color: textColour(v), size: 11 },
@@ -97,8 +101,8 @@ function drawTimePanel(v) {
         ...yaxis,
       },
       // Plotly fails on a layout key that holds undefined, so the axis
-      // is added only with amplitudes.
-      ...(amplitudes.length
+      // is added only with FID amplitudes.
+      ...(rightAxis
         ? {
             yaxis2: {
               title: { text: "fitted amplitude [a.u.]" },
@@ -158,8 +162,10 @@ function timeAxes(v, traces) {
   return { xaxis: { range, autorange: false }, yaxis: fitted(left), yaxis2: fitted(right) };
 }
 
-// Fitted amplitudes of the selected voxel on the right axis; none while
-// Python still computes them for a newly selected voxel.
+// Fitted lines of the selected voxel: FID amplitudes on the right axis, or
+// peak heights in the spectrum on the left axis with the data, so data and
+// fit share one scale; none while Python still computes them for a newly
+// selected voxel.
 function fitAmplitudeTraces(v, row, column) {
   const course = v.fitTimeCourse;
   const time = v.view.time;
@@ -169,7 +175,7 @@ function fitAmplitudeTraces(v, row, column) {
     mode: "lines+markers",
     x: time.x,
     y: line.y,
-    yaxis: "y2",
+    yaxis: course.quantity === "peak height" ? "y" : "y2",
     name: `fit ${line.name}`,
     line: { width: 1.3, color: fitLineColour(index), dash: "dot" },
     marker: { size: 4 },
