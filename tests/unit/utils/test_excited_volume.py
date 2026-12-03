@@ -117,11 +117,49 @@ def test_slab_is_unlimited_in_plane():
     assert np.isinf(volume.size_mm[:2]).all() and volume.size_mm[2] == 2.0
 
 
+def _nspect_slab(gradient, slice_num=1, acqp=True):
+    """ParaVision 7 NSPECT slice selection, with invented geometry."""
+    method = {
+        "SliceSelOnOff": "On",
+        "SliceNum": slice_num,
+        "SliceThick": [25.0],
+        "SliceOffset": [15.0],
+        "SliceVec": [np.asarray(gradient)[2].tolist()],
+    }
+    handler = SimpleNamespace(method=method, patient_position="Head_Prone")
+    if acqp:
+        handler.acqp = {"ACQ_grad_matrix": [np.asarray(gradient).tolist()]}
+    return handler
+
+
+def test_nspect_slab_lies_along_the_slice_row_of_the_gradient_matrix():
+    gradient = _rotation_about_z(30.0)[[1, 2, 0]]  # slice row (cos, sin, 0)
+    volume = excited_volume(_nspect_slab(gradient))
+
+    assert volume.kind == "slab"
+    np.testing.assert_allclose(volume.size_mm[2], 25.0)
+    assert np.isinf(volume.size_mm[:2]).all()
+    # Centre: 15 mm along the slice row, then x and y flipped for Head_Prone.
+    expected = 15.0 * np.array([-gradient[2, 0], -gradient[2, 1], gradient[2, 2]])
+    np.testing.assert_allclose(volume.centre_mm, expected, atol=ATOL_MM)
+    np.testing.assert_allclose(abs(volume.axes[2] @ expected), 15.0, atol=ATOL_MM)
+
+
+@pytest.mark.parametrize(
+    ("options", "match"),
+    [({"slice_num": 2}, "SliceNum"), ({"acqp": False}, "ACQ_grad_matrix")],
+)
+def test_nspect_slab_rejects_unsupported_slice_selection(options, match):
+    with pytest.raises(ValueError, match=match):
+        excited_volume(_nspect_slab(np.eye(3), **options))
+
+
 @pytest.mark.parametrize(
     ("method", "position", "match"),
     [
         ({"PVM_VoxArrSize": [[1, 1, 1]]}, "Head_Supine", "Head_Supine"),
         ({"ExcPulse1Enum": "<bp>"}, "Head_Prone", "neither a voxel"),
+        ({"SliceSelOnOff": "Off", "SliceThick": [5.0]}, "Head_Prone", "neither"),
         (
             {
                 "PVM_SliceThick": 2.0,
