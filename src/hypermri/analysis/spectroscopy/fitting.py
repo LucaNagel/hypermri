@@ -63,7 +63,7 @@ def fit_spectrum(
     *,
     noise: NoiseInput | None = None,
     show_tqdm: bool | None = None,
-    n_jobs: int | None = 1,
+    n_jobs: int | None = -1,
     batch_size: int | str = "auto",
     parallel_backend: str = "loky",
 ) -> xr.Dataset:

@@ -261,7 +261,11 @@ def fit_spectrum_trace(
         "options": {
             "n_iterations": int(params.attrs.get("niter", 1)),
             "n_points": int(params.attrs.get("npoints", 31)),
-            "n_repetitions": int(params.attrs.get("rep_fitting", 11)),
+            "n_repetitions": int(
+                params.attrs.get(
+                    "rep_fitting", fid_model.default_rep_fitting(params.attrs)
+                )
+            ),
             "zoom_factor": float(params.attrs.get("zoomfactor", 1.5)),
             "min_peak_separation_hz": float(
                 params.attrs.get("min_peak_separation_hz", 0.0) or 0.0

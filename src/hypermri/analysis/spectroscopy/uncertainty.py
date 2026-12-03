@@ -148,7 +148,7 @@ def estimate_fit_uncertainty(
     noise: NoiseInput | None = None,
     selection: xr.DataArray | str | None = None,
     metabolites: Sequence[str] | None = None,
-    n_jobs: int | None = 1,
+    n_jobs: int | None = -1,
     batch_size: int | str = "auto",
     parallel_backend: str = "loky",
 ) -> xr.Dataset:

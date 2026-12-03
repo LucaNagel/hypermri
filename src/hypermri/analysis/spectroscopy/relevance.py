@@ -78,7 +78,7 @@ def compare_metabolite_relevance(
     *,
     targets: str | Sequence[str],
     selection: xr.DataArray | str | None = None,
-    n_jobs: int | None = 1,
+    n_jobs: int | None = -1,
     batch_size: int | str = "auto",
     parallel_backend: str = "loky",
 ) -> xr.Dataset:
@@ -297,7 +297,7 @@ def eliminate_unnecessary_lines(
     candidates: Sequence[str],
     noise: NoiseInput,
     selection: xr.DataArray | str | None = None,
-    n_jobs: int | None = 1,
+    n_jobs: int | None = -1,
     batch_size: int | str = "auto",
     parallel_backend: str = "loky",
 ) -> xr.Dataset:
@@ -655,7 +655,7 @@ def add_line_from_residual(
     new_metab_name: str = "residual_line",
     line_window_hz: float | None = None,
     selection: xr.DataArray | str | None = None,
-    n_jobs: int | None = 1,
+    n_jobs: int | None = -1,
     batch_size: int | str = "auto",
     parallel_backend: str = "loky",
 ) -> xr.Dataset:

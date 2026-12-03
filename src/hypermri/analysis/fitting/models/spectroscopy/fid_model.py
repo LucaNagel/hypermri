@@ -32,7 +32,8 @@ RESULT_MODEL_NAME = "FID"
 DEFAULT_MIN_PEAK_SEPARATION_HZ = 5.0
 NPOINTS_DEFAULT = 31
 NITER_DEFAULT = 1
-REP_FITTING_DEFAULT = 11
+REP_FITTING_DEFAULT = 5
+REP_FITTING_VOIGT_DEFAULT = 7
 MIN_T2_S_DEFAULT = 0.005
 MAX_T2_S_DEFAULT = 0.07
 METABS_FREQ_RANGE_DEFAULT = 70.0
@@ -120,7 +121,7 @@ def get_fid_pseudo_inv_params_info() -> dict[str, object]:
             "npoints": "Number of grid points for parameter search. Default: 31",
             "nsamplepoints": "Number of sampling points. Default: from input_data",
             "pseudo_inv": "Select pinv (True) or legacy normal_eq (False) when amp_solver is omitted. Default: True",
-            "rep_fitting": "Number of alternating frequency/T2* refinement passes. Default: 11",
+            "rep_fitting": "Number of alternating frequency/T2* refinement passes. More passes cost proportionally more time; Voigt fits need more of them because the shared Gaussian width converges slowly (with 5 passes it comes out about 10 % too small). Default: 5, or 7 with lineshape='voigt'",
             "sampling_time_axis_s": "Time axis in seconds. Default: auto-calculated",
             "signal_domain": "Domain of the signal ('temporal' or 'spectral'). Default: 'temporal'",
             "skip_fitting": "Boolean scalar or one value per metabolite; True excludes that component from fitting. Edit the prepared map for voxel-specific exclusions. Skipped amplitudes are zero and diagnostics are NaN. Default: False everywhere",
@@ -600,6 +601,32 @@ def _uses_voigt_lineshape(options: dict) -> bool:
     return options.get("lineshape", LINESHAPE_DEFAULT) == "voigt"
 
 
+def default_rep_fitting(options: dict) -> int:
+    """Return the default number of refinement passes for a lineshape.
+
+    Lorentz fits use ``REP_FITTING_DEFAULT`` passes. Voigt fits use
+    ``REP_FITTING_VOIGT_DEFAULT``, because the shared Gaussian width is only
+    refined between the frequency and T2* passes and approaches its value
+    slowly: on synthetic spectra five passes left it about 10 % too small,
+    seven about 3 %.
+
+    Parameters
+    ----------
+    options : dict
+        Fit options or fit-parameter attributes. Only ``lineshape`` is read;
+        a missing entry means the Lorentz default. The mapping is not changed.
+
+    Returns
+    -------
+    int
+        Default value of ``rep_fitting`` for that lineshape.
+    """
+    lineshape = str(options.get("lineshape", LINESHAPE_DEFAULT)).strip().lower()
+    if lineshape == "voigt":
+        return REP_FITTING_VOIGT_DEFAULT
+    return REP_FITTING_DEFAULT
+
+
 def _describes_voigt_fit(source) -> bool:
     """Return whether options, fit parameters or fit results are Voigt.
 
@@ -963,7 +990,7 @@ def _prepare_global_fit_options(fit_params: dict) -> dict:
         "niter": NITER_DEFAULT,
         "npoints": NPOINTS_DEFAULT,
         "pseudo_inv": PSEUDO_INV_DEFAULT,
-        "rep_fitting": REP_FITTING_DEFAULT,
+        "rep_fitting": default_rep_fitting(fit_params),
         "show_tqdm": SHOW_TQDM_DEFAULT,
         "snr_threshold": SNR_THRESHOLD_DEFAULT,
         "use_sse_mag": USE_SSE_MAG_DEFAULT,
@@ -3563,7 +3590,9 @@ def _run_alternating_search(data_slice: np.ndarray, fit_params: dict) -> tuple:
         )
         gauss_width_hz = float(options["gauss_search_width_hz"])
     frequency_diagnostics, t2_diagnostics = [], []
-    for repetition in range(int(options.get("rep_fitting", REP_FITTING_DEFAULT))):
+    for repetition in range(
+        int(options.get("rep_fitting", default_rep_fitting(options)))
+    ):
         options["_fit_repetition"] = repetition
         if voigt:
             options["_gauss_fwhm_hz"] = state.gauss_fwhm_hz
@@ -3714,7 +3743,7 @@ def _empty_single_spectrum_result(
     total_metabs = len(initial_freq_hz)
     diagnostic_shape = (
         total_metabs,
-        fit_options.get("rep_fitting", REP_FITTING_DEFAULT),
+        fit_options.get("rep_fitting", default_rep_fitting(fit_options)),
         fit_options.get("niter", NITER_DEFAULT),
         fit_options.get("npoints", NPOINTS_DEFAULT),
         3,
@@ -4189,6 +4218,8 @@ __all__ = [
     "NPOINTS_DEFAULT",
     "NITER_DEFAULT",
     "REP_FITTING_DEFAULT",
+    "REP_FITTING_VOIGT_DEFAULT",
+    "default_rep_fitting",
     "MIN_T2_S_DEFAULT",
     "MAX_T2_S_DEFAULT",
     "METABS_FREQ_RANGE_DEFAULT",
