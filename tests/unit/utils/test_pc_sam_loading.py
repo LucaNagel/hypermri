@@ -93,6 +93,66 @@ def test_missing_channel_is_named(tmp_path):
         load_phys_data(path)
 
 
+def _resave_as_utf8(path, *, bom=False, lose_degree=True):
+    """Re-save an export as UTF-8, as a macOS text editor may do.
+
+    With ``lose_degree`` the editor misread the ISO-8859-1 byte of ``°`` and
+    wrote U+FFFD, as observed for an export re-saved in macOS.
+    """
+    raw = path.read_bytes()
+    if lose_degree:
+        text = raw.decode("utf-8", errors="replace")
+    else:
+        text = raw.decode("ISO-8859-1")
+    path.write_bytes((b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8"))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("bom", "lose_degree"), [(False, True), (True, True), (False, False)]
+)
+def test_export_resaved_as_utf8_is_read_and_a_fixed_copy_saved(
+    tmp_path, bom, lose_degree
+):
+    original = _write_export(tmp_path / "web1.txt")
+    expected = load_phys_data(original)
+    resaved = _resave_as_utf8(
+        _write_export(tmp_path / "Trend5.txt"), bom=bom, lose_degree=lose_degree
+    )
+    resaved_bytes = resaved.read_bytes()
+
+    with pytest.warns(UserWarning, match="Trend5.txt.*UTF-8.*Trend5_fixed.txt"):
+        data = load_phys_data(resaved)
+
+    pd.testing.assert_frame_equal(data, expected)
+    assert resaved.read_bytes() == resaved_bytes
+    fixed = tmp_path / "Trend5_fixed.txt"
+    assert fixed.read_bytes() == original.read_bytes()
+    pd.testing.assert_frame_equal(load_phys_data(fixed), expected)
+
+
+def test_existing_fixed_copy_is_not_overwritten(tmp_path):
+    resaved = _resave_as_utf8(_write_export(tmp_path / "Trend5.txt"))
+    fixed = tmp_path / "Trend5_fixed.txt"
+    fixed.write_text("kept")
+
+    with pytest.warns(UserWarning, match="already exists"):
+        load_phys_data(resaved)
+
+    assert fixed.read_text() == "kept"
+
+
+def test_resaved_export_and_its_fixed_copy_count_as_one_recording(tmp_path):
+    _resave_as_utf8(_write_export(tmp_path / "Trend5.txt"))
+    with pytest.warns(UserWarning):
+        first = load_physiology(tmp_path)
+    with pytest.warns(UserWarning, match="already exists"):
+        second = load_physiology(tmp_path)
+
+    assert len(find_pc_sam_exports(tmp_path)) == 2
+    assert len(first) == len(second) == 3
+
+
 def test_search_covers_the_folder_and_its_direct_subfolders(tmp_path):
     top = _write_export(tmp_path / "b.txt")
     nested = _write_export(tmp_path / "230101A" / "a.txt")

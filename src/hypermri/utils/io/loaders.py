@@ -13,6 +13,7 @@ map and export it as text (``.txt``) first.
 
 import csv
 import datetime
+import io
 import re
 import warnings
 from collections.abc import Iterable
@@ -48,10 +49,63 @@ class _PCSAMHeader:
     stop_time: datetime.datetime
 
 
+def _decode(raw: bytes) -> tuple[str, bool]:
+    """Decode PC-SAM text and report whether it was re-saved as UTF-8.
+
+    PC-SAM writes ISO-8859-1, where ``°`` is the single byte 0xB0. That byte
+    is invalid UTF-8, so a file that decodes as UTF-8 and contains non-ASCII
+    characters was re-saved by an editor, for example on macOS. Editors that
+    misread the byte write the replacement character U+FFFD instead of
+    ``°``; PC-SAM's only such units, ``°C`` and ``°F``, are restored. A
+    leading UTF-8 byte order mark is removed.
+    """
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode(_PC_SAM_ENCODING), False
+    resaved = raw.startswith(b"\xef\xbb\xbf") or not text.isascii()
+    for unit in ("C", "F"):
+        text = text.replace(f"\ufffd{unit}", f"°{unit}")
+    return text, resaved
+
+
 def _read_first_line(path: Path) -> str:
     """Return the first line of a file without reading the rest."""
-    with open(path, encoding=_PC_SAM_ENCODING) as file:
-        return file.readline()
+    with open(path, "rb") as file:
+        return _decode(file.readline())[0]
+
+
+def _fixed_export_path(path: Path) -> Path:
+    """Return where the ISO-8859-1 copy of a re-saved export is written."""
+    return path.with_name(f"{path.stem}_fixed{path.suffix}")
+
+
+def _read_export_text(path: Path) -> str:
+    """Return the text of a PC-SAM export, repairing a UTF-8 re-save.
+
+    For a file re-saved as UTF-8, warn and write an ISO-8859-1 copy next to
+    it as ``<name>_fixed.txt``, unless that file exists. The original file is
+    never changed; a copy that cannot be written only adds to the warning.
+    """
+    text, resaved = _decode(path.read_bytes())
+    if not resaved:
+        return text
+    fixed = _fixed_export_path(path)
+    if fixed.exists():
+        note = f"{fixed.name} already exists and was left unchanged"
+    else:
+        try:
+            fixed.write_bytes(text.encode(_PC_SAM_ENCODING, errors="replace"))
+            note = f"an ISO-8859-1 copy was saved as {fixed}"
+        except OSError as error:
+            note = f"no fixed copy could be saved ({error})"
+    warnings.warn(
+        f"load_phys_data: {path} was re-saved as UTF-8, not in PC-SAM's "
+        f"ISO-8859-1, for example by a text editor; it was read as UTF-8 and "
+        f"{note}.",
+        stacklevel=3,
+    )
+    return text
 
 
 def _is_pc_sam_export(path: Path) -> bool:
@@ -105,6 +159,7 @@ def load_phys_data(pc_sam_txt_file: str | Path) -> pd.DataFrame:
     ----------
     pc_sam_txt_file : str or pathlib.Path
         Text file exported by PC-SAM, ISO-8859-1 encoded, with decimal commas.
+        A file that an editor re-saved as UTF-8 is read as well, see Notes.
 
     Returns
     -------
@@ -140,6 +195,13 @@ def load_phys_data(pc_sam_txt_file: str | Path) -> pd.DataFrame:
     is before its start time ends on the next day. The file is read eagerly
     on every call and never modified.
 
+    Saving an export again on macOS, for example in TextEdit, can change its
+    encoding to UTF-8 and replace each ``°`` by the character ``�``, so the
+    column ``°C`` is not found. Such a file is recognised, read as UTF-8 with
+    ``°C`` and ``°F`` restored, and a :class:`UserWarning` is issued.
+    As a side effect, an ISO-8859-1 copy ``<name>_fixed.txt`` is written next
+    to it once, if that file does not exist yet and the folder is writable.
+
     Examples
     --------
     >>> data = load_phys_data("Trend1.txt")  # doctest: +SKIP
@@ -148,8 +210,7 @@ def load_phys_data(pc_sam_txt_file: str | Path) -> pd.DataFrame:
     path = Path(pc_sam_txt_file)
     header = _read_pc_sam_header(path)
     data = pd.read_csv(
-        path,
-        encoding=_PC_SAM_ENCODING,
+        io.StringIO(_read_export_text(path)),
         decimal=",",
         sep=", ",
         engine="python",
@@ -245,7 +306,9 @@ def load_physiology(source: str | Path | Iterable[str | Path]) -> pd.DataFrame:
     Notes
     -----
     Two exports hold the same recording when their source file, start and
-    stop agree. Files are read eagerly on every call and never modified.
+    stop agree, so a ``_fixed.txt`` copy next to its original is read once.
+    Files are read eagerly on every call and never modified; a file re-saved
+    as UTF-8 gets a fixed copy, see :func:`load_phys_data`.
 
     Examples
     --------
