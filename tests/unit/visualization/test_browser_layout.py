@@ -40,7 +40,7 @@ def test_default_layout_lists_every_group_once():
     assert (
         layout["tools"]
         == list(TOOLS)
-        == ["masks", "fit", "curve_fit", "ideal", "signal_decay"]
+        == ["masks", "fit", "curve_fit", "ideal", "kinetics", "signal_decay"]
     )
     # Everything else is in titled sections of the collapsible plot options.
     titles = [title for title, _ in layout["option_sections"]]
@@ -230,16 +230,25 @@ def test_time_panel_draws_fitted_amplitudes_on_their_own_axis():
     const amplitude = fitAmplitudeTraces(v, 0, 0)[0].yaxis;
     v.fitTimeCourse.quantity = "peak height";
     const peak = fitAmplitudeTraces(v, 0, 0)[0].yaxis;
-    console.log(JSON.stringify([amplitude, peak, fitAmplitudeTraces(v, 1, 0)]));
+    v.fitTimeCourse.quantity = "amplitude";
+    v.fitTimeCourse.models = [{ name: "lactate model", index: 0, y: [null, 2] }];
+    const model = fitAmplitudeTraces(v, 0, 0)[1];
+    console.log(JSON.stringify([
+      amplitude, peak, fitAmplitudeTraces(v, 1, 0), model.yaxis, model.line.dash,
+    ]));
     """
+    models = re.search(
+        r"function kineticsModelTraces\(course, time\) \{(.*?)\n\}", script, re.S
+    )
     result = subprocess.run(
-        [node, "-e", helper.group(0) + body],
+        [node, "-e", helper.group(0) + models.group(0) + body],
         capture_output=True,
         text=True,
         check=True,
     )
     # FID amplitudes on the right axis; peak heights on the data's left axis.
-    assert json.loads(result.stdout) == ["y2", "y", []]
+    # Kinetics model curves are solid lines on the amplitude axis.
+    assert json.loads(result.stdout) == ["y2", "y", [], "y2", None]
 
 
 def test_time_window_limits_the_time_axis_and_fits_both_y_axes():
@@ -653,15 +662,20 @@ def test_finish_roi_button_works_for_every_drawing_tool():
     assert "Enter: () => finishRoi(v)" in script
 
 
-def test_tool_tutorial_checkbox_shows_steps_for_masks_and_fit():
+def test_tool_tutorial_checkbox_shows_steps_for_masks_fit_and_kinetics():
     script = browser_script()
     tools = _function_body(script, "toolControls")
     assert "TOOL_TUTORIALS[chosen]" in tools
     assert 'labelled("Tutorial", box)' in tools
     assert 'classList.add("hm-csi-tutorial-toggle")' in tools
     assert "tutorial.hidden = !box.checked;" in tools
-    for tool in ("masks", "fit"):
+    for tool in ("masks", "fit", "kinetics"):
         assert re.search(rf"\n  {tool}: \[\n", script), tool
+    # The kinetics tutorial explains both models.
+    steps = script[script.index("\n  kinetics: [") :]
+    steps = steps[: steps.index("\n  ],")]
+    assert 'Model "measured pyruvate"' in steps
+    assert 'Model "two site"' in steps
     css = _viewer_css()
     assert "--hm-tutorial: #c2189b;" in css
     hidden = re.search(r"\.hm-csi-tutorial\[hidden\] \{(.*?)\}", css, re.S)
@@ -848,3 +862,13 @@ def test_fit_history_buttons_show_an_earlier_fit_and_mark_the_shown_one():
     assert '["History", "run", fitHistoryItems(v, settings)]' in _function_body(
         browser_script(), "fitControls"
     )
+
+
+def test_kinetics_result_table_follows_the_selected_voxel():
+    script = browser_script()
+    controls = _function_body(script, "kineticsControls")
+    assert "v.kineticsResultHolder.append(kineticsResultTable(v));" in controls
+    table = _function_body(script, "kineticsResultTable")
+    assert 'v.model.get("_kinetics_table")' in table
+    assert "resultCell(kineticsValue(column), column.status)" in table
+    assert '"change:_kinetics_table": onKineticsTable' in script

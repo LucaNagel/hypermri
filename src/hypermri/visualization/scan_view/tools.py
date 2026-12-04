@@ -1,4 +1,4 @@
-"""Python half of the analysis tools: fit, curve fit, signal decay and IDEAL.
+"""Python half of the analysis tools: fit, curve fit, signal decay, IDEAL, kinetics.
 
 Part of :class:`~hypermri.visualization.scan_view.ScanView`: the methods of
 ``_Tools`` use the traits and state that ``ScanView`` sets up, so the
@@ -53,6 +53,17 @@ from hypermri.visualization.ideal_tool import (
     run_ideal,
     set_ideal_option,
 )
+from hypermri.visualization.kinetics_tool import (
+    TIME_DIM as KINETICS_TIME_DIM,
+)
+from hypermri.visualization.kinetics_tool import (
+    kinetics_maps,
+    kinetics_settings,
+    kinetics_summary,
+    kinetics_table,
+    run_kinetics,
+    set_kinetics_option,
+)
 from hypermri.visualization.signal_decay_tool import (
     FILTER_OPTIONS,
     SignalDecayState,
@@ -73,6 +84,7 @@ from hypermri.visualization.scan_view.options import (  # noqa: E402
     CURVE_FIT_OVERLAY_NAME,
     FIT_OVERLAY_NAME,
     IDEAL_OVERLAY_NAME,
+    KINETICS_OVERLAY_NAME,
     SPECTRAL_DIM,
 )
 from hypermri.visualization.scan_view.secondary_slices import (  # noqa: E402
@@ -674,3 +686,100 @@ class _Tools:
         self._ideal_state.message = ideal_summary(result)
         maps = ideal_maps(result)
         self._show_result_maps(IDEAL_OVERLAY_NAME, maps, next(iter(maps.data_vars)))
+
+    # ── kinetics tool ──────────────────────────────────────────────────
+
+    @property
+    def kinetics_result(self) -> xr.Dataset | None:
+        """Result of the last run of the kinetics tool, or None.
+
+        Returns
+        -------
+        xarray.Dataset or None
+            The result of
+            :func:`~hypermri.analysis.spectroscopy.fit_pyruvate_lactate_kinetics`
+            for the current fit of the fit tool: ``k_pl_per_s`` and the
+            other rates and T1 values per voxel, the model curves and the
+            fit status. None before a run or after a new spectral fit. The
+            overlay ``"kinetics"`` shows its maps
+            (:func:`~hypermri.visualization.kinetics_tool.kinetics_maps`).
+        """
+        return None if self._current_kinetics() is None else self._kinetics[1]
+
+    def _current_kinetics(self) -> tuple[xr.Dataset, xr.Dataset, str, str] | None:
+        """Return the kinetics run that belongs to the current spectral fit."""
+        if self._kinetics is None or self._fit is None:
+            return None
+        return self._kinetics if self._kinetics[0] is self._fit[1] else None
+
+    def _scan_flip_angle_deg(self) -> float | None:
+        """Return the excitation flip angle of the plotted scan, or None."""
+        try:
+            angle = float(getattr(self._scan, "flipangle_deg", None))
+        except (TypeError, ValueError, AttributeError, KeyError):
+            return None
+        return angle if np.isfinite(angle) else None
+
+    def _frame_times(self) -> xr.DataArray | None:
+        """Return the ``time`` coordinate of the data along the repetitions."""
+        time = self._data.coords.get("time")
+        if time is None or time.dims != (KINETICS_TIME_DIM,):
+            return None
+        return time
+
+    def _send_kinetics_tool(self) -> None:
+        """Send the settings of the kinetics tool to the browser."""
+        fit_results = None if self._fit is None else self._fit[1]
+        axis_has_time = self._frame_times() is not None or (
+            fit_results is not None
+            and "time" in fit_results.get("fit_amps", xr.DataArray()).coords
+        )
+        self._kinetics_tool = {
+            **kinetics_settings(
+                self._kinetics_state,
+                fit_results,
+                scan_flip_angle_deg=self._scan_flip_angle_deg(),
+                axis_has_time=axis_has_time,
+            ),
+            "fitted": self._current_kinetics() is not None,
+        }
+
+    def _apply_browser_kinetics_action(self, content: dict[str, Any]) -> None:
+        """Dispatch one kinetics message from the browser."""
+        action = content.get("action")
+        if action == "option":
+            set_kinetics_option(
+                self._kinetics_state, str(content.get("name")), content.get("value")
+            )
+        elif action == "run":
+            self._run_kinetics()
+        else:
+            raise ValueError(f"ScanView: unknown kinetics action {action!r}.")
+
+    def _run_kinetics(self) -> None:
+        """Fit kPL in every voxel of the spectral fit and show the kPL map."""
+        if self._fit is None:
+            raise ValueError("Kinetics: fit the spectra with the fit tool first.")
+        fit_results = self._fit[1]
+        result, pyruvate, lactate = run_kinetics(
+            fit_results,
+            self._kinetics_state,
+            scan_flip_angle_deg=self._scan_flip_angle_deg(),
+            frame_times=self._frame_times(),
+        )
+        self._kinetics = (fit_results, result, pyruvate, lactate)
+        self._kinetics_state.message = kinetics_summary(result)
+        self._show_result_maps(
+            KINETICS_OVERLAY_NAME, kinetics_maps(result), "k_pl_per_s"
+        )
+        self._update_kinetics_table()
+        self._update_fit_amplitude_course()
+
+    def _update_kinetics_table(self) -> None:
+        """Send the kinetics results of the selected voxel to the browser."""
+        kinetics = self._current_kinetics()
+        self._kinetics_table = (
+            {}
+            if kinetics is None
+            else kinetics_table(kinetics[1], self.state.spatial.slice_indices)
+        )

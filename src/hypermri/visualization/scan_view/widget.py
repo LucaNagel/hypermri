@@ -33,6 +33,7 @@ from hypermri.visualization.fit_tool import (
 from hypermri.visualization.ideal_tool import (
     IdealToolState,
 )
+from hypermri.visualization.kinetics_tool import KineticsToolState
 from hypermri.visualization.layout import browser_layout, browser_script
 from hypermri.visualization.mask_editing import (
     MaskedMeanCurve,
@@ -290,6 +291,9 @@ class ScanView(
     # Fitted values of the selected voxel from the curve-fit tool
     # (curve_fit_table); empty without a fit of the shown curve axis.
     _curve_fit_table = Dict().tag(sync=True)
+    # Kinetics results of the selected voxel (kinetics_table); empty without
+    # a kinetics run of the current spectral fit.
+    _kinetics_table = Dict().tag(sync=True)
     # Mean and spread of the fitted values inside each mask (mask_fit_table).
     _mask_statistics = Dict().tag(sync=True)
     _other_metabolite = Dict().tag(sync=True)
@@ -317,6 +321,10 @@ class ScanView(
     # Settings of the "ideal" tool (ideal_settings), with "offered" False
     # unless the curve axis is echo_idx and "fitted" True after a run.
     _ideal_tool = Dict().tag(sync=True)
+    # Settings of the "kinetics" tool (kinetics_settings), with "offered"
+    # False unless the fit tool fitted pyruvate and lactate over repetitions,
+    # and "fitted" True while a kinetics result of that fit exists.
+    _kinetics_tool = Dict().tag(sync=True)
     # Choices and decay curves of the "signal_decay" tool
     # (signal_decay_settings); empty unless plot_signal_decay opened the view.
     _signal_decay_tool = Dict().tag(sync=True)
@@ -445,6 +453,10 @@ class ScanView(
         self._ideal_state = IdealToolState()
         # Result of the last IDEAL run (fit_ideal), or None.
         self._ideal: xr.Dataset | None = None
+        self._kinetics_state = KineticsToolState()
+        # (spectral fit results, kinetics result, pyruvate line, lactate
+        # line) of the last kinetics run; valid while that fit is current.
+        self._kinetics: tuple[xr.Dataset, xr.Dataset, str, str] | None = None
         # (prepared CSI raw data, choices) of the signal-decay tool, set by
         # plot_signal_decay, and why the last filter failed (or None).
         self._signal_decay: tuple[Any, SignalDecayState] | None = None
@@ -826,6 +838,12 @@ class ScanView(
             except (ValueError, np.linalg.LinAlgError) as error:
                 self._ideal_state.message = str(error)
             self._send_ideal_tool()
+        elif kind == "kinetics":
+            try:
+                self._apply_browser_kinetics_action(content)
+            except ValueError as error:
+                self._kinetics_state.message = str(error)
+            self._send_kinetics_tool()
         elif kind == "kspace":
             self._apply_browser_kspace(content)
         elif kind == "signal_decay" and self._signal_decay is not None:

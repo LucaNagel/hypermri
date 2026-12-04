@@ -602,7 +602,8 @@
 
 .hm-csi-fit-status-estimated { background: rgba(44, 160, 44, 0.22); }
 .hm-csi-fit-status-at_lower_bound { background: rgba(255, 127, 14, 0.32); }
-.hm-csi-fit-status-at_upper_bound { background: rgba(214, 39, 40, 0.3); }
+.hm-csi-fit-status-at_upper_bound,
+.hm-csi-kinetics-failed { background: rgba(214, 39, 40, 0.3); }
 .hm-csi-fit-status-fixed,
 .hm-csi-fit-status-not_fitted,
 .hm-csi-fit-status-neighbour_median { background: rgba(127, 127, 127, 0.18); }

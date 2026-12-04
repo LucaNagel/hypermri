@@ -4606,3 +4606,75 @@ def test_overlay_layer_labels_drop_the_source_name_unless_ambiguous():
         ["fit_amps", "fit_fit_amps"],
         ["fit_freqs", "fit_fit_freqs"],
     ]
+
+
+def _kinetics_message(view, action, **content):
+    message = {"type": "kinetics", "action": action, **content}
+    view._handle_custom_message(view, message, [])
+    return view._kinetics_tool
+
+
+def test_kinetics_tool_fits_kpl_from_the_spectral_fit():
+    """kPL of invented noise-free amplitude curves (frames 2 s apart)."""
+    from hypermri.analysis.spectroscopy import simulate_pyruvate_lactate_signals
+
+    data = _csi(n_rep=20)
+    view = plot_scan(data, state=_state())
+    assert view._kinetics_tool["offered"] is False
+    pyruvate, lactate = simulate_pyruvate_lactate_signals(
+        np.arange(20) * 2.0,
+        k_pl_per_s=0.03,
+        t1_pyruvate_s=30.0,
+        t1_lactate_s=25.0,
+        pyruvate_flip_angle_deg=10.0,
+        lactate_flip_angle_deg=10.0,
+        initial_pyruvate=1000.0,
+    )
+    shape = tuple(data.sizes[dim] for dim in GRID_DIMS)
+    amps = np.broadcast_to(
+        np.stack([pyruvate, lactate], axis=-1), (*shape, 20, 2)
+    ).astype(complex)
+    fit = xr.Dataset(
+        {
+            "fit_amps": ((*GRID_DIMS, "repetition_idx", "metabolite"), amps),
+            "fit_freqs": (
+                (*GRID_DIMS, "repetition_idx", "metabolite"),
+                np.zeros(amps.shape),
+            ),
+        },
+        coords={"metabolite": ["pyr", "lac"]},
+        attrs={"invented_fixture": True},
+    )
+    view._fit = (None, fit)
+    view._render()
+    settings = view._kinetics_tool
+    assert settings["offered"] is True and settings["fitted"] is False
+    assert settings["axis_has_time"] is False
+
+    assert "flip angle" in _kinetics_message(view, "run")["message"]
+    _kinetics_message(view, "option", name="pyruvate_flip_angle_deg", value="10")
+    _kinetics_message(view, "option", name="lactate_flip_angle_deg", value="10")
+    _kinetics_message(view, "option", name="frame_interval_s", value="2")
+    settings = _kinetics_message(view, "run")
+
+    assert settings["fitted"] is True
+    assert settings["message"].startswith("Kinetics: 35 of 35 voxels fitted")
+    assert view.state.overlay.active_variable == "kinetics_k_pl_per_s"
+    np.testing.assert_allclose(view.kinetics_result["k_pl_per_s"], 0.03, rtol=1e-4)
+    assert "kinetics" not in view._fit_datasets()
+    models = view._fit_time_course["models"]
+    assert [(model["line"], model["index"]) for model in models] == [("lactate", 1)]
+    table = view._kinetics_table
+    assert table["fit_status"] == "success"
+    assert table["columns"][0]["value"] == pytest.approx(0.03, rel=1e-4)
+    # A new spectral fit makes the kinetics result stale.
+    view._fit = (None, fit.copy())
+    view._render()
+    assert view.kinetics_result is None
+    view._update_fit_curves()
+    assert view._kinetics_table == {}
+    assert view._kinetics_tool["fitted"] is False
+    view._update_fit_amplitude_course()
+    assert view._fit_time_course["models"] == []
+    settings = _kinetics_message(view, "option", name="t1_pyruvate_s", value=30)
+    assert "unknown setting" in settings["message"]

@@ -180,6 +180,21 @@ function fitAmplitudeTraces(v, row, column) {
     line: { width: 1.3, color: fitLineColour(index), dash: "dot" },
     marker: { size: 4 },
     hovertemplate: `%{x:.4g} ${time.label}<br>%{y:.4g}<extra>fit ${line.name}</extra>`,
+  })).concat(kineticsModelTraces(course, time));
+}
+
+// Model curves of the kinetics tool, solid in the colour of their line, on
+// the axis of the fitted amplitudes they were fitted to.
+function kineticsModelTraces(course, time) {
+  return (course.models || []).map((model) => ({
+    type: "scatter",
+    mode: "lines",
+    x: time.x,
+    y: model.y,
+    yaxis: "y2",
+    name: model.name,
+    line: { width: 1.6, color: fitLineColour(model.index) },
+    hovertemplate: `%{x:.4g} ${time.label}<br>%{y:.4g}<extra>${model.name}</extra>`,
   }));
 }
 

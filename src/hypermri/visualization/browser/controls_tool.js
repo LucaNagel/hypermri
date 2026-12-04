@@ -8,13 +8,15 @@
 // the mask tool of a view whose linked neighbour holds its inputs, and the
 // fit tool for data that are not spectra and the curve fit for a curve axis
 // without a model (b-values, echoes, inversion times), IDEAL unless the
-// curve axis is the echoes, and the signal decay outside plot_signal_decay.
+// curve axis is the echoes, the kinetics unless the fit tool fitted pyruvate
+// and lactate over the repetitions, and the signal decay outside plot_signal_decay.
 function availableTools(v) {
   const offered = {
     masks: !v.view.single_voxel && v.model.get("_mask_tool_shown"),
     fit: Boolean(v.model.get("_fit_tool")?.offered),
     curve_fit: Boolean(v.model.get("_curve_fit_tool")?.offered),
     ideal: Boolean(v.model.get("_ideal_tool")?.offered),
+    kinetics: Boolean(v.model.get("_kinetics_tool")?.offered),
     signal_decay: Boolean(v.model.get("_signal_decay_tool")?.offered),
   };
   return v.layout.tools.filter((name) => offered[name] ?? true);
@@ -40,6 +42,15 @@ const TOOL_TUTORIALS = {
     'New lines start with the "Defaults for new lines" (search range, T2* limits).',
     'Choose the lineshape and click "Run fit" to fit all voxels.',
     'Look at the fitted curve in the spectrum; the result table at the top shows the values of the selected voxel.',
+  ],
+  kinetics: [
+    'Fit the spectra with the fit tool first and name the lines like "pyruvate" and "lactate" (or "pyr", "lac"). The tool appears when that fit has more than one repetition.',
+    'Check under "Lines" which fitted lines are used as pyruvate and lactate.',
+    'Model "measured pyruvate" (default): the measured pyruvate curve is the input that feeds lactate, so no shape of the bolus is assumed and the fit can start at the first frame, also before the pyruvate maximum. It fits kPL and the lactate T1.',
+    'Model "two site": both curves are modelled, from the pyruvate maximum on; earlier frames (inflow) are left out. It also fits the pyruvate T1 and, with "kLP", the conversion back from lactate to pyruvate. It needs a clean pyruvate curve after the maximum.',
+    'Check the flip angles: empty fields use the flip angle of the scan. Every excitation uses up signal, so a wrong flip angle biases T1 and kPL.',
+    'Optional: enter a fixed lactate T1 (with noisy data kPL and T1 are hard to separate), the start time of the fit, or the frame interval when the data have no time axis.',
+    'Click "Run kinetics". The overlay "kinetics" shows the kPL map, the table at the top the values of the selected voxel, and the time panel the model curve over the fitted amplitudes.',
   ],
 };
 

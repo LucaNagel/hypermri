@@ -24,6 +24,11 @@ _EXPORTS = {
         "AUC_RATIO_METHODS calculate_auc_ratio calculate_pyruvate_to_lactate_auc "
         "compute_phase_aligned_data invert_rice_mean plot_auc_ratio rice_mean "
     ),
+    ".conversion_kinetics": (
+        "KINETIC_MODELS fit_pyruvate_lactate_kinetics plot_pyruvate_lactate_kinetics "
+        "pyruvate_and_lactate_names "
+        "simulate_pyruvate_lactate_signals "
+    ),
     ".frequency": (
         "freq_to_index get_bw_from_freq_axis get_freq_axis freq_hz_to_ppm freq_ppm_to_hz center_freq_axis "
         "add_fit_freqs_ppm "

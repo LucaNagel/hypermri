@@ -21,8 +21,15 @@ FIT_OVERLAY_NAME = "fit"
 CURVE_FIT_OVERLAY_NAME = "curve_fit"
 # Name of the overlay holding the component and field-offset maps of IDEAL.
 IDEAL_OVERLAY_NAME = "ideal"
+# Name of the overlay holding the kPL and T1 maps of the kinetics tool.
+KINETICS_OVERLAY_NAME = "kinetics"
 # Overlays of the tools; no saved fit may take their names.
-_TOOL_OVERLAY_NAMES = (FIT_OVERLAY_NAME, CURVE_FIT_OVERLAY_NAME, IDEAL_OVERLAY_NAME)
+_TOOL_OVERLAY_NAMES = (
+    FIT_OVERLAY_NAME,
+    CURVE_FIT_OVERLAY_NAME,
+    IDEAL_OVERLAY_NAME,
+    KINETICS_OVERLAY_NAME,
+)
 # Tools whose fit ScanView.save_fit saves.
 _SAVE_FIT_TOOLS = ("spectral", "curve", "ideal")
 # Colours of the views of plot_side_by_side (bar above each view) and of

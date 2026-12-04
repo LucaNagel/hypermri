@@ -28,7 +28,8 @@ asks Python for a new block.
 The viewer is built from named panels (`image`, `curve`, `time`) and control
 groups, arranged by {mod}`hypermri.visualization.layout`. *Tools* are control
 groups shown one at a time from the tool menu: masks, the spectral fit, curve
-fits, signal decay and IDEAL separation. Each tool's numerical work lives in an
+fits, signal decay, IDEAL separation and the pyruvate-to-lactate
+kinetics of a spectral fit. Each tool's numerical work lives in an
 analysis module; the tool only collects inputs and shows results.
 
 ## Several scans

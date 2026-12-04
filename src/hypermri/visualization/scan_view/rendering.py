@@ -183,6 +183,7 @@ class _Rendering:
         self._curve_dim = self._shown_curve_dim()
         self._send_curve_fit_tool()
         self._send_ideal_tool()
+        self._send_kinetics_tool()
         self._send_signal_decay_tool()
         time_dim, time_choices = self._chosen_time_dim()
         image_only = self._curve_dim is None

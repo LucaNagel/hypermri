@@ -39,7 +39,7 @@ Examples
 >>> browser_layout()["panels"]
 ['image', 'curve', 'time']
 >>> browser_layout()["tools"]
-['masks', 'fit', 'curve_fit', 'ideal', 'signal_decay']
+['masks', 'fit', 'curve_fit', 'ideal', 'kinetics', 'signal_decay']
 >>> browser_layout(
 ...     top_bar=["slices"], option_sections=[("Map", ["display"])],
 ...     below_plots=[], tools=[],
@@ -115,6 +115,11 @@ CONTROL_GROUPS = {
         "IDEAL separation of chemical components in complex echoes, with "
         "component frequencies and echo spacing (a tool)"
     ),
+    "kinetics": (
+        "pyruvate-to-lactate conversion rate kPL fitted to the amplitudes of "
+        "the fit tool over the repetitions (a tool, only after a fit with "
+        "pyruvate and lactate)"
+    ),
     "signal_decay": (
         "decay of the CSI raw data over the acquired k-space points with "
         "time-domain and spatial k-space filters and the signal end (a tool, "
@@ -149,7 +154,7 @@ BELOW_PLOTS = ("tool", "parameters")
 
 #: Tools (plugins) offered in the ``"tool"`` menu, in menu order. Each is a
 #: control group that is shown only while it is chosen, right after the menu.
-TOOLS = ("masks", "fit", "curve_fit", "ideal", "signal_decay")
+TOOLS = ("masks", "fit", "curve_fit", "ideal", "kinetics", "signal_decay")
 
 #: JavaScript files in ``browser/``, in the order they are joined. Helpers
 #: come first; ``viewer.js`` builds the page and exports ``render``.
@@ -169,6 +174,7 @@ BROWSER_PARTS = (
     "controls_fit.js",
     "controls_curve_fit.js",
     "controls_ideal.js",
+    "controls_kinetics.js",
     "controls_signal_decay.js",
     "controls_kspace.js",
     "controls_tool.js",
