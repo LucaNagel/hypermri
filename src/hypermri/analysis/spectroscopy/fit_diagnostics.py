@@ -43,6 +43,48 @@ def _fit_parameter_like(
     return value.broadcast_like(template).transpose(*template.dims)
 
 
+def _temporal_noise_sigma(sigma: xr.DataArray) -> xr.DataArray:
+    """Return a quadrature sigma in the temporal FID domain used by the fit.
+
+    A sigma whose ``signal_domain`` attribute is ``"spectral"`` was estimated
+    from spectra of ``N = spectral_point_count`` points. The unnormalized
+    FFT multiplies white-noise sigma by ``sqrt(N)``, so the FID sigma is
+    ``sigma / sqrt(N)``. A sigma without ``signal_domain`` is temporal.
+    """
+    domain = str(sigma.attrs.get("signal_domain", "temporal")).lower()
+    if domain == "temporal":
+        return sigma
+    if domain != "spectral":
+        raise ValueError(
+            "Noise sigma has signal_domain="
+            f"{sigma.attrs['signal_domain']!r}; expected 'temporal' or 'spectral'."
+        )
+    count = sigma.attrs.get("spectral_point_count")
+    if (
+        isinstance(count, (bool, np.bool_))
+        or not isinstance(count, (int, np.integer))
+        or count < 1
+    ):
+        raise ValueError(
+            "A spectral noise sigma needs the positive integer attribute "
+            "'spectral_point_count' (the number of spectral points N) to be "
+            "converted to the FID domain of the fit; estimate it with "
+            "estimate_noise, which records N, or pass a temporal sigma."
+        )
+    temporal = sigma / np.sqrt(float(count))
+    temporal.attrs = {
+        key: value
+        for key, value in sigma.attrs.items()
+        if key not in {"spectral_dim", "spectral_point_count"}
+    }
+    temporal.attrs.update(
+        signal_domain="temporal",
+        converted_from_signal_domain="spectral",
+        converted_from_spectral_point_count=int(count),
+    )
+    return temporal
+
+
 def noise_sigma_for_fit(
     noise: NoiseInput,
     template: xr.DataArray,
@@ -51,18 +93,50 @@ def noise_sigma_for_fit(
 ) -> xr.DataArray:
     """Align scalar or labelled per-spectrum quadrature sigma to a fit.
 
+    This is the single place where the spectroscopy fit and its diagnostics
+    take a noise sigma over. The fit compares sigma with complex FID samples,
+    so a spectral sigma is converted to the temporal domain here.
+
     Parameters
     ----------
     noise
         Positive scalar, a DataArray containing one sigma per spectrum, or a
         Dataset with ``noise_sigma_quadrature``.  The Dataset form keeps the
-        existing advanced noise-reference contract usable.
+        existing advanced noise-reference contract usable. A scalar and a
+        DataArray without a ``signal_domain`` attribute are taken as the
+        temporal (FID) sigma. A DataArray with ``signal_domain="spectral"``,
+        as returned by
+        :func:`~hypermri.analysis.spectroscopy.estimate_noise` for spectra,
+        is divided by ``sqrt(spectral_point_count)``; this assumes the spectra
+        are the unnormalized FFT of the fitted FID without zero-filling.
     template
         Fitted values with a ``metabolite`` dimension.
     require_valid
         Reject non-finite or non-positive values when True.  Advanced quality
         evaluation leaves this False so a missing/rejected reference can be
         represented by NaN and classified explicitly.
+
+    Returns
+    -------
+    xarray.DataArray
+        Float ``noise_sigma_quadrature`` in the temporal FID domain, broadcast
+        to the dimensions of ``template`` without ``metabolite``. Its
+        ``signal_domain`` attribute is ``"temporal"``; a converted spectral
+        sigma also records ``converted_from_signal_domain`` and
+        ``converted_from_spectral_point_count``. The input is not mutated.
+
+    Raises
+    ------
+    TypeError
+        If ``noise`` is not a real scalar, DataArray or Dataset.
+    KeyError
+        If a Dataset lacks ``noise_sigma_quadrature``.
+    ValueError
+        If ``template`` has no ``metabolite`` dimension, the sigma is complex,
+        has an unknown ``signal_domain`` or a spectral sigma lacks
+        ``spectral_point_count``, has unresolved dimensions or mismatching
+        coordinates, or, with ``require_valid``, a non-finite or non-positive
+        value.
     """
     if "metabolite" not in template.dims:
         raise ValueError("template must contain a 'metabolite' dimension.")
@@ -82,6 +156,7 @@ def noise_sigma_for_fit(
 
     if np.iscomplexobj(sigma):
         raise ValueError("Noise sigma must be real-valued.")
+    sigma = _temporal_noise_sigma(sigma)
 
     allowed = set(template.dims) - {"metabolite"}
     for dim in list(set(sigma.dims) - allowed):
@@ -117,6 +192,7 @@ def noise_sigma_for_fit(
                 "the fit; E[abs(noise)**2] = 2*sigma**2."
             ),
             "unit": template.attrs.get("unit", "a.u."),
+            "signal_domain": "temporal",
         }
     )
     return sigma

@@ -2,8 +2,10 @@
 
 The module contains the calibrated split-block CSI estimator and the lightweight
 per-quadrature estimator used by the ordinary spectroscopy fitting workflow.
-All estimators operate on labelled complex :class:`xarray.DataArray` inputs and
-report noise in temporal-sample amplitude units; :func:`estimate_noise` also
+All estimators operate on labelled complex :class:`xarray.DataArray` inputs.
+The CSI and acquisition-tail estimators report noise in temporal-sample
+amplitude units. :func:`estimate_noise` reports noise in the domain of its
+input, so that a sigma estimated from spectra describes those spectra; it also
 accepts real-valued magnitude samples and then returns the Rayleigh scale.
 """
 
@@ -1018,13 +1020,20 @@ def attach_acquisition_tail_noise(
     return data.assign_coords(noise_sigma_quadrature=sigma)
 
 
-def _temporal_noise_data(
+def _noise_signal_domain(
     data: xr.DataArray,
     *,
     signal_domain: str | None,
     spectral_dim: str,
-) -> xr.DataArray:
-    """Return complex noise samples in the temporal fit domain."""
+) -> tuple[str, int | None]:
+    """Return the validated domain of the noise samples and its spectral length.
+
+    The spectral length ``N`` is the Fourier transform length of spectral
+    input (see :func:`_spectral_transform_length`) and ``None`` for temporal
+    input. It is recorded with the estimate because a spectral sigma equals
+    ``sqrt(N)`` times the temporal sigma of the FID that the spectra were
+    Fourier transformed from.
+    """
     if not isinstance(data, xr.DataArray):
         raise TypeError("Noise data must be an xarray.DataArray.")
     if not np.iscomplexobj(data):
@@ -1035,20 +1044,61 @@ def _temporal_noise_data(
         else data.attrs.get("signal_domain", "temporal")
     ).lower()
     if domain == "temporal":
-        return data
+        return domain, None
     if domain != "spectral":
-        raise ValueError("signal_domain must be 'temporal' or 'spectral'.")
+        raise ValueError(
+            f"estimate_noise: signal_domain must be 'temporal' or 'spectral', "
+            f"got {domain!r}."
+        )
     if spectral_dim not in data.dims:
-        raise ValueError(f"Spectral noise data is missing dimension '{spectral_dim}'.")
-    axis = data.get_axis_num(spectral_dim)
-    values = np.fft.ifft(
-        np.fft.ifftshift(np.asarray(data.values), axes=axis),
-        axis=axis,
-    )
-    result = data.copy(data=values)
-    result.attrs = dict(data.attrs)
-    result.attrs["signal_domain"] = "temporal"
-    return result
+        raise ValueError(
+            f"estimate_noise: spectral noise data is missing the spectral "
+            f"dimension '{spectral_dim}'; pass spectral_dim=<name> to name it."
+        )
+    return domain, _spectral_transform_length(data, spectral_dim=spectral_dim)
+
+
+_TRANSFORM_LENGTH_RTOL = 1e-3
+
+
+def _spectral_transform_length(data: xr.DataArray, *, spectral_dim: str) -> int:
+    """Return the number of points the spectra were Fourier transformed from.
+
+    Spectra cut to a frequency window keep the noise scaling of their full
+    transform, so the length is ``N = 1 / (dwell_time_s * df)`` when ``data``
+    has the attribute ``dwell_time_s`` and a ``freq_axis_hz`` coordinate along
+    ``spectral_dim`` with spacing ``df``. Without both, the spectra are taken
+    as complete and ``N`` is the size of ``spectral_dim``. Zero-filled spectra
+    are not distinguished from acquired points.
+    """
+    point_count = int(data.sizes[spectral_dim])
+    dwell_time_s = data.attrs.get("dwell_time_s")
+    frequency = data.coords.get("freq_axis_hz")
+    if (
+        dwell_time_s is None
+        or frequency is None
+        or frequency.dims != (spectral_dim,)
+        or point_count < 2
+    ):
+        return point_count
+    steps_hz = np.abs(np.diff(np.asarray(frequency.values, dtype=np.float64)))
+    step_hz = float(np.median(steps_hz))
+    length = 1.0 / (float(dwell_time_s) * step_hz) if step_hz > 0 else np.nan
+    rounded = round(length) if np.isfinite(length) else 0
+    if (
+        not np.allclose(steps_hz, step_hz, rtol=_TRANSFORM_LENGTH_RTOL, atol=0.0)
+        or rounded < point_count
+        or abs(length - rounded) > _TRANSFORM_LENGTH_RTOL * rounded
+    ):
+        raise ValueError(
+            "estimate_noise: the freq_axis_hz coordinate along "
+            f"'{spectral_dim}' and the attribute dwell_time_s={dwell_time_s!r} "
+            "do not describe a contiguous window of one Fourier transform "
+            f"(1 / (dwell_time_s * df) = {length:.4g} for {point_count} "
+            "points). Select a contiguous frequency range, or correct "
+            "dwell_time_s or freq_axis_hz."
+        )
+    return rounded
 
 
 _SAMPLE_TYPES = ("complex", "magnitude")
@@ -1059,7 +1109,6 @@ def _noise_samples_as_complex(
     *,
     sample_type: str,
     center: bool,
-    signal_domain: str | None,
 ) -> xr.DataArray:
     """Return complex noise samples, embedding magnitude samples as real parts.
 
@@ -1086,17 +1135,6 @@ def _noise_samples_as_complex(
             "estimate_noise(sample_type='magnitude') does not support "
             "center=True: subtracting the mean would destroy the Rayleigh "
             "distribution of the magnitude samples."
-        )
-    domain = str(
-        signal_domain
-        if signal_domain is not None
-        else data.attrs.get("signal_domain", "temporal")
-    ).lower()
-    if domain != "temporal":
-        raise ValueError(
-            "estimate_noise(sample_type='magnitude') requires "
-            "signal_domain='temporal'; magnitude spectra cannot be inverse "
-            "Fourier transformed into temporal noise samples."
         )
     values = np.asarray(data.values, dtype=np.float64)
     if np.any(values[np.isfinite(values)] < 0):
@@ -1132,11 +1170,12 @@ class _NoiseComputation:
     """Intermediate labelled values produced by one noise-estimation pass."""
 
     noise: xr.DataArray
-    temporal: xr.DataArray
+    samples: xr.DataArray
     selected: xr.DataArray
     processed: xr.DataArray
     reduction_dims: tuple[str, ...]
     sample_count: xr.DataArray
+    signal_domain: str
 
 
 def _estimate_noise_computation(
@@ -1145,19 +1184,15 @@ def _estimate_noise_computation(
     reduce_dims: str | Sequence[str] | None,
     center: bool,
     source: str,
-    signal_domain: str | None,
+    signal_domain: str,
     spectral_dim: str,
+    spectral_point_count: int | None,
 ) -> _NoiseComputation:
-    """Calculate one estimate and retain its already-computed processing stages."""
-    temporal = _temporal_noise_data(
-        data,
-        signal_domain=signal_domain,
-        spectral_dim=spectral_dim,
-    )
-    dims = _noise_reduction_dims(temporal, reduce_dims)
-    finite = np.isfinite(temporal)
+    """Calculate one estimate in the domain of the samples, without transforms."""
+    dims = _noise_reduction_dims(data, reduce_dims)
+    finite = np.isfinite(data)
     count = finite.sum(dim=dims).astype(np.int64)
-    selected = temporal.where(finite)
+    selected = data.where(finite)
     processed = selected
     if center:
         processed = processed - processed.mean(dim=dims, skipna=True)
@@ -1185,19 +1220,26 @@ def _estimate_noise_computation(
         ),
         centered=bool(center),
         reduction_dims=dims,
-        signal_domain="temporal",
+        signal_domain=signal_domain,
         quadrature_convention=(
-            "SD per temporal real/imaginary quadrature; E[abs(noise)**2]=2*sigma**2"
+            f"SD per {signal_domain} real/imaginary quadrature; "
+            "E[abs(noise)**2]=2*sigma**2"
         ),
         unit=data.attrs.get("unit", "a.u."),
     )
+    if spectral_point_count is not None:
+        sigma.attrs.update(
+            spectral_dim=spectral_dim,
+            spectral_point_count=spectral_point_count,
+        )
     return _NoiseComputation(
         noise=sigma,
-        temporal=temporal,
+        samples=data,
         selected=selected,
         processed=processed,
         reduction_dims=dims,
         sample_count=count,
+        signal_domain=signal_domain,
     )
 
 
@@ -1289,6 +1331,9 @@ def _estimate_noise_method(
     spectral_dim: str,
 ) -> _NoiseComputation:
     """Select one explicit source and execute the shared numerical estimator."""
+    domain, spectral_point_count = _noise_signal_domain(
+        data, signal_domain=signal_domain, spectral_dim=spectral_dim
+    )
     if method == "rf_off":
         selected, source = data, "rf_off"
     elif method == "complex_samples":
@@ -1325,8 +1370,9 @@ def _estimate_noise_method(
         reduce_dims=reduce_dims,
         center=center,
         source=source,
-        signal_domain=signal_domain,
+        signal_domain=domain,
         spectral_dim=spectral_dim,
+        spectral_point_count=spectral_point_count,
     )
 
 
@@ -1427,9 +1473,18 @@ def _plot_not_applicable_to_magnitude(ax, title: str) -> None:
     ax.set_axis_off()
 
 
+_MAX_TRACE_SAMPLES = 2000
+
+
 def _plot_sample_trace(ax, samples: np.ndarray, sigma: float, title: str) -> None:
-    """Plot the first samples in acquisition order with a noise envelope."""
-    shown = samples[:2000]
+    """Plot the first samples in acquisition order with a noise envelope.
+
+    At most ``_MAX_TRACE_SAMPLES`` samples are drawn to keep the trace legible;
+    the title states the cutoff when samples are left out.
+    """
+    shown = samples[:_MAX_TRACE_SAMPLES]
+    if shown.size < samples.size:
+        title = f"{title}\n(first {shown.size} of {samples.size})"
     index = np.arange(shown.size)
     ax.plot(index, np.real(shown), linewidth=0.8, label="real")
     ax.plot(index, np.imag(shown), linewidth=0.8, alpha=0.75, label="imaginary")
@@ -1652,8 +1707,6 @@ def _noise_processing_pipeline(
     selection_dim: str | None,
     mask_threshold: float,
     in_mask: bool,
-    signal_domain: str | None,
-    spectral_dim: str,
 ) -> xr.Dataset:
     """Build a labelled, inspectable record of the noise calculation."""
     noise = computation.noise
@@ -1672,11 +1725,7 @@ def _noise_processing_pipeline(
     )
     magnitude_mean = np.abs(processed).mean(dim=dims, skipna=True)
 
-    domain = str(
-        signal_domain
-        if signal_domain is not None
-        else data.attrs.get("signal_domain", "temporal")
-    ).lower()
+    domain = computation.signal_domain
     if method == "noise_frames":
         selection_step = f"select explicit positions along {selection_dim}"
     elif method == "outside_object":
@@ -1686,11 +1735,7 @@ def _noise_processing_pipeline(
         selection_step = "use all finite samples from the RF-off reference"
     else:
         selection_step = "use all explicitly supplied complex samples"
-    transform_step = (
-        f"inverse FFT along {spectral_dim} into the temporal domain"
-        if domain == "spectral"
-        else "keep samples in the temporal domain"
-    )
+    transform_step = f"keep samples in the {domain} input domain without transform"
     center_step = (
         "subtract the complex mean along the reduction dimensions"
         if center
@@ -1738,12 +1783,10 @@ def _noise_processing_pipeline(
             ),
         },
         attrs={
-            "noise_processing_pipeline_version": "2",
+            "noise_processing_pipeline_version": "3",
             "noise_method": method,
             "sample_type": sample_type,
-            "input_signal_domain": domain,
-            "estimation_signal_domain": "temporal",
-            "spectral_transform_applied": domain == "spectral",
+            "signal_domain": domain,
             "centered": bool(center),
             "reduction_dims": dims,
             "primary_estimator": noise.attrs["estimator"],
@@ -1780,11 +1823,11 @@ def _noise_processing_pipeline(
     )
     pipeline["selected_noise_samples"].attrs.update(
         stage="method_selection_and_finite_filter",
-        signal_domain="temporal",
+        signal_domain=domain,
     )
     pipeline["processed_noise_samples"].attrs.update(
         stage="samples_entering_primary_estimator",
-        signal_domain="temporal",
+        signal_domain=domain,
         centered=bool(center),
     )
     fit_parameters = _noise_fit_parameters(computation, unit=unit)
@@ -1795,18 +1838,18 @@ def _noise_processing_pipeline(
 
 def _plot_frame_selection(
     ax,
-    temporal: xr.DataArray,
+    samples: xr.DataArray,
     selection: xr.DataArray | Sequence[int],
     selection_dim: str,
 ) -> None:
     """Plot per-frame quadrature RMS and highlight the selected frames."""
-    other_dims = tuple(dim for dim in temporal.dims if dim != selection_dim)
-    energy = np.abs(temporal) ** 2
+    other_dims = tuple(dim for dim in samples.dims if dim != selection_dim)
+    energy = np.abs(samples) ** 2
     if other_dims:
         energy = energy.mean(dim=other_dims, skipna=True)
     frame_sigma = np.sqrt(np.asarray(energy.values, dtype=float) / 2.0)
-    positions = np.arange(temporal.sizes[selection_dim])
-    selected = np.unique(_frame_selection_indices(temporal, selection, selection_dim))
+    positions = np.arange(samples.sizes[selection_dim])
+    selected = np.unique(_frame_selection_indices(samples, selection, selection_dim))
     ax.plot(positions, frame_sigma, marker="o", markersize=3, label="all frames")
     ax.scatter(
         selected,
@@ -1816,7 +1859,7 @@ def _plot_frame_selection(
         label="selected",
         zorder=3,
     )
-    coordinate = np.asarray(temporal.coords[selection_dim].values)
+    coordinate = np.asarray(samples.coords[selection_dim].values)
     if coordinate.size <= 12:
         ax.set_xticks(positions, [str(value) for value in coordinate])
     ax.set_xlabel(selection_dim)
@@ -1846,14 +1889,14 @@ def _representative_mask_slice(
 def _plot_mask_selection(
     mask_ax,
     noise_ax,
-    temporal: xr.DataArray,
+    samples: xr.DataArray,
     mask: xr.DataArray,
     *,
     threshold: float,
     in_mask: bool,
 ) -> None:
     """Plot the selected mask region and its representative spatial noise RMS."""
-    display_mask, spatial_sigma = _representative_mask_slice(mask, temporal)
+    display_mask, spatial_sigma = _representative_mask_slice(mask, samples)
     mask_values = np.asarray(display_mask.values, dtype=float)
     selected = mask_values >= threshold
     if not in_mask:
@@ -1929,8 +1972,6 @@ def _plot_noise_diagnostics(
     mask: xr.DataArray | None,
     mask_threshold: float,
     in_mask: bool,
-    signal_domain: str | None,
-    spectral_dim: str,
     figsize: tuple[float, float],
 ) -> None:
     """Display diagnostics tailored to the selected public noise method.
@@ -1947,7 +1988,7 @@ def _plot_noise_diagnostics(
         ) from exc
 
     noise = computation.noise
-    temporal = computation.temporal
+    samples_in_domain = computation.samples
     values = np.asarray(computation.processed.values).ravel()
     samples = values[np.isfinite(values)]
     sigma = _representative_sigma(noise)
@@ -1978,12 +2019,7 @@ def _plot_noise_diagnostics(
         _plot_magnitude_histogram(axes[3], samples, sigma)
     elif method == "noise_frames":
         assert selection is not None and selection_dim is not None
-        full_temporal = _temporal_noise_data(
-            data,
-            signal_domain=signal_domain,
-            spectral_dim=spectral_dim,
-        )
-        _plot_frame_selection(axes[0], full_temporal, selection, selection_dim)
+        _plot_frame_selection(axes[0], data, selection, selection_dim)
         _plot_sample_trace(axes[1], samples, sigma, "Selected-frame samples")
         quadrature_panel(axes[2])
         _plot_magnitude_histogram(axes[3], samples, sigma)
@@ -1992,7 +2028,7 @@ def _plot_noise_diagnostics(
         _plot_mask_selection(
             axes[0],
             axes[1],
-            temporal,
+            samples_in_domain,
             mask,
             threshold=mask_threshold,
             in_mask=in_mask,
@@ -2028,7 +2064,8 @@ def estimate_noise(
     """Estimate scalar or labelled per-quadrature spectroscopy noise.
 
     The method selects an explicit noise source and applies one shared estimator
-    in the temporal domain. No FID-tail, residual or outer-k-space fallback is
+    in the domain of ``data``: temporal input gives a temporal sigma, spectral
+    input a spectral sigma, without any Fourier transform. No FID-tail, residual or outer-k-space fallback is
     selected automatically; the calibrated outer-k-space source is the separate
     advanced function :func:`estimate_csi_noise`. With the default ``center=False``, coherent offsets remain
     visible in the second moment. Plotting and the processing Dataset reuse the
@@ -2039,9 +2076,9 @@ def estimate_noise(
     data : xarray.DataArray
         Complex noise-reference samples with arbitrary labelled dimensions.
         Dimension order is unrestricted because reductions are name based.
-        Values must have the same scaling and amplitude unit as the temporal FID
-        samples used by the fit. The optional ``unit`` and ``signal_domain``
-        attributes are read but the input is never mutated.
+        Values must have the same scaling and amplitude unit as the data the
+        sigma is later compared with. The optional ``unit`` and
+        ``signal_domain`` attributes are read but the input is never mutated.
     method : {"rf_off", "complex_samples", "noise_frames", "outside_object"}, default="rf_off"
         Explicit source-selection method. ``rf_off`` uses an independent RF-off
         acquisition, ``complex_samples`` uses all supplied finite values,
@@ -2074,10 +2111,17 @@ def estimate_noise(
         true and values below the threshold otherwise.
     signal_domain : {"temporal", "spectral"}, optional
         Explicit domain of ``data``. If omitted, read the
-        ``signal_domain`` attribute and fall back to ``"temporal"``. Spectral
-        input is inverse Fourier transformed before estimation.
+        ``signal_domain`` attribute and fall back to ``"temporal"``. The
+        estimate is calculated and reported in this domain.
     spectral_dim : str, default="acquisition_idx"
-        Dimension inverse Fourier transformed for spectral input.
+        Spectral dimension of spectral input; ignored for temporal input. The
+        Fourier transform length ``N`` is recorded as the
+        ``spectral_point_count`` attribute of the estimate. ``N`` is
+        ``1 / (dwell_time_s * df)`` when ``data`` has the attribute
+        ``dwell_time_s`` and a ``freq_axis_hz`` coordinate with spacing ``df``
+        along this dimension, so spectra cut to a frequency window keep the
+        length of their full transform; otherwise ``N`` is the size of this
+        dimension.
     plot : bool, default=False
         Display method-specific Matplotlib diagnostics and call
         :func:`matplotlib.pyplot.show`. The Gaussian and Rayleigh panels pool the
@@ -2104,7 +2148,7 @@ def estimate_noise(
         a magnitude image. The returned value is then the zero-location
         Rayleigh scale ``sqrt(sum(m**2)/(2*N))``, which estimates the same
         per-quadrature sigma as complex input. Magnitude input requires
-        ``center=False`` and temporal (non-spectral) samples. Regions that
+        ``center=False``; magnitude spectra give a spectral sigma. Regions that
         contain signal follow a Rician, not a Rayleigh, distribution and bias
         the estimate upwards.
 
@@ -2112,8 +2156,10 @@ def estimate_noise(
     -------
     xarray.DataArray or xarray.Dataset
         By default, a float64 ``noise_sigma_quadrature`` DataArray in the input
-        amplitude unit, with unreduced dimensions preserved and
-        ``noise_sample_count`` attached as a coordinate. With
+        amplitude unit and signal domain, with unreduced dimensions preserved
+        and ``noise_sample_count`` attached as a coordinate. Its
+        ``signal_domain`` attribute names the domain; spectral estimates also
+        carry ``spectral_dim`` and ``spectral_point_count``. With
         ``return_pipeline=True``, a Dataset containing that identical DataArray
         and the documented intermediate values is returned instead.
 
@@ -2126,21 +2172,31 @@ def estimate_noise(
         passed.
     ValueError
         If the method, domain, dimensions, mask, coordinates, selection or
-        ``sample_type`` are invalid, if magnitude samples are negative or are
-        combined with ``center=True`` or spectral input, or if any estimate
+        ``sample_type`` are invalid, if spectral input lacks ``spectral_dim``
+        or its ``freq_axis_hz`` and ``dwell_time_s`` do not describe a
+        contiguous window of one Fourier transform, if magnitude samples are negative or are combined with
+        ``center=True``, or if any estimate
         lacks two finite samples and a finite positive value.
     ImportError
         If ``plot=True`` and Matplotlib cannot be imported.
 
     Notes
     -----
-    For selected temporal samples ``z`` and ``center=False``, the estimator is
+    For selected samples ``z`` and ``center=False``, the estimator is
     ``sqrt(sum(abs(z)**2)/(2*N))``. With ``center=True``, ``z`` is replaced by
     ``z - mean(z)`` along the reduction dimensions. For
     ``sample_type="magnitude"`` the magnitudes ``m`` take the place of
     ``abs(z)``; because ``E[m**2] = 2*sigma**2`` for complex Gaussian noise,
     the formula is the maximum-likelihood Rayleigh scale. The result is
     deterministic.
+
+    White noise keeps its distribution under the Fourier transform, but with
+    the unnormalized NumPy FFT used for spectra its per-quadrature sigma grows
+    by ``sqrt(N)``: ``sigma_spectral = sqrt(N) * sigma_temporal`` for ``N``
+    spectral points without zero-filling. Compare a sigma only with data of
+    the same domain. The spectroscopy fit and its diagnostics work on the FID
+    and convert a spectral estimate with this relation themselves, see
+    :func:`~hypermri.analysis.spectroscopy.fit_diagnostics.noise_sigma_for_fit`.
     Validation eagerly reads the reduced estimate; spectral transformation and
     optional pipeline or plotting data may also materialize array values.
 
@@ -2168,6 +2224,17 @@ def estimate_noise(
             ]
         ]
 
+    Estimate the noise of spectra from frames before the bolus arrives; the
+    result describes the spectra, not the FID::
+
+        sigma = estimate_noise(
+            spectra,  # attrs["signal_domain"] == "spectral"
+            method="noise_frames",
+            selection=list(range(7)),
+            selection_dim="repetition_idx",
+        )
+        sigma.attrs["signal_domain"]  # "spectral"
+
     Estimate the noise sigma from the background of a magnitude image::
 
         sigma = estimate_noise(
@@ -2183,7 +2250,6 @@ def estimate_noise(
         data,
         sample_type=normalized_sample_type,
         center=center,
-        signal_domain=signal_domain,
     )
     computation = _estimate_noise_method(
         data,
@@ -2210,8 +2276,6 @@ def estimate_noise(
             mask=mask,
             mask_threshold=mask_threshold,
             in_mask=in_mask,
-            signal_domain=signal_domain,
-            spectral_dim=spectral_dim,
             figsize=figsize,
         )
     if return_pipeline:
@@ -2223,8 +2287,6 @@ def estimate_noise(
             selection_dim=selection_dim,
             mask_threshold=mask_threshold,
             in_mask=in_mask,
-            signal_domain=signal_domain,
-            spectral_dim=spectral_dim,
         )
     return computation.noise
 

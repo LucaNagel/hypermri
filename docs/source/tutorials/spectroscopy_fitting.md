@@ -153,7 +153,14 @@ fig.tight_layout()
 
 The noise level is needed for uncertainties. With a noise-only measurement
 (an acquisition without excitation), {func}`~hypermri.analysis.spectroscopy.estimate_noise`
-estimates it; passing it to the fit attaches it to the result:
+estimates it; passing it to the fit attaches it to the result.
+
+The estimate describes the data it was calculated from: FIDs give the noise
+of the FID, spectra give the noise of the spectra, and its `signal_domain`
+attribute says which. With the FFT used for spectra, the spectral noise is
+larger by $\sqrt{N}$ for $N$ spectral points. The fit compares the noise with
+the FID and converts a spectral estimate itself, so both forms can be passed
+to it. Anywhere else, compare the noise only with data of the same domain.
 
 ```{code-cell} ipython3
 from hypermri.analysis.spectroscopy import estimate_noise
