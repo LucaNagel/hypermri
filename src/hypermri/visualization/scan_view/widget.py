@@ -26,11 +26,14 @@ from hypermri.visualization.curve_fit_tool import (
 )
 from hypermri.visualization.data_sources import DataSourceCatalog
 from hypermri.visualization.fit_tool import (
+    FIT_COURSE_QUANTITIES,
+    FitRun,
     FitToolState,
 )
 from hypermri.visualization.ideal_tool import (
     IdealToolState,
 )
+from hypermri.visualization.kinetics_tool import KineticsToolState
 from hypermri.visualization.layout import browser_layout, browser_script
 from hypermri.visualization.mask_editing import (
     MaskedMeanCurve,
@@ -89,6 +92,7 @@ from hypermri.visualization.scan_view.options import (  # noqa: E402
     SPEC_UNIT_OPTIONS,
     SPECTRAL_DIM,
     _checked_curve_axes,
+    _checked_time_window,
 )
 from hypermri.visualization.scan_view.overlay import _Overlay  # noqa: E402
 from hypermri.visualization.scan_view.rendering import _Rendering  # noqa: E402
@@ -287,11 +291,17 @@ class ScanView(
     # Fitted values of the selected voxel from the curve-fit tool
     # (curve_fit_table); empty without a fit of the shown curve axis.
     _curve_fit_table = Dict().tag(sync=True)
+    # Kinetics results of the selected voxel (kinetics_table); empty without
+    # a kinetics run of the current spectral fit.
+    _kinetics_table = Dict().tag(sync=True)
     # Mean and spread of the fitted values inside each mask (mask_fit_table).
     _mask_statistics = Dict().tag(sync=True)
     _other_metabolite = Dict().tag(sync=True)
     _time_block = Bytes(b"").tag(sync=True)
     _time_course = Dict().tag(sync=True)
+    # Fitted amplitude of every line at the selected voxel along the time
+    # axis (voxel_amplitude_course); empty without such a fit.
+    _fit_time_course = Dict().tag(sync=True)
     _layout = Dict().tag(sync=True)
     _slice_lines = List().tag(sync=True)
     _pointer_link = Unicode("").tag(sync=True)
@@ -311,6 +321,10 @@ class ScanView(
     # Settings of the "ideal" tool (ideal_settings), with "offered" False
     # unless the curve axis is echo_idx and "fitted" True after a run.
     _ideal_tool = Dict().tag(sync=True)
+    # Settings of the "kinetics" tool (kinetics_settings), with "offered"
+    # False unless the fit tool fitted pyruvate and lactate over repetitions,
+    # and "fitted" True while a kinetics result of that fit exists.
+    _kinetics_tool = Dict().tag(sync=True)
     # Choices and decay curves of the "signal_decay" tool
     # (signal_decay_settings); empty unless plot_signal_decay opened the view.
     _signal_decay_tool = Dict().tag(sync=True)
@@ -439,6 +453,10 @@ class ScanView(
         self._ideal_state = IdealToolState()
         # Result of the last IDEAL run (fit_ideal), or None.
         self._ideal: xr.Dataset | None = None
+        self._kinetics_state = KineticsToolState()
+        # (spectral fit results, kinetics result, pyruvate line, lactate
+        # line) of the last kinetics run; valid while that fit is current.
+        self._kinetics: tuple[xr.Dataset, xr.Dataset, str, str] | None = None
         # (prepared CSI raw data, choices) of the signal-decay tool, set by
         # plot_signal_decay, and why the last filter failed (or None).
         self._signal_decay: tuple[Any, SignalDecayState] | None = None
@@ -467,6 +485,17 @@ class ScanView(
         # (name, fit_results) whose frequencies and T2* seed the next fit:
         # the fit stored on the scan, then the last fit of this view.
         self._earlier_fit: tuple[str, xr.Dataset] | None = None
+        # Fit history of the fit tool: every fit and voxel refit as
+        # (run, fitted data, _before_alignment at that time), so that any
+        # earlier fit can be shown again; the shown run's position or None.
+        self._fit_runs: list[
+            tuple[
+                FitRun,
+                xr.DataArray,
+                tuple[xr.DataArray, xr.Dataset, xr.Dataset] | None,
+            ]
+        ] = []
+        self._fit_run_shown: int | None = None
         self._load_stored_masks()
         self._load_stored_fit()
         self._load_saved_fits()
@@ -809,6 +838,12 @@ class ScanView(
             except (ValueError, np.linalg.LinAlgError) as error:
                 self._ideal_state.message = str(error)
             self._send_ideal_tool()
+        elif kind == "kinetics":
+            try:
+                self._apply_browser_kinetics_action(content)
+            except ValueError as error:
+                self._kinetics_state.message = str(error)
+            self._send_kinetics_tool()
         elif kind == "kspace":
             self._apply_browser_kspace(content)
         elif kind == "signal_decay" and self._signal_decay is not None:
@@ -885,6 +920,18 @@ class ScanView(
         self._plane_curve_scale = settings["scale"] == "plane"
         spectral.display_range = window
         spectral.display_range_unit = settings["window_unit"]
+        spectral.time_course_window = _checked_time_window(
+            settings.get("time_window"), "ScanView curve axes"
+        )
+        fit_course = settings.get("fit_course", spectral.fit_course_quantity)
+        if fit_course not in FIT_COURSE_QUANTITIES:
+            raise ValueError(
+                "ScanView curve axes: fit_course must be one of "
+                f"{', '.join(FIT_COURSE_QUANTITIES)}; got {fit_course!r}."
+            )
+        if fit_course != spectral.fit_course_quantity:
+            spectral.fit_course_quantity = fit_course
+            self._update_fit_amplitude_course()
         fit = bool(settings.get("fit", spectral.show_fit))
         residual = bool(settings.get("residual", spectral.show_fit_residual))
         if (fit, residual) != (spectral.show_fit, spectral.show_fit_residual):

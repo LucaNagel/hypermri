@@ -158,7 +158,26 @@ def invert_rice_mean(mean_magnitude):
     return np.where(high, asymptotic, table)
 
 
-def _noise_sigma_value(noise_sigma: float | xr.DataArray) -> float:
+def _noise_sigma_value(noise_sigma: float | xr.DataArray, data: xr.DataArray) -> float:
+    """Return the scalar sigma after checking it describes the domain of ``data``.
+
+    The check runs only when both carry a ``signal_domain`` attribute; a
+    spectral sigma differs from a temporal one by ``sqrt(N)``.
+    """
+    if isinstance(noise_sigma, xr.DataArray):
+        noise_domain = noise_sigma.attrs.get("signal_domain")
+        data_domain = data.attrs.get("signal_domain")
+        if (
+            noise_domain is not None
+            and data_domain is not None
+            and str(noise_domain).lower() != str(data_domain).lower()
+        ):
+            raise ValueError(
+                f"calculate_auc_ratio noise_sigma has signal_domain="
+                f"{noise_domain!r} but the curves have signal_domain="
+                f"{data_domain!r}; estimate the noise from data in the same "
+                "domain as the curves."
+            )
     values = np.asarray(
         noise_sigma.values if isinstance(noise_sigma, xr.DataArray) else noise_sigma
     )
@@ -566,7 +585,10 @@ def calculate_auc_ratio(
         single voxel and frame, in the signal units. Estimate it from frames
         before the bolus arrives or from a region without signal, for example
         with :func:`~hypermri.analysis.spectroscopy.estimate_noise` and
-        ``method="noise_frames"`` or ``"outside_object"``.
+        ``method="noise_frames"`` or ``"outside_object"`` on data in the same
+        signal domain as the curves: a spectral sigma is ``sqrt(N)`` times a
+        temporal one. If both ``noise_sigma`` and ``pyruvate`` carry a
+        ``signal_domain`` attribute, they must agree.
     method : {"phase_aligned", "magnitude"}, default "phase_aligned"
         Noise-bias correction, see above.
     time_dim : str, default "repetition_idx"
@@ -618,8 +640,9 @@ def calculate_auc_ratio(
         If inputs are not DataArrays, or ``"phase_aligned"`` gets real data.
     ValueError
         If the method is unknown, dimensions or sizes do not match, the mask is
-        empty, samples inside the mask are not finite, or ``noise_sigma`` is not
-        one finite positive value.
+        empty, samples inside the mask are not finite, ``noise_sigma`` is not
+        one finite positive value, or its ``signal_domain`` differs from that
+        of ``pyruvate``.
     ImportError
         If ``plot=True`` and Matplotlib is not installed.
 
@@ -676,7 +699,7 @@ def calculate_auc_ratio(
     pyruvate, lactate, mask, spatial_dims = _drop_singleton_dims(
         pyruvate, lactate, mask, spatial_dims
     )
-    sigma = _noise_sigma_value(noise_sigma)
+    sigma = _noise_sigma_value(noise_sigma, pyruvate)
     weights = _roi_weights(mask, pyruvate, lactate, spatial_dims)
     weight_sum = float(weights.sum())
     effective_voxels = weight_sum**2 / float((weights**2).sum())

@@ -81,6 +81,9 @@ def history_capacity(options: dict, n_metabolites: int) -> int:
         Upper bound on the number of history events of one spectrum, used to
         size the preallocated history arrays.
     """
+    # Imported here because fid_model imports this module.
+    from .fid_model import default_rep_fitting
+
     rounds = 2 if (options.get("snr_threshold") or 0) > 0 else 1
     niter = int(options.get("niter", 1))
     npoints = int(options.get("npoints", 31))
@@ -92,7 +95,15 @@ def history_capacity(options: dict, n_metabolites: int) -> int:
         if isinstance(value, (tuple, list)) and len(value) == 2 and np.ndim(value[1])
     }
     per_repetition = 2 * (candidates + 1) + niter * len(band_leaders) * npoints
-    return rounds * (3 + int(options.get("rep_fitting", 11)) * per_repetition) + 1
+    return (
+        rounds
+        * (
+            3
+            + int(options.get("rep_fitting", default_rep_fitting(options)))
+            * per_repetition
+        )
+        + 1
+    )
 
 
 class FitHistory:

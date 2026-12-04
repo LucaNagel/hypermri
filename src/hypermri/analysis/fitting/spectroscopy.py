@@ -42,7 +42,6 @@ from .models.spectroscopy.fid_model import (
     MIN_T2_S_DEFAULT,
     NITER_DEFAULT,
     NPOINTS_DEFAULT,
-    REP_FITTING_DEFAULT,
     VOIGT_MAX_T2_S_DEFAULT,
     _coerce_finite_scalar,
     _coerce_metabolite_values,
@@ -58,6 +57,7 @@ from .models.spectroscopy.fid_model import (
     _uses_voigt_lineshape,
     _voigt_fwhm_hz,
     count_free_parameters,
+    default_rep_fitting,
     fid_basefunc,
     fid_model,
     final_fit_errors,
@@ -141,7 +141,7 @@ def _fit_output_schema(options):
 def _fit_output_sizes(options, n_metabolites):
     sizes = {
         "metabolite": n_metabolites,
-        "rep_fitting": int(options.get("rep_fitting", REP_FITTING_DEFAULT)),
+        "rep_fitting": int(options.get("rep_fitting", default_rep_fitting(options))),
         "niter": int(options.get("niter", NITER_DEFAULT)),
         "npoints": int(options.get("npoints", NPOINTS_DEFAULT)),
         "r2_data": 3,
@@ -1692,14 +1692,17 @@ def fit_data_pseudo_inv(
     data: xr.DataArray,
     fit_params: xr.Dataset,
     show_tqdm: bool | None = None,
-    n_jobs: int | None = 1,
+    n_jobs: int | None = -1,
     batch_size: int | str = "auto",
     parallel_backend: str = "loky",
 ) -> xr.Dataset:
     """Fit spectral data across all voxels with an iterative pseudo-inverse.
 
-    NumPy-backed input is fitted in parallel with joblib when ``n_jobs`` is not
-    1. ``n_jobs=-1`` uses all available CPU cores. ``batch_size`` controls how
+    NumPy-backed input with more than one spectrum is fitted in parallel with
+    joblib unless ``n_jobs`` is 1; the default ``n_jobs=-1`` uses all available
+    CPU cores. A single spectrum is always fitted in this process, which saves
+    starting worker processes. The parallel and serial paths give the same
+    results. ``batch_size`` controls how
     many spectra each joblib task fits; ``"auto"`` creates approximately four
     batches per worker. The default ``parallel_backend="loky"`` uses processes
     and limits numerical-library threads inside each worker to avoid CPU
@@ -1785,9 +1788,11 @@ def fit_data_pseudo_inv(
         broadcast across input spectra; both inputs are preserved.
     show_tqdm : bool or None, optional
         Display execution progress. None uses the prepared show_tqdm setting.
-    n_jobs : int or None, default 1
-        Joblib workers for NumPy input; -1 uses available cores and None means 1.
-        Dask input retains its scheduler and ignores joblib settings.
+    n_jobs : int or None, default -1
+        Joblib workers for NumPy input; -1 uses all available cores, 1 and None
+        fit serially in this process. Dask input retains its scheduler and
+        ignores joblib settings; it warns only for a worker count other than
+        -1 or 1.
     batch_size : int or str, default "auto"
         Positive spectra per joblib task, or automatic batching per worker.
     parallel_backend : str, default "loky"
@@ -1893,7 +1898,7 @@ def fit_data_pseudo_inv(
         show_tqdm = bool(global_params.get("show_tqdm", False))
 
     if data.chunks is not None:
-        if normalized_n_jobs != 1:
+        if normalized_n_jobs not in (1, -1):
             warnings.warn(
                 "Joblib options are ignored for Dask-backed input. Configure the "
                 "Dask scheduler to control parallel execution instead.",
@@ -1912,7 +1917,7 @@ def fit_data_pseudo_inv(
             param_maps=param_maps,
             global_kwargs=global_kwargs,
         )
-    elif normalized_n_jobs != 1:
+    elif normalized_n_jobs != 1 and aligned_input.size > aligned_input.shape[-1]:
         fit_results_tuple = _fit_data_pseudo_inv_with_joblib(
             data=aligned_input,
             param_maps=param_maps,
@@ -2089,7 +2094,7 @@ def fit_best_of_starts(
     *,
     start_params: Sequence[xr.Dataset],
     show_tqdm: bool | None = None,
-    n_jobs: int | None = 1,
+    n_jobs: int | None = -1,
     batch_size: int | str = "auto",
     parallel_backend: str = "loky",
 ) -> xr.Dataset:
@@ -2137,7 +2142,7 @@ def fit_best_of_starts(
     show_tqdm : bool or None, optional
         Progress display of each candidate fit; None uses the prepared
         ``show_tqdm`` setting.
-    n_jobs : int or None, default 1
+    n_jobs : int or None, default -1
         Joblib workers for each candidate fit, as in
         :func:`fit_data_pseudo_inv`. The choice does not depend on it.
     batch_size : int or str, default "auto"
@@ -3349,7 +3354,7 @@ def refit_gauss_width_from_neighbours(
     fit_results: xr.Dataset,
     plane_dims: tuple[str, str] = ("read_idx", "phase_idx"),
     show_tqdm: bool | None = None,
-    n_jobs: int | None = 1,
+    n_jobs: int | None = -1,
 ) -> xr.Dataset:
     """Refit voxels without a usable Gaussian width with the neighbours' median.
 

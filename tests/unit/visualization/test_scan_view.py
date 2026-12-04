@@ -1186,6 +1186,100 @@ def _fit_results(data, *, with_coordinates):
     return fit
 
 
+def test_time_panel_gets_the_fitted_amplitudes_of_the_selected_voxel():
+    data = _csi()
+    fit = _fit_results(data, with_coordinates=False)
+    view = plot_scan(data, overlay=fit, state=_state())
+
+    def expected(read, phase):
+        voxel = 1.0 + read + 10.0 * phase
+        return [
+            [voxel + 1000.0 * line + 10000.0 * rep for rep in range(3)]
+            for line in range(len(METABOLITES))
+        ]
+
+    sent = view._fit_time_course
+    indices = view.state.spatial.slice_indices
+    assert (sent["row"], sent["column"]) == (
+        view.selection["row"],
+        view.selection["column"],
+    )
+    assert [line["name"] for line in sent["lines"]] == list(METABOLITES)
+    np.testing.assert_allclose(
+        [line["y"] for line in sent["lines"]],
+        expected(indices["read_idx"], indices["phase_idx"]),
+    )
+    # Another voxel: its own amplitudes.
+    view.selection = {"row": 0, "column": 0, "curve_index": 0}
+    indices = view.state.spatial.slice_indices
+    np.testing.assert_allclose(
+        [line["y"] for line in view._fit_time_course["lines"]],
+        expected(indices["read_idx"], indices["phase_idx"]),
+    )
+    # Hidden fit curves hide the amplitudes, too.
+    view.show_fit_curves(False)
+    assert view._fit_time_course == {}
+
+
+def test_time_panel_sums_the_fitted_amplitudes_with_the_cumulative_sum():
+    data = _csi()
+    fit = _fit_results(data, with_coordinates=False)
+    view = plot_scan(data, overlay=fit, state=_state())
+    plain = np.array([line["y"] for line in view._fit_time_course["lines"]])
+
+    # The same repetitions as the spectra are summed.
+    view.set_processing(repetitions="cumulative sum", repetition_range=(1, 2))
+    summed = np.array([line["y"] for line in view._fit_time_course["lines"]])
+    np.testing.assert_allclose(summed[:, 0], plain[:, 0])
+    np.testing.assert_allclose(summed[:, 1], plain[:, 1])
+    np.testing.assert_allclose(summed[:, 2], plain[:, 1] + plain[:, 2])
+
+    view.set_processing(repetitions="off")
+    np.testing.assert_allclose(
+        [line["y"] for line in view._fit_time_course["lines"]], plain
+    )
+
+
+def test_time_panel_shows_fitted_peak_heights_on_request():
+    data = _csi()
+    fit = _fit_results(data, with_coordinates=False)
+    # Invented T2* per line and 1 ms dwell, so the peak height of a line is
+    # |fit_amps| times the sum of its decay over the shown samples.
+    t2s = np.array([0.010, 0.020, 0.030, 0.040, 0.050, 0.060])[: len(METABOLITES)]
+    fit["fit_t2s"] = xr.ones_like(fit.fit_amps.real) * xr.DataArray(
+        t2s, dims="metabolite"
+    )
+    n_samples = data.sizes["acquisition_idx"]
+    fit.attrs["sampling_time_axis_s"] = np.arange(n_samples) * 1e-3
+    view = plot_scan(data, overlay=fit, state=_state())
+    plain = np.array([line["y"] for line in view._fit_time_course["lines"]])
+    assert view._fit_time_course["quantity"] == "amplitude"
+
+    view.set_fit_course_quantity("peak height")
+
+    times = np.arange(n_samples) * 1e-3
+    factor = np.array([np.exp(-times / t2).sum() for t2 in t2s])
+    sent = view._fit_time_course
+    assert sent["quantity"] == "peak height"
+    assert view.state.spectral.fit_course_quantity == "peak height"
+    np.testing.assert_allclose(
+        [line["y"] for line in sent["lines"]], plain * factor[:, None]
+    )
+    with pytest.raises(ValueError, match="fit_course must be one of"):
+        view.set_fit_course_quantity("area")
+    view.set_fit_course_quantity("amplitude")
+    np.testing.assert_allclose(
+        [line["y"] for line in view._fit_time_course["lines"]], plain
+    )
+
+
+def test_time_panel_has_no_fitted_amplitudes_without_a_fit_along_time():
+    data = _csi()
+    fit = _fit_results(data, with_coordinates=False).isel(repetition_idx=0)
+    assert plot_scan(data, overlay=fit, state=_state())._fit_time_course == {}
+    assert plot_scan(data, state=_state())._fit_time_course == {}
+
+
 def _reconstructable_fit(data):
     """Return invented FID fit results that ``fit_results.hp`` reconstructs.
 
@@ -2257,6 +2351,47 @@ def test_time_course_range_is_the_mean_over_spectral_points():
         view.set_time_course_range(float("nan"), x[3])
 
 
+def test_time_axis_shows_the_acquisition_time_of_the_repetitions():
+    data = _csi().assign_coords(time=("repetition_idx", [0.0, 3.0, 6.0], {"unit": "s"}))
+    view, _ = _view(data, _state())
+    time_view = view._view["time"]
+    assert time_view["dim"] == "repetition_idx"
+    assert time_view["x"] == [0.0, 3.0, 6.0]
+    assert time_view["label"] == "time [s]"
+    # Without the time coordinate the indices are shown.
+    plain, _ = _view(_csi(), _state())
+    assert plain._view["time"]["label"] == "repetition_idx"
+
+
+def test_time_course_window_limits_the_shown_repetitions():
+    view, _ = _view(_csi(n_rep=5), _state())
+    block = view._block
+    view.set_time_course_window((3, 1))
+    assert view.state.spectral.time_course_window == (1, 3)
+    assert view._curve_axes["time_window"] == [1, 3]
+    # Only the browser panel is redrawn.
+    assert view._block is block
+    # The browser sends whole-number floats.
+    view._curve_axes = {**view._curve_axes, "time_window": [0.0, 2.0]}
+    assert view.state.spectral.time_course_window == (0, 2)
+    view.set_time_course_window(None)
+    assert view.state.spectral.time_course_window is None
+    assert view._curve_axes["time_window"] is None
+
+    for window, message in (
+        ((0, 5), "within 0 and 4"),
+        ((2, 2), "two different whole numbers"),
+        ((0.5, 2), "two different whole numbers"),
+        ((-1, 2), "two different whole numbers"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            view.set_time_course_window(window)
+    assert view.state.spectral.time_course_window is None
+    no_time = plot_scan(_csi(), curve_dim="repetition_idx")
+    with pytest.raises(ValueError, match="needs the time course panel"):
+        no_time.set_time_course_window((0, 1))
+
+
 def test_time_course_inside_a_mask_follows_edits_and_removal():
     view, data = _view()
     curves = _repetition_curves(data, view.state)
@@ -2469,11 +2604,57 @@ def test_anatomy_under_the_outline_uses_its_value_range():
     assert (layer["zmin"], layer["zmax"]) == pytest.approx((0.0, 1419.0))
 
 
+@pytest.mark.parametrize(
+    ("plane", "expected"),
+    [
+        # Read cut at x = 6 mm: pixels y 4..6 mm on slice 3 (z = 2 mm).
+        ("read_idx", {(6, y, 3) for y in range(4, 7)}),
+        # Phase cut at y = 5 mm: pixels x 4..8 mm on slice 3.
+        ("phase_idx", {(x, 5, 3) for x in range(4, 9)}),
+    ],
+)
+def test_view_plane_cuts_the_anatomy_through_the_single_voxel(plane, expected):
+    anatomy = _stacked_anatomy_scan()
+    # The pixel value x + 100 * y + 10000 * slice also names the slice.
+    data = anatomy.primary_data
+    anatomy.primary_data = data.copy(
+        data=data.values + 10000.0 * np.arange(data.sizes["slice_idx"])
+    )
+    view = plot_scan(_press_scan(), anatomy=anatomy)
+    assert [value for _, value in view._view["view_plane_options"]] == [
+        "slice_idx",
+        "read_idx",
+        "phase_idx",
+    ]
+
+    view.set_view_plane(plane)
+
+    assert view._controls["view_plane"] == plane
+    assert view._view["outline"]["slice_dim"] == plane
+    layer, outline = view._view["anatomy"], view._view["outline"]
+    image = np.frombuffer(view._anatomy, dtype=np.float32).reshape(layer["shape"])
+    columns, rows = np.meshgrid(layer["x"], layer["y"])
+    inside = (
+        (columns > min(outline["x"]))
+        & (columns < max(outline["x"]))
+        & (rows > min(outline["y"]))
+        & (rows < max(outline["y"]))
+    )
+    values = image[inside].astype(int)
+    assert {
+        (value % 100, value // 100 % 100, value // 10000) for value in values.tolist()
+    } == expected
+    with pytest.raises(ValueError, match="set_view_plane.*anatomy"):
+        view.set_view_plane("acquisition_idx")
+
+
 def test_single_voxel_without_anatomy_has_no_outline():
     view = plot_scan(_press_scan())
 
     assert view._view["outline"] == {}
     assert "anatomy_slice" not in view._controls
+    # A single voxel has no plane to choose without anatomy.
+    assert view._view["view_plane_options"] == []
 
 
 def test_single_voxel_outline_needs_scan_geometry():
@@ -3559,6 +3740,8 @@ def test_curve_scale_follows_the_state_and_the_browser():
         "window_unit": "ppm",
         "fit": True,
         "residual": True,
+        "time_window": None,
+        "fit_course": "amplitude",
     }
     block = view._block
 
@@ -3605,6 +3788,8 @@ def test_frequency_window_is_stored_in_the_shown_unit():
         "window_unit": "ppm",
         "fit": True,
         "residual": True,
+        "time_window": None,
+        "fit_course": "amplitude",
     }
 
 
@@ -4198,6 +4383,51 @@ def test_fit_tool_aligns_the_shown_spectra_and_undoes_it():
     assert "frequency_alignment_offset_hz" not in scan.fit_results_review.coords
 
 
+def test_fit_history_keeps_every_fit_and_shows_an_earlier_one_again():
+    data = _fitted_csi()
+    scan = SimpleNamespace(primary_data=data, is_spectroscopic=True)
+    view = ScanView(data, PlotDataModel(scan), _state())
+    _fit_message(view, "option", name="n_jobs", value=1)
+    _fit_message(view, "detect")
+    settings = _fit_message(view, "run")
+    first = scan.fit_results_review
+    first_names = [peak["name"] for peak in settings["peaks"]]
+    assert [run["shown"] for run in settings["history"]] == [True]
+
+    # A second fit with one line less does not replace the first.
+    _fit_message(view, "remove", row=2)
+    settings = _fit_message(view, "run")
+    assert len(settings["peaks"]) == 2
+    assert [run["shown"] for run in settings["history"]] == [False, True]
+    assert settings["history"][1]["label"] == "2 lorentz · 2 lines"
+    second = scan.fit_results_review
+    assert second.sizes["metabolite"] == 2
+
+    # The first fit comes back with its table, its maps and on the scan.
+    settings = _fit_message(view, "show_run", index=0)
+    assert [run["shown"] for run in settings["history"]] == [True, False]
+    assert [peak["name"] for peak in settings["peaks"]] == first_names
+    assert "Showing fit 1" in settings["message"]
+    assert view._fit[1] is first and scan.fit_results_review is first
+    assert view._overlays["fit"].sizes["metabolite"] == 3
+
+    # A voxel refit is a new run; the full fit it started from stays.
+    settings = _fit_message(view, "refit_voxel")
+    assert len(settings["history"]) == 3
+    assert settings["history"][2]["title"].startswith("Fit 3 (refit voxel)")
+    assert view._fit_runs[0][0].fit_results is first
+
+    # Aligning shows another fit; going back restores the acquired spectra.
+    settings = _fit_message(view, "align")
+    assert settings["aligned"] and not any(run["shown"] for run in settings["history"])
+    settings = _fit_message(view, "show_run", index=1)
+    assert view._data is data and settings["aligned"] is False
+    assert view._fit[1] is second
+
+    settings = _fit_message(view, "show_run", index=7)
+    assert "there is no fit 8" in settings["message"]
+
+
 def test_magnitude_spectra_have_no_fid_view():
     # Scanner (2dseq) spectra are real magnitudes; their phase and FID are lost.
     spectra = np.abs(_csi()).astype(np.float32)
@@ -4376,3 +4606,75 @@ def test_overlay_layer_labels_drop_the_source_name_unless_ambiguous():
         ["fit_amps", "fit_fit_amps"],
         ["fit_freqs", "fit_fit_freqs"],
     ]
+
+
+def _kinetics_message(view, action, **content):
+    message = {"type": "kinetics", "action": action, **content}
+    view._handle_custom_message(view, message, [])
+    return view._kinetics_tool
+
+
+def test_kinetics_tool_fits_kpl_from_the_spectral_fit():
+    """kPL of invented noise-free amplitude curves (frames 2 s apart)."""
+    from hypermri.analysis.spectroscopy import simulate_pyruvate_lactate_signals
+
+    data = _csi(n_rep=20)
+    view = plot_scan(data, state=_state())
+    assert view._kinetics_tool["offered"] is False
+    pyruvate, lactate = simulate_pyruvate_lactate_signals(
+        np.arange(20) * 2.0,
+        k_pl_per_s=0.03,
+        t1_pyruvate_s=30.0,
+        t1_lactate_s=25.0,
+        pyruvate_flip_angle_deg=10.0,
+        lactate_flip_angle_deg=10.0,
+        initial_pyruvate=1000.0,
+    )
+    shape = tuple(data.sizes[dim] for dim in GRID_DIMS)
+    amps = np.broadcast_to(
+        np.stack([pyruvate, lactate], axis=-1), (*shape, 20, 2)
+    ).astype(complex)
+    fit = xr.Dataset(
+        {
+            "fit_amps": ((*GRID_DIMS, "repetition_idx", "metabolite"), amps),
+            "fit_freqs": (
+                (*GRID_DIMS, "repetition_idx", "metabolite"),
+                np.zeros(amps.shape),
+            ),
+        },
+        coords={"metabolite": ["pyr", "lac"]},
+        attrs={"invented_fixture": True},
+    )
+    view._fit = (None, fit)
+    view._render()
+    settings = view._kinetics_tool
+    assert settings["offered"] is True and settings["fitted"] is False
+    assert settings["axis_has_time"] is False
+
+    assert "flip angle" in _kinetics_message(view, "run")["message"]
+    _kinetics_message(view, "option", name="pyruvate_flip_angle_deg", value="10")
+    _kinetics_message(view, "option", name="lactate_flip_angle_deg", value="10")
+    _kinetics_message(view, "option", name="frame_interval_s", value="2")
+    settings = _kinetics_message(view, "run")
+
+    assert settings["fitted"] is True
+    assert settings["message"].startswith("Kinetics: 35 of 35 voxels fitted")
+    assert view.state.overlay.active_variable == "kinetics_k_pl_per_s"
+    np.testing.assert_allclose(view.kinetics_result["k_pl_per_s"], 0.03, rtol=1e-4)
+    assert "kinetics" not in view._fit_datasets()
+    models = view._fit_time_course["models"]
+    assert [(model["line"], model["index"]) for model in models] == [("lactate", 1)]
+    table = view._kinetics_table
+    assert table["fit_status"] == "success"
+    assert table["columns"][0]["value"] == pytest.approx(0.03, rel=1e-4)
+    # A new spectral fit makes the kinetics result stale.
+    view._fit = (None, fit.copy())
+    view._render()
+    assert view.kinetics_result is None
+    view._update_fit_curves()
+    assert view._kinetics_table == {}
+    assert view._kinetics_tool["fitted"] is False
+    view._update_fit_amplitude_course()
+    assert view._fit_time_course["models"] == []
+    settings = _kinetics_message(view, "option", name="t1_pyruvate_s", value=30)
+    assert "unknown setting" in settings["message"]

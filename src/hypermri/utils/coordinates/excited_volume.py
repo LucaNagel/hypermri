@@ -94,6 +94,39 @@ def _voxel_entry(
     return entries[voxel]
 
 
+def _method_slice_slab(
+    method: dict, source: Any
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return gradient frame, offsets and size of an NSPECT-style slab.
+
+    ParaVision 7 NSPECT selects its slice with its own parameters instead
+    of a PVM slice package: ``SliceThick`` and ``SliceOffset`` (mm, along
+    the slice row of the gradient orientation) in ``method``, and the
+    orientation in ``ACQ_grad_matrix`` of ``acqp``, whose slice row equals
+    ``SliceVec``.
+    """
+    slices = int(method.get("SliceNum", 1))
+    if slices != 1:
+        raise ValueError(
+            "excited_volume: a slab needs one slice; the scan selects "
+            f"{slices} slices (SliceNum)."
+        )
+    acqp = getattr(source, "acqp", None)
+    if not isinstance(acqp, dict) or "ACQ_grad_matrix" not in acqp:
+        raise ValueError(
+            "excited_volume: the slice orientation of a SliceSelOnOff=On scan "
+            "is read from ACQ_grad_matrix in acqp, which the scan lacks."
+        )
+    gradient = _first_row(acqp["ACQ_grad_matrix"], "ACQ_grad_matrix", 9).reshape(3, 3)
+    offset = float(np.atleast_1d(method.get("SliceOffset", 0.0))[0])
+    thickness = float(np.atleast_1d(method["SliceThick"])[0])
+    return (
+        gradient,
+        np.array([0.0, 0.0, offset]),
+        np.array([np.inf, np.inf, thickness]),
+    )
+
+
 def excited_volume(scan: Any, voxel: int = 0) -> ExcitedVolume:
     """Return the volume a single-voxel or slice spectroscopy scan excites.
 
@@ -102,15 +135,20 @@ def excited_volume(scan: Any, voxel: int = 0) -> ExcitedVolume:
     ``PVM_VoxArrPositionRPS`` and its orientation ``PVM_VoxArrGradOrient``.
     Otherwise a scan with one slice package (``PVM_SliceThick``,
     ``PVM_SPackArrSliceOffset``, ``PVM_SPackArrGradOrient``) is a slab of
-    that thickness, unlimited in read and phase. The offsets are converted
+    that thickness, unlimited in read and phase. A scan that selects its
+    slice with method parameters of its own (ParaVision 7 NSPECT:
+    ``SliceSelOnOff=On``, ``SliceThick``, ``SliceOffset``, with the
+    orientation from ``ACQ_grad_matrix`` in ``acqp``) is such a slab, too.
+    The offsets are converted
     from the gradient frame to DICOM LPS for the patient position stored in
     ``ACQ_patient_pos``.
 
     Parameters
     ----------
     scan : object
-        Bruker scan or handler. The ``method`` dictionary and
-        ``patient_position`` are read from ``scan.handler`` when it
+        Bruker scan or handler. The ``method`` dictionary,
+        ``patient_position`` and, for NSPECT-style slabs, the ``acqp``
+        dictionary are read from ``scan.handler`` when it
         exists, else from ``scan`` itself. Nothing is modified.
     voxel : int, optional
         Voxel index for scans that define several voxels. Default 0.
@@ -179,11 +217,15 @@ def excited_volume(scan: Any, voxel: int = 0) -> ExcitedVolume:
         thickness = float(np.atleast_1d(method["PVM_SliceThick"])[0])
         size = np.array([np.inf, np.inf, thickness])
         kind = "slab"
+    elif method.get("SliceSelOnOff") == "On" and "SliceThick" in method:
+        gradient, offsets, size = _method_slice_slab(method, source)
+        kind = "slab"
     else:
         raise ValueError(
             "excited_volume: the scan defines neither a voxel (PVM_VoxArrSize) "
-            "nor a slice (PVM_SliceThick, PVM_SPackArrGradOrient); a "
-            "non-selective excitation has no outline."
+            "nor a slice (PVM_SliceThick and PVM_SPackArrGradOrient, or "
+            "SliceSelOnOff=On with SliceThick); a non-selective excitation "
+            "has no outline."
         )
     if not np.all(size > 0):
         raise ValueError(f"excited_volume: edge lengths {size} mm must be positive.")

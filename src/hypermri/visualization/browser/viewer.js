@@ -24,6 +24,7 @@ const CONTROL_GROUP_BUILDERS = {
   fit: fitControls,
   curve_fit: curveFitControls,
   ideal: idealControls,
+  kinetics: kineticsControls,
   signal_decay: signalDecayControls,
   time_course: timeCourseControls,
   parameters: parameterControls,
@@ -46,6 +47,7 @@ const PYTHON_GROUPS = [
   "fit",
   "curve_fit",
   "ideal",
+  "kinetics",
   "signal_decay",
   "time_course",
 ];
@@ -133,12 +135,12 @@ function hideEmptySections(v) {
 }
 
 // Rebuild every control group except the masks, which keep their own state,
-// the tools, which change only with `_fit_tool`, `_curve_fit_tool`, `_ideal_tool` and
-// `_signal_decay_tool` (so typing in the table
+// the tools, which change only with `_fit_tool`, `_curve_fit_tool`, `_ideal_tool`,
+// `_kinetics_tool` and `_signal_decay_tool` (so typing in the table
 // survives a new block), the parameters, which never change, and the group
 // whose slider is being dragged (sendWhileDragged).
 function buildControls(v) {
-  const kept = ["masks", "fit", "curve_fit", "ideal", "signal_decay", "parameters"];
+  const kept = ["masks", "fit", "curve_fit", "ideal", "kinetics", "signal_decay", "parameters"];
   if (v.draggedGroup) kept.push(v.draggedGroup);
   buildGroups(v, Object.keys(v.groups).filter((name) => !kept.includes(name)));
 }
@@ -489,6 +491,7 @@ function render({ model, el }) {
     "change:_fit_tool": onFitTool,
     "change:_curve_fit_tool": onCurveFitTool,
     "change:_ideal_tool": onIdealTool,
+    "change:_kinetics_tool": onKineticsTool,
     "change:_signal_decay_tool": onSignalDecayTool,
     "change:_slice_lines": onSliceLines,
     "change:selection": onSelection,
@@ -496,6 +499,7 @@ function render({ model, el }) {
     "change:_fit_curves": onFitCurves,
     "change:_fit_table": onFitTable,
     "change:_curve_fit_table": onCurveFitTable,
+    "change:_kinetics_table": onKineticsTable,
     "change:_mask_statistics": onMaskStatistics,
     "change:_other_metabolite": onOtherMetabolite,
     "change:tool": onTool,
@@ -504,6 +508,7 @@ function render({ model, el }) {
     "change:show_timings": updateStatus,
     "change:_time_course": onTimeCourse,
     "change:_time_block": onTimeCourse,
+    "change:_fit_time_course": onFitTimeCourse,
     "msg:custom": onCustomMessage,
   };
   for (const [name, listener] of Object.entries(listeners)) {
@@ -524,7 +529,7 @@ function render({ model, el }) {
   el.addEventListener("keydown", keyHandler);
   cleanups.push(() => el.removeEventListener("keydown", keyHandler));
   buildControls(v);
-  buildGroups(v, ["masks", "fit", "curve_fit", "ideal", "signal_decay", "parameters"]);
+  buildGroups(v, ["masks", "fit", "curve_fit", "ideal", "kinetics", "signal_decay", "parameters"]);
   showChosenTool(v);
 
   loadPlotly(model, (note) => {

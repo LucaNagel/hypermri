@@ -985,6 +985,18 @@ number of parallel fit processes that Run Fit passes to
 cores. It starts at ``-1`` unless ``fit_kwargs`` sets ``n_jobs``. Serial and
 parallel fits give the same results; the status line shows the worker count.
 
+``fit_spectrum``, ``fit_data_pseudo_inv`` and the spectroscopy functions that
+call them (start candidates, quality, relevance and bootstrap uncertainty)
+also default to ``n_jobs=-1``: several spectra are fitted on all CPU cores, a
+single spectrum in the running process. Pass ``n_jobs=1`` to fit serially,
+for example inside your own worker processes. Each spectrum runs
+``rep_fitting=5`` alternating frequency and T2* passes, or 7 with
+``lineshape="voigt"``, unless the fit parameters set another value. The
+shared Gaussian width of a Voigt fit settles slowly: on synthetic spectra it
+came out about 10 % too small after 5 passes, 3 % after 7 and 0.4 % after 11.
+Set ``rep_fitting=11`` where that width or local uncertainty intervals need
+the finest search grid.
+
 In the "Generate Parameters" tab of ``interactive_fit``, "Lineshape" chooses
 Lorentz or Voigt, and "Max Gauss FWHM [Hz]" sets ``gauss_max_fwhm_hz``. Each
 peak row can name a "T2* leader": equal "Ratio low" and "Ratio high" give a

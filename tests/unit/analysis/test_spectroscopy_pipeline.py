@@ -277,6 +277,7 @@ def test_fit_data_pseudo_inv_show_tqdm_runs_voxel_loop(monkeypatch):
         data=input_data,
         fit_params=fit_params,
         show_tqdm=True,
+        n_jobs=1,
     )
 
     assert len(FakeTqdm.instances) == 1
@@ -736,7 +737,7 @@ def test_fit_data_pseudo_inv_apply_ufunc_filters_positional_kwarg_collisions(
     assert np.allclose(result["fit_freqs"].values, fit_params["initial_freqs_hz"] + 1.0)
 
 
-def test_fit_single_spectrum_pseudo_inv_default_rep_fitting_is_11(monkeypatch):
+def test_fit_single_spectrum_pseudo_inv_default_rep_fitting_is_5(monkeypatch):
     def fake_fit_freq_pseudo_inv(values: np.ndarray, fit_params: dict) -> tuple:
         del values
         n_metabs = len(fit_params["metabs"])
@@ -780,8 +781,8 @@ def test_fit_single_spectrum_pseudo_inv_default_rep_fitting_is_11(monkeypatch):
         npoints=3,
     )
 
-    assert r2_freq.shape == (1, 11, 1, 3, 3)
-    assert r2_t2.shape == (1, 11, 1, 3, 3)
+    assert r2_freq.shape == (1, 5, 1, 3, 3)
+    assert r2_t2.shape == (1, 5, 1, 3, 3)
 
 
 def test_def_fit_params_initialises_all_runtime_defaults():

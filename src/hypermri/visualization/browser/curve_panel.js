@@ -283,8 +283,11 @@ function drawCurvePanel(v) {
       dragmode: view.time ? "select" : "zoom",
       selectdirection: "h",
       selections: [],
-      // A new window or curve scale replaces a zoom made with the mouse.
-      uirevision: `curve ${JSON.stringify(v.model.get("_curve_axes"))}`,
+      // A new window, curve scale or x axis (FID or spectrum, ppm or Hz)
+      // replaces a zoom made with the mouse; Plotly would otherwise keep the
+      // old range and direction, for example the reversed ppm axis on the
+      // FID.
+      uirevision: `curve ${JSON.stringify(v.model.get("_curve_axes"))} ${view.curve_label} ${view.curve_invert_x}`,
     },
     { displaylogo: false, responsive: true },
   );

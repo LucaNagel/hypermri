@@ -40,7 +40,7 @@ def test_default_layout_lists_every_group_once():
     assert (
         layout["tools"]
         == list(TOOLS)
-        == ["masks", "fit", "curve_fit", "ideal", "signal_decay"]
+        == ["masks", "fit", "curve_fit", "ideal", "kinetics", "signal_decay"]
     )
     # Everything else is in titled sections of the collapsible plot options.
     titles = [title for title, _ in layout["option_sections"]]
@@ -193,6 +193,107 @@ def test_tooltips_switch_also_hides_curve_and_time_hover_labels():
     # "none" keeps the click events; a hovertemplate would still show a label.
     assert 'trace.hoverinfo = "none";' in helper.group(1)
     assert "delete trace.hovertemplate;" in helper.group(1)
+
+
+def test_curve_axis_forgets_a_reversed_ppm_axis_on_the_fid():
+    # Plotly keeps the axis range and direction while uirevision stays the
+    # same; switching between spectrum (ppm, reversed) and FID (ms, t = 0 on
+    # the left) must change it.
+    script = browser_script()
+    curve = re.search(r"function drawCurvePanel\(v\) \{(.*?)\n\}", script, re.S)
+    revision = re.search(r"uirevision: `([^`]*)`", curve.group(1))
+    assert revision
+    assert "view.curve_label" in revision.group(1)
+    assert "view.curve_invert_x" in revision.group(1)
+
+
+def test_time_panel_draws_fitted_amplitudes_on_their_own_axis():
+    script = browser_script()
+    time = re.search(r"function drawTimePanel\(v\) \{(.*?)\n\}", script, re.S)
+    assert "fitAmplitudeTraces(v, row, column)" in time.group(1)
+    assert re.search(r"yaxis2:.*?side: \"right\"", time.group(1), re.S)
+    # The right axis is drawn only for traces on it.
+    assert 'amplitudes.some((trace) => trace.yaxis === "y2")' in time.group(1)
+    helper = re.search(
+        r"function fitAmplitudeTraces\(v, row, column\) \{(.*?)\n\}", script, re.S
+    )
+    # Only the lines of the voxel the panel shows.
+    assert "course.row !== row || course.column !== column" in helper.group(1)
+    assert '"change:_fit_time_course": onFitTimeCourse' in script
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    body = """
+    const fitLineColour = () => "black";
+    const v = { view: { time: { x: [0, 1] } }, fitTimeCourse: {
+      row: 0, column: 0, lines: [{ name: "pyruvate", y: [1, 2] }] } };
+    const amplitude = fitAmplitudeTraces(v, 0, 0)[0].yaxis;
+    v.fitTimeCourse.quantity = "peak height";
+    const peak = fitAmplitudeTraces(v, 0, 0)[0].yaxis;
+    v.fitTimeCourse.quantity = "amplitude";
+    v.fitTimeCourse.models = [{ name: "lactate model", index: 0, y: [null, 2] }];
+    const model = fitAmplitudeTraces(v, 0, 0)[1];
+    console.log(JSON.stringify([
+      amplitude, peak, fitAmplitudeTraces(v, 1, 0), model.yaxis, model.line.dash,
+    ]));
+    """
+    models = re.search(
+        r"function kineticsModelTraces\(course, time\) \{(.*?)\n\}", script, re.S
+    )
+    result = subprocess.run(
+        [node, "-e", helper.group(0) + models.group(0) + body],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    # FID amplitudes on the right axis; peak heights on the data's left axis.
+    # Kinetics model curves are solid lines on the amplitude axis.
+    assert json.loads(result.stdout) == ["y2", "y", [], "y2", None]
+
+
+def test_time_window_limits_the_time_axis_and_fits_both_y_axes():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = browser_script()
+
+    def function(name):
+        match = re.search(rf"function {name}\(.*?\n\}}\n", script, re.S)
+        return match.group(0)
+
+    functions = "".join(
+        function(name)
+        for name in ("finiteRange", "windowCurveRange", "timeWindow", "timeAxes")
+    )
+    body = """
+    const v = {
+      view: { time: { x: [0, 3, 6, 9, 12] } },
+      model: { get: () => ({ time_window: [3, 1] }) },
+    };
+    const traces = [
+      { x: [0, 3, 6, 9, 12], y: [100, 1, 2, 3, 100] },
+      { x: [0, 3, 6, 9, 12], y: [50, 4, 8, 6, 50], yaxis: "y2" },
+    ];
+    const shown = timeAxes(v, traces);
+    v.model.get = () => ({ time_window: null });
+    console.log(JSON.stringify([shown, timeAxes(v, traces)]));
+    """
+    result = subprocess.run(
+        [node, "-e", functions + body], capture_output=True, text=True, check=True
+    )
+    shown, full = json.loads(result.stdout)
+    # Repetitions 1 to 3 are the times 3 s to 9 s.
+    assert shown["xaxis"] == {"range": [3, 9], "autorange": False}
+    np.testing.assert_allclose(shown["yaxis"]["range"], [0.9, 3.1])
+    # Amplitudes start from zero.
+    np.testing.assert_allclose(shown["yaxis2"]["range"], [0.0, 8.2])
+    assert full == {
+        "xaxis": {"autorange": True},
+        "yaxis": {"autorange": True},
+        "yaxis2": {"autorange": True},
+    }
+    assert "timeWindowControls(v)" in script
+    assert "limit [${unit}]" in script
 
 
 def test_overlay_values_are_shown_in_the_map_label_and_clicks_reach_the_map():
@@ -561,15 +662,20 @@ def test_finish_roi_button_works_for_every_drawing_tool():
     assert "Enter: () => finishRoi(v)" in script
 
 
-def test_tool_tutorial_checkbox_shows_steps_for_masks_and_fit():
+def test_tool_tutorial_checkbox_shows_steps_for_masks_fit_and_kinetics():
     script = browser_script()
     tools = _function_body(script, "toolControls")
     assert "TOOL_TUTORIALS[chosen]" in tools
     assert 'labelled("Tutorial", box)' in tools
     assert 'classList.add("hm-csi-tutorial-toggle")' in tools
     assert "tutorial.hidden = !box.checked;" in tools
-    for tool in ("masks", "fit"):
+    for tool in ("masks", "fit", "kinetics"):
         assert re.search(rf"\n  {tool}: \[\n", script), tool
+    # The kinetics tutorial explains both models.
+    steps = script[script.index("\n  kinetics: [") :]
+    steps = steps[: steps.index("\n  ],")]
+    assert 'Model "measured pyruvate"' in steps
+    assert 'Model "two site"' in steps
     css = _viewer_css()
     assert "--hm-tutorial: #c2189b;" in css
     hidden = re.search(r"\.hm-csi-tutorial\[hidden\] \{(.*?)\}", css, re.S)
@@ -668,3 +774,101 @@ def test_curve_position_slider_is_not_built_for_spectra_or_single_entries():
     assert _run_curve_position_script(single, "") == {"built": False}
     image = {**spectrum, "curve_dim": None, "curve_is_spectrum": False}
     assert _run_curve_position_script(image, "") == {"built": False}
+
+
+def _run_button_row_script(function, call):
+    """Run one button-row builder of the viewer with a stand-in page."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    match = re.search(rf"function {function}\(.*?\n\}}", browser_script(), re.S)
+    assert match, function
+    stand_ins = """
+    const sent = [];
+    const element = (tag, cls = "", text = "") => ({
+      tag, text, style: { props: {}, setProperty(k, x) { this.props[k] = x; } },
+      attributes: {}, setAttribute(k, x) { this.attributes[k] = x; },
+      classList: {
+        names: [cls].filter(Boolean),
+        add(name) { this.names.push(name); },
+        toggle(name, on) { if (on) this.names.push(name); },
+      },
+      listeners: {}, addEventListener(type, f) { this.listeners[type] = f; },
+      append(...nodes) { this.children = [...(this.children ?? []), ...nodes]; },
+    });
+    const button = (text, title) => { const b = element("button", "hm-csi-button", text); b.title = title; return b; };
+    const fitLineColour = (row) => ["green", "orange", "purple"][row % 3];
+    const sendFit = (v, action, content) => sent.push({ action, ...content });
+    """
+    script = f"""{stand_ins}
+    {match.group(0)}
+    const result = {call};
+    const items = Array.isArray(result) ? result : result.children;
+    for (const item of items) item.listeners.click?.();
+    console.log(JSON.stringify({{ sent, items: items.map((item) => ({{
+      text: item.text, names: item.classList.names,
+      colour: item.style.props["--hm-metabolite"] ?? null, title: item.title ?? null,
+    }})) }}));
+    """
+    result = subprocess.run(
+        [node, "-e", script], capture_output=True, text=True, check=True, timeout=60
+    )
+    return json.loads(result.stdout)
+
+
+def test_overlay_metabolites_are_coloured_buttons_and_send_only_a_new_choice():
+    result = _run_button_row_script(
+        "metaboliteButtons",
+        'metaboliteButtons(["pyr", "lac", "ala"], "lac", '
+        "(name) => sent.push({ metabolite: name }))",
+    )
+    items = result["items"]
+    assert [item["text"] for item in items] == ["pyr", "lac", "ala"]
+    # The colours are those of the fit lines in the same order.
+    assert [item["colour"] for item in items] == ["green", "orange", "purple"]
+    assert ["hm-csi-metabolite-on" in item["names"] for item in items] == [
+        False,
+        True,
+        False,
+    ]
+    # Clicking the shown metabolite sends nothing.
+    assert result["sent"] == [{"metabolite": "pyr"}, {"metabolite": "ala"}]
+    overlay = _function_body(browser_script(), "overlayControls")
+    assert "select(options.metabolites" not in overlay
+    assert "metaboliteButtons(options.metabolites" in overlay
+
+
+def test_fit_history_buttons_show_an_earlier_fit_and_mark_the_shown_one():
+    history = [
+        {
+            "label": "1 lorentz · 2 lines",
+            "title": "Fit 1 (fit): pyr, lac",
+            "shown": False,
+        },
+        {"label": "2 voigt · 3 lines", "title": "Fit 2 (fit): a, b, c", "shown": True},
+    ]
+    result = _run_button_row_script(
+        "fitHistoryItems",
+        f"fitHistoryItems({{}}, {{ history: {json.dumps(history)} }})",
+    )
+    items = result["items"]
+    assert [item["text"] for item in items] == [run["label"] for run in history]
+    assert ["hm-csi-primary" in item["names"] for item in items] == [False, True]
+    assert items[0]["title"].startswith("Fit 1 (fit): pyr, lac.")
+    assert result["sent"] == [
+        {"action": "show_run", "index": 0},
+        {"action": "show_run", "index": 1},
+    ]
+    assert '["History", "run", fitHistoryItems(v, settings)]' in _function_body(
+        browser_script(), "fitControls"
+    )
+
+
+def test_kinetics_result_table_follows_the_selected_voxel():
+    script = browser_script()
+    controls = _function_body(script, "kineticsControls")
+    assert "v.kineticsResultHolder.append(kineticsResultTable(v));" in controls
+    table = _function_body(script, "kineticsResultTable")
+    assert 'v.model.get("_kinetics_table")' in table
+    assert "resultCell(kineticsValue(column), column.status)" in table
+    assert '"change:_kinetics_table": onKineticsTable' in script

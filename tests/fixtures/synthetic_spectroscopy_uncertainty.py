@@ -2,7 +2,9 @@
 
 256 complex samples at 0.4 ms: amplitudes 1.0/0.3, 0/920 Hz, T2 25/20 ms,
 quadrature sigma 0.05 a.u.; 2048-sample RF-off reference. Seed 20261002; 199
-bootstrap draws. Numerical assertions live in the associated unit tests. Calls
+bootstrap draws. The fit uses 11 refinement passes so that the search grid
+is fine enough for regular local intervals; the default of 5 reports them as
+grid-limited. Numerical assertions live in the associated unit tests. Calls
 shipped domain APIs; no acquired data, plotting, downloads or file writes.
 """
 
@@ -40,6 +42,7 @@ fit_params = {
     "initial_t2s_s": [0.02, 0.02],
     "metabs_freq_ranges": 20.0,
     "metabs_t2_ranges": 0.02,
+    "rep_fitting": 11,
 }
 fit = fit_spectrum(data, fit_params)
 residual = data - reconstruct_fitted_signal(fit, data)

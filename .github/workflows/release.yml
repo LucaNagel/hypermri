@@ -1,0 +1,64 @@
+---
+# Starts a release when a merge into main raises release_target in
+# .github/release-readiness.json. A tag created with GITHUB_TOKEN does not
+# start other workflows, so this workflow starts the PyPI workflow on the new
+# tag itself. The PyPI upload still waits for the approval of the pypi
+# environment.
+name: Tag release
+
+'on':
+  push:
+    branches:
+      - main
+    paths:
+      - .github/release-readiness.json
+  workflow_dispatch:
+
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag the release target and start publishing
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      # Create the tag.
+      contents: write
+      # Start publish.yml on the tag.
+      actions: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the release target
+        id: target
+        run: >-
+          python -c
+          "import json, os, re;
+          target = json.load(
+          open('.github/release-readiness.json', encoding='utf-8')
+          )['release_target'];
+          assert re.fullmatch(r'\d+\.\d+\.\d+', target), (
+          f'release_target must be X.Y.Z, got {target!r}'
+          );
+          print(f'Release target {target}');
+          open(
+          os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8'
+          ).write(f'tag=v{target}\n')"
+
+      - name: Create the tag and start the PyPI workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            echo "Tag $TAG already exists; nothing to release."
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+          echo "Created tag $TAG on $GITHUB_SHA."
+          gh workflow run publish.yml --ref "$TAG"
+          echo "Started publish.yml for $TAG."

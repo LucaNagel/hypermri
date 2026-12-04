@@ -752,8 +752,41 @@ stays in the view until it is saved (see below).
    view.tool = "ideal"    # names "pyruvate, lactate", Hz "0, 390", Run IDEAL
    view.ideal_result["fit_amps"].sel(metabolite="lactate")
 
-Each of the three tools has a row "Save" with a name field and "Save fit".
-It copies the last fit into ``saved_fits`` of the plotted object: the
+The tool "kinetics" fits the pyruvate-to-lactate conversion rate kPL to the
+fitted amplitudes of the tool "fit", with
+:func:`~hypermri.analysis.spectroscopy.fit_pyruvate_lactate_kinetics`. It is
+offered after a spectral fit over more than one repetition whose line names
+are recognised as pyruvate and lactate (for example ``pyr``, ``Pyruvate``,
+``lac``, ``Lactate``, ``Laktat``;
+:func:`~hypermri.analysis.spectroscopy.pyruvate_and_lactate_names`). The
+curves are the magnitudes of ``fit_amps`` along ``repetition_idx``. The
+inputs choose the two lines, the model ("measured pyruvate" or "two site",
+with "kLP" for the reverse rate), the flip angles in degrees (empty takes
+the flip angle of the scan), a fixed lactate T1 in s (empty fits it), the
+start time of the fit in s and the frame interval in s (empty takes the
+``time`` coordinate of the data). "measured pyruvate" takes the measured
+pyruvate curve as the input of lactate: it assumes no bolus shape, may start
+before the pyruvate maximum and fits kPL and the lactate T1. "two site"
+models both curves from the pyruvate maximum on and also fits the pyruvate
+T1 and, with "kLP", the reverse rate. The "Tutorial" box next to the tool
+menu lists these steps. The overlay ``kinetics`` then shows the
+kPL map in 1/s and holds the T1 maps, standard errors and fit diagnostics;
+a table above the inputs shows kPL, the T1 values with their standard
+errors, the start time and the number of fitted frames of the selected
+voxel (:func:`~hypermri.visualization.kinetics_tool.kinetics_table`);
+while the time panel shows the fitted FID amplitudes, it adds the model
+curves of the selected voxel as solid lines, with kPL in the legend. A new
+spectral fit makes the kinetics result stale; run the tool again.
+
+.. code-block:: python
+
+   view = plot_scan(scan)   # dynamic CSI or slice spectroscopy
+   view.tool = "fit"       # lines "pyruvate", "lactate", ...; Run fit
+   view.tool = "kinetics"  # check the flip angles, then Run kinetics
+   view.kinetics_result["k_pl_per_s"]  # 1/s
+
+Each of the three fitting tools "fit", "curve_fit" and "ideal" has a row
+"Save" with a name field and "Save fit". It copies the last fit into ``saved_fits`` of the plotted object: the
 attribute ``scan.saved_fits`` of a scan, or ``data.attrs["saved_fits"]`` of
 a plotted DataArray. Each entry is a
 :class:`~hypermri.visualization.saved_fits.SavedFit` with the kind of fit,
@@ -779,6 +812,9 @@ chooses ``"<kind>_<n>"``.
    :members:
 
 .. automodule:: hypermri.visualization.ideal_tool
+   :members:
+
+.. automodule:: hypermri.visualization.kinetics_tool
    :members:
 
 Signal decay in the browser view

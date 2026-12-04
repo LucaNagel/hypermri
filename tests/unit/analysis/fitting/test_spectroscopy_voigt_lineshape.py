@@ -4,7 +4,8 @@ Fixtures are synthetic single-voxel FIDs: 256 samples at 4 kHz with three
 separated lines (-300, 0 and 250 Hz; areas 10, 30 and 3) and complex white
 noise of sigma 0.02 per quadrature. Tolerances were set with margin from four
 noise seeds, whose largest deviations were 0.1 Hz for the Gaussian FWHM
-(grid resolution after 11 zoomed passes), 0.06 Hz for frequencies, 0.12 Hz
+(grid resolution after 11 zoomed passes; the recovery test sets these 11
+passes explicitly because the default of 7 leaves G up to 0.7 Hz too small), 0.06 Hz for frequencies, 0.12 Hz
 for Lorentz FWHM and 0.3 % for amplitude magnitudes.
 """
 
@@ -94,6 +95,15 @@ def test_lorentz_default_is_unchanged_by_explicit_lorentz():
     )
 
 
+def test_voigt_fits_default_to_more_refinement_passes():
+    """Voigt fits default to 7 passes, Lorentz fits to 5; explicit values win."""
+    data = synthetic_fid(14.0, [0.05, 0.04, 0.06])
+    assert voigt_params(data).attrs["rep_fitting"] == 5
+    assert voigt_params(data, lineshape="Voigt").attrs["rep_fitting"] == 7
+    explicit = voigt_params(data, lineshape="voigt", rep_fitting=3)
+    assert explicit.attrs["rep_fitting"] == 3
+
+
 @pytest.mark.parametrize(
     ("gauss_fwhm_hz", "t2s_s"),
     [(14.0, [0.05, 0.04, 0.06]), (25.0, [0.5, 0.5, 0.5])],
@@ -102,7 +112,9 @@ def test_lorentz_default_is_unchanged_by_explicit_lorentz():
 def test_voigt_recovers_shared_gaussian_width(gauss_fwhm_hz, t2s_s):
     """Recover G, frequencies, areas and Lorentz widths of Voigt lines."""
     data = synthetic_fid(gauss_fwhm_hz, t2s_s)
-    result = fit_data_pseudo_inv(data, voigt_params(data, lineshape="voigt"))
+    result = fit_data_pseudo_inv(
+        data, voigt_params(data, lineshape="voigt", rep_fitting=11)
+    )
     assert result.fit_gauss_fwhm_status.item(0) == "estimated"
     assert result.fit_gauss_fwhm_hz.attrs["unit"] == "Hz"
     np.testing.assert_allclose(result.fit_gauss_fwhm_hz.values, gauss_fwhm_hz, atol=0.5)
@@ -126,9 +138,10 @@ def test_voigt_recovers_shared_gaussian_width(gauss_fwhm_hz, t2s_s):
 def test_voigt_on_lorentz_lines_keeps_small_gaussian_width():
     """Pure Lorentz data give a small G and a residual at the noise level.
 
-    The reference is the RSS of the true Lorentz lines. With the default 11
-    passes neither lineshape converges exactly; over four seeds both fits
-    stayed within 1 % of that reference.
+    The reference is the RSS of the true Lorentz lines. Neither lineshape
+    converges exactly; with 11 passes both fits stayed within 1 % of that
+    reference over four seeds. The test runs with the default passes
+    (7 for Voigt, 5 for Lorentz) and still meets that margin.
     """
     t2s_s = np.array([0.02, 0.015, 0.03])
     data = synthetic_fid(0.0, t2s_s)

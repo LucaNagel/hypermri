@@ -14,9 +14,19 @@ import numpy as np
 import xarray as xr
 
 from hypermri._optional import _import_optional
-from hypermri.visualization.fit_tool import mask_fit_table, voxel_fit_table
+from hypermri.visualization.fit_tool import (
+    mask_fit_table,
+    voxel_amplitude_course,
+    voxel_fit_table,
+)
 from hypermri.visualization.ideal_tool import (
     ideal_maps,
+)
+from hypermri.visualization.kinetics_tool import (
+    TIME_DIM as KINETICS_TIME_DIM,
+)
+from hypermri.visualization.kinetics_tool import (
+    kinetics_model_courses,
 )
 from hypermri.visualization.metabolite_split import (
     METABOLITE_SPLIT_DIM,
@@ -46,6 +56,7 @@ from hypermri.visualization.scan_view.options import (  # noqa: E402
     CURVE_FIT_OVERLAY_NAME,
     FIT_OVERLAY_NAME,
     IDEAL_OVERLAY_NAME,
+    KINETICS_OVERLAY_NAME,
     SPECTRAL_DIM,
     _json_values,
 )
@@ -303,6 +314,7 @@ class _FitResults:
         # The overlay "fit" already shows the fit of this view or the stored one.
         fits.pop(CURVE_FIT_OVERLAY_NAME, None)
         fits.pop(IDEAL_OVERLAY_NAME, None)
+        fits.pop(KINETICS_OVERLAY_NAME, None)
         if isinstance(own, xr.Dataset) and FIT_OVERLAY_NAME not in fits:
             fits["fit_results"] = own
         return fits
@@ -315,12 +327,15 @@ class _FitResults:
         Datasets as overlays), so reconstruction, FFT, complex part and
         metabolite mode match it. Without fit results, or when the curve is
         not a spectrum, nothing is sent. The result is recomputed only when
-        the selected voxel changes, unless ``force``. The result table of
-        the fit tool and the mask statistics follow the selected voxel, too.
+        the selected voxel changes, unless ``force``. The result tables of
+        the fit and kinetics tools and the mask statistics follow the
+        selected voxel, too.
         """
         self._update_fit_table()
+        self._update_kinetics_table()
         self._update_curve_fit_table()
         self._update_mask_statistics()
+        self._update_fit_amplitude_course()
         if self._kspace_shown():
             self._fit_voxel = None
             self._fit_curves = {}
@@ -377,10 +392,7 @@ class _FitResults:
         selected position of the dimensions the masks do not cover. Empty
         without masks or without a fit.
         """
-        fit_results = self._fit[1] if self._fit is not None else None
-        if fit_results is None:
-            own = getattr(self._model.data_obj, "fit_results", None)
-            fit_results = own if isinstance(own, xr.Dataset) else None
+        fit_results = self._value_fit()
         if (
             fit_results is None
             or "fit_freqs" not in fit_results
@@ -391,6 +403,109 @@ class _FitResults:
         self._mask_statistics = mask_fit_table(
             fit_results, self._mask_store, self.state.spatial.slice_indices
         )
+
+    def _value_fit(self) -> xr.Dataset | None:
+        """Return the fit whose values the table, statistics and time panel show.
+
+        The fit of the fit tool, else ``scan.fit_results``; None without one.
+        """
+        if self._fit is not None and self._fit[1] is not None:
+            return self._fit[1]
+        own = getattr(self._model.data_obj, "fit_results", None)
+        return own if isinstance(own, xr.Dataset) else None
+
+    def _update_fit_amplitude_course(self) -> None:
+        """Send the fitted amplitudes of the selected voxel along the time axis.
+
+        The courses come from
+        :func:`~hypermri.visualization.fit_tool.voxel_amplitude_course` for
+        the time panel's dimension. The fit is the fit tool's, else the
+        first of the fit Datasets of the curve panel (:meth:`_fit_datasets`)
+        that runs along that dimension with as many entries as the data.
+        Empty without a time panel, without such a fit, or while fitted
+        curves are hidden. With the "cumulative sum" repetition processing
+        the amplitudes are summed over the same repetition range as the
+        spectra. ``state.spectral.fit_course_quantity`` chooses between the
+        FID amplitude and the peak height of each line in the spectrum
+        (:meth:`set_fit_course_quantity`).
+        """
+        time_dim = self._time_dim
+        spectral = self.state.spectral
+        cumulative_range = None
+        if spectral.cum_sum_repetitions and time_dim == "repetition_idx":
+            last = self._data.sizes[time_dim] - 1
+            end = last if spectral.rep_avg_end is None else spectral.rep_avg_end
+            cumulative_range = (int(spectral.rep_avg_start), int(min(end, last)))
+        quantity = spectral.fit_course_quantity
+        n_samples = spectral.npoints or self._data.sizes.get(SPECTRAL_DIM)
+        candidates = [self._fit[1]] if self._fit is not None else []
+        candidates += list(self._fit_datasets().values())
+        if time_dim is None or not self.state.spectral.show_fit:
+            candidates = []
+        n_time = self._data.sizes.get(time_dim, 0) if time_dim else 0
+        for fit_results in candidates:
+            if fit_results is None:
+                continue
+            courses = voxel_amplitude_course(
+                fit_results,
+                self.state.spatial.slice_indices,
+                time_dim,
+                cumulative_range=cumulative_range,
+                quantity=quantity,
+                n_samples=n_samples,
+            )
+            if courses and len(courses[0]["y"]) == n_time:
+                break
+        else:
+            self._fit_time_course = {}
+            return
+        selection = self._selection_from_state(n_curve=max(self._curve_x.size, 1))
+        self._fit_time_course = {
+            "row": selection["row"],
+            "column": selection["column"],
+            "lines": courses,
+            "quantity": quantity,
+            "models": self._kinetics_model_courses(
+                fit_results, courses, time_dim, cumulative_range, quantity
+            ),
+        }
+
+    def _kinetics_model_courses(
+        self,
+        fit_results: xr.Dataset,
+        courses: list[dict[str, Any]],
+        time_dim: str,
+        cumulative_range: tuple[int, int] | None,
+        quantity: str,
+    ) -> list[dict[str, Any]]:
+        """Return the kinetics model curves of the selected voxel.
+
+        The curves of :func:`~hypermri.visualization.kinetics_tool.kinetics_model_courses`
+        are fitted to the FID amplitudes of the fit tool's fit, so they are
+        only shown next to those amplitudes along the repetitions, without
+        the cumulative sum. Each curve carries ``index``, the position of
+        its line in ``courses``, so the browser draws it in that line's
+        colour. Empty otherwise.
+        """
+        kinetics = self._current_kinetics()
+        if (
+            kinetics is None
+            or kinetics[0] is not fit_results
+            or time_dim != KINETICS_TIME_DIM
+            or cumulative_range is not None
+            or quantity != "amplitude"
+        ):
+            return []
+        _, result, pyruvate, lactate = kinetics
+        names = [course["name"] for course in courses]
+        line_names = {"pyruvate": pyruvate, "lactate": lactate}
+        return [
+            {**model, "index": names.index(line_names[model["line"]])}
+            for model in kinetics_model_courses(
+                result, self.state.spatial.slice_indices
+            )
+            if line_names[model["line"]] in names
+        ]
 
     def _update_curve_fit_curves(self, *, force: bool = False) -> None:
         """Send the curve fit of the selected voxel to the curve panel."""

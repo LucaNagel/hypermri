@@ -70,6 +70,39 @@ listed in the function notes.
 .. automodule:: hypermri.analysis.spectroscopy.kinetics
    :members:
 
+Conversion rate k_PL
+~~~~~~~~~~~~~~~~~~~~
+
+``fit_pyruvate_lactate_kinetics`` fits a two-site exchange model to pyruvate
+and lactate signal curves, for example the magnitudes of the fitted peak
+amplitudes of a dynamic slice spectroscopy series::
+
+    from hypermri.analysis.spectroscopy import (
+        fit_pyruvate_lactate_kinetics,
+        fit_spectrum,
+    )
+
+    fit_results = fit_spectrum(nspect.data, fit_params)
+    amplitudes = abs(fit_results["fit_amps"]).squeeze()
+    kinetics = fit_pyruvate_lactate_kinetics(
+        amplitudes.sel(metabolite="Pyruvate"),
+        amplitudes.sel(metabolite="Lactate"),
+        pyruvate_flip_angle_deg=10.0,
+        lactate_flip_angle_deg=10.0,
+        frame_interval_s=2.0,
+        start_time_s=8.0,
+    )
+    print(float(kinetics["k_pl_per_s"]), float(kinetics["k_pl_std_per_s"]))
+
+Pass ``plot=True`` (or call ``plot_pyruvate_lactate_kinetics(kinetics)``) to
+check the fit: it draws the measured pyruvate and lactate curves with the
+fitted model curves and k_PL. ``k_PL`` and ``T1`` of lactate are strongly correlated; at low
+lactate signal fix ``t1_lactate_s``. A curve with more dimensions, such as a
+CSI series, gives one fit per voxel.
+
+.. automodule:: hypermri.analysis.spectroscopy.conversion_kinetics
+   :members:
+
 .. automodule:: hypermri.analysis.spectroscopy.single_voxel
    :members:
    :undoc-members:

@@ -1,4 +1,4 @@
-"""Python half of the analysis tools: fit, curve fit, signal decay and IDEAL.
+"""Python half of the analysis tools: fit, curve fit, signal decay, IDEAL, kinetics.
 
 Part of :class:`~hypermri.visualization.scan_view.ScanView`: the methods of
 ``_Tools`` use the traits and state that ``ScanView`` sets up, so the
@@ -34,11 +34,13 @@ from hypermri.visualization.fit_tool import (
     align_spectra,
     detect_peaks,
     edit_peak,
+    fit_run,
     fit_tool_settings,
     lines_from_fit,
     next_problem_voxel,
     refit_voxel,
     remove_peak,
+    restore_fit_run,
     run_fit,
     set_fit_option,
     store_fit_on_scan,
@@ -50,6 +52,17 @@ from hypermri.visualization.ideal_tool import (
     ideal_summary,
     run_ideal,
     set_ideal_option,
+)
+from hypermri.visualization.kinetics_tool import (
+    TIME_DIM as KINETICS_TIME_DIM,
+)
+from hypermri.visualization.kinetics_tool import (
+    kinetics_maps,
+    kinetics_settings,
+    kinetics_summary,
+    kinetics_table,
+    run_kinetics,
+    set_kinetics_option,
 )
 from hypermri.visualization.signal_decay_tool import (
     FILTER_OPTIONS,
@@ -71,6 +84,7 @@ from hypermri.visualization.scan_view.options import (  # noqa: E402
     CURVE_FIT_OVERLAY_NAME,
     FIT_OVERLAY_NAME,
     IDEAL_OVERLAY_NAME,
+    KINETICS_OVERLAY_NAME,
     SPECTRAL_DIM,
 )
 from hypermri.visualization.scan_view.secondary_slices import (  # noqa: E402
@@ -118,6 +132,14 @@ class _Tools:
             "aligned": self._before_alignment is not None,
             "earlier_fit": "" if self._earlier_fit is None else self._earlier_fit[0],
             "search_bands": self._search_bands(),
+            "history": [
+                {
+                    "label": run.label,
+                    "title": run.description,
+                    "shown": index == self._fit_run_shown,
+                }
+                for index, (run, _, _) in enumerate(self._fit_runs)
+            ],
         }
 
     def _search_bands(self) -> list[dict[str, list[float] | None]]:
@@ -166,6 +188,7 @@ class _Tools:
         self._earlier_fit = (name, fit_results)
         if fit_params is not None:
             self._fit = (fit_params, fit_results)
+            self._record_fit_run("stored fit", keep_settings=False)
         if FIT_OVERLAY_NAME not in self._overlays:
             overlays, _ = normalize_overlays(
                 {FIT_OVERLAY_NAME: fit_results},
@@ -232,6 +255,8 @@ class _Tools:
                 self.state.spatial.slice_indices,
                 (float(content["low_hz"]), float(content["high_hz"])),
             )
+        elif action == "show_run":
+            self._show_fit_run(int(content["index"]))
         elif action == "align":
             self._align_spectra()
         elif action == "undo_align":
@@ -254,6 +279,45 @@ class _Tools:
             earlier_fit=None if self._earlier_fit is None else self._earlier_fit[1],
         )
         self._show_fit(fit_params, fit_results)
+        self._record_fit_run("fit")
+
+    def _record_fit_run(self, kind: str, *, keep_settings: bool = True) -> None:
+        """Add the shown fit with the tool's table to the fit history.
+
+        The run remembers the data it belongs to and the alignment state,
+        so that showing it again also brings back aligned or acquired
+        spectra. It becomes the highlighted run.
+        """
+        fit_params, fit_results = self._shown_fit("Fit history")
+        run = fit_run(
+            self._fit_tool_state,
+            len(self._fit_runs) + 1,
+            kind,
+            fit_params,
+            fit_results,
+            keep_settings=keep_settings,
+        )
+        self._fit_runs.append((run, self._data, self._before_alignment))
+        self._fit_run_shown = len(self._fit_runs) - 1
+
+    def _show_fit_run(self, index: int) -> None:
+        """Show an earlier fit of the history with its table and settings.
+
+        The fit becomes the shown fit again (overlay, fitted spectra, start
+        values of the next fit and the fit stored on the scan), and the view
+        shows the spectra it was fitted to.
+        """
+        if not 0 <= index < len(self._fit_runs):
+            raise ValueError(
+                f"Fit history: there is no fit {index + 1}; "
+                f"the history has {len(self._fit_runs)}."
+            )
+        run, data, before_alignment = self._fit_runs[index]
+        restore_fit_run(self._fit_tool_state, run)
+        self._data = data
+        self._before_alignment = before_alignment
+        self._show_fit(run.fit_params, run.fit_results)
+        self._fit_run_shown = index
 
     def _shown_fit(self, step: str) -> tuple[xr.Dataset, xr.Dataset]:
         """Return the fit of the shown spectra, or fail naming ``step``."""
@@ -273,6 +337,7 @@ class _Tools:
             scan=self._scan,
         )
         self._show_fit(fit_params, updated)
+        self._record_fit_run("refit voxel")
 
     def _select_next_problem_voxel(self) -> None:
         """Select the next voxel in the order of fit problems.
@@ -329,8 +394,11 @@ class _Tools:
         """Keep a fit of the shown data, store it on the scan and show it.
 
         The fit also becomes the source of start values for the next fit.
+        No run of the fit history is highlighted until the caller records or
+        restores one.
         """
         self._fit = (fit_params, fit_results)
+        self._fit_run_shown = None
         self._earlier_fit = ("last fit", fit_results)
         if self._scan is not None:
             store_fit_on_scan(self._scan, fit_params, fit_results, self._data)
@@ -618,3 +686,100 @@ class _Tools:
         self._ideal_state.message = ideal_summary(result)
         maps = ideal_maps(result)
         self._show_result_maps(IDEAL_OVERLAY_NAME, maps, next(iter(maps.data_vars)))
+
+    # ── kinetics tool ──────────────────────────────────────────────────
+
+    @property
+    def kinetics_result(self) -> xr.Dataset | None:
+        """Result of the last run of the kinetics tool, or None.
+
+        Returns
+        -------
+        xarray.Dataset or None
+            The result of
+            :func:`~hypermri.analysis.spectroscopy.fit_pyruvate_lactate_kinetics`
+            for the current fit of the fit tool: ``k_pl_per_s`` and the
+            other rates and T1 values per voxel, the model curves and the
+            fit status. None before a run or after a new spectral fit. The
+            overlay ``"kinetics"`` shows its maps
+            (:func:`~hypermri.visualization.kinetics_tool.kinetics_maps`).
+        """
+        return None if self._current_kinetics() is None else self._kinetics[1]
+
+    def _current_kinetics(self) -> tuple[xr.Dataset, xr.Dataset, str, str] | None:
+        """Return the kinetics run that belongs to the current spectral fit."""
+        if self._kinetics is None or self._fit is None:
+            return None
+        return self._kinetics if self._kinetics[0] is self._fit[1] else None
+
+    def _scan_flip_angle_deg(self) -> float | None:
+        """Return the excitation flip angle of the plotted scan, or None."""
+        try:
+            angle = float(getattr(self._scan, "flipangle_deg", None))
+        except (TypeError, ValueError, AttributeError, KeyError):
+            return None
+        return angle if np.isfinite(angle) else None
+
+    def _frame_times(self) -> xr.DataArray | None:
+        """Return the ``time`` coordinate of the data along the repetitions."""
+        time = self._data.coords.get("time")
+        if time is None or time.dims != (KINETICS_TIME_DIM,):
+            return None
+        return time
+
+    def _send_kinetics_tool(self) -> None:
+        """Send the settings of the kinetics tool to the browser."""
+        fit_results = None if self._fit is None else self._fit[1]
+        axis_has_time = self._frame_times() is not None or (
+            fit_results is not None
+            and "time" in fit_results.get("fit_amps", xr.DataArray()).coords
+        )
+        self._kinetics_tool = {
+            **kinetics_settings(
+                self._kinetics_state,
+                fit_results,
+                scan_flip_angle_deg=self._scan_flip_angle_deg(),
+                axis_has_time=axis_has_time,
+            ),
+            "fitted": self._current_kinetics() is not None,
+        }
+
+    def _apply_browser_kinetics_action(self, content: dict[str, Any]) -> None:
+        """Dispatch one kinetics message from the browser."""
+        action = content.get("action")
+        if action == "option":
+            set_kinetics_option(
+                self._kinetics_state, str(content.get("name")), content.get("value")
+            )
+        elif action == "run":
+            self._run_kinetics()
+        else:
+            raise ValueError(f"ScanView: unknown kinetics action {action!r}.")
+
+    def _run_kinetics(self) -> None:
+        """Fit kPL in every voxel of the spectral fit and show the kPL map."""
+        if self._fit is None:
+            raise ValueError("Kinetics: fit the spectra with the fit tool first.")
+        fit_results = self._fit[1]
+        result, pyruvate, lactate = run_kinetics(
+            fit_results,
+            self._kinetics_state,
+            scan_flip_angle_deg=self._scan_flip_angle_deg(),
+            frame_times=self._frame_times(),
+        )
+        self._kinetics = (fit_results, result, pyruvate, lactate)
+        self._kinetics_state.message = kinetics_summary(result)
+        self._show_result_maps(
+            KINETICS_OVERLAY_NAME, kinetics_maps(result), "k_pl_per_s"
+        )
+        self._update_kinetics_table()
+        self._update_fit_amplitude_course()
+
+    def _update_kinetics_table(self) -> None:
+        """Send the kinetics results of the selected voxel to the browser."""
+        kinetics = self._current_kinetics()
+        self._kinetics_table = (
+            {}
+            if kinetics is None
+            else kinetics_table(kinetics[1], self.state.spatial.slice_indices)
+        )

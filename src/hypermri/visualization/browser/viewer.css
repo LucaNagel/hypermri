@@ -252,6 +252,26 @@
   cursor: pointer;
 }
 
+/* Metabolites of the overlay as buttons in their line colour
+   (metaboliteButtons in controls_overlay.js); the shown one is filled. */
+.hm-csi-metabolites {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.hm-csi-button.hm-csi-metabolite {
+  padding: 1px 8px;
+  border-color: var(--hm-metabolite);
+  color: var(--hm-metabolite);
+  font-weight: 600;
+}
+
+.hm-csi-button.hm-csi-metabolite.hm-csi-metabolite-on {
+  background: var(--hm-metabolite);
+  color: white;
+}
+
 /* Two choices as one split button (toggle in helpers.js). */
 .hm-csi-toggle {
   display: inline-flex;
@@ -582,7 +602,8 @@
 
 .hm-csi-fit-status-estimated { background: rgba(44, 160, 44, 0.22); }
 .hm-csi-fit-status-at_lower_bound { background: rgba(255, 127, 14, 0.32); }
-.hm-csi-fit-status-at_upper_bound { background: rgba(214, 39, 40, 0.3); }
+.hm-csi-fit-status-at_upper_bound,
+.hm-csi-kinetics-failed { background: rgba(214, 39, 40, 0.3); }
 .hm-csi-fit-status-fixed,
 .hm-csi-fit-status-not_fitted,
 .hm-csi-fit-status-neighbour_median { background: rgba(127, 127, 127, 0.18); }

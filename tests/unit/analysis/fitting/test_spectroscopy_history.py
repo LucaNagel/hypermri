@@ -206,6 +206,50 @@ def test_single_spectrum_joblib_keeps_scalar_diagnostics():
     xr.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-12)
 
 
+def test_default_fits_several_spectra_in_parallel(monkeypatch):
+    """The default n_jobs=-1 uses joblib and agrees with the serial fit."""
+    data, params, _ = problem(history=False)
+    data = data.expand_dims(voxel=3).copy(deep=True)
+    data[1] *= 1.5
+    params = spectroscopy.def_fit_params(data, dict(params.attrs))
+    serial = spectroscopy.fit_data_pseudo_inv(data, params, n_jobs=1)
+    joblib_fit = spectroscopy._fit_data_pseudo_inv_with_joblib
+    calls = []
+
+    def recording(*args, **kwargs):
+        calls.append(kwargs["n_jobs"])
+        return joblib_fit(*args, **kwargs)
+
+    monkeypatch.setattr(spectroscopy, "_fit_data_pseudo_inv_with_joblib", recording)
+    result = spectroscopy.fit_data_pseudo_inv(data, params)
+    assert calls == [-1]
+    # Same solver on the same spectra in other processes: equal to rounding.
+    xr.testing.assert_allclose(result, serial, rtol=1e-10, atol=1e-12)
+
+
+def test_default_fits_a_single_spectrum_in_this_process(monkeypatch):
+    """One spectrum does not start worker processes."""
+    data, params, _ = problem(history=False)
+
+    def unexpected_joblib(*args, **kwargs):
+        pytest.fail("A single spectrum must not start a joblib pool.")
+
+    monkeypatch.setattr(
+        spectroscopy, "_fit_data_pseudo_inv_with_joblib", unexpected_joblib
+    )
+    result = spectroscopy.fit_data_pseudo_inv(data, params)
+    assert result.fit_status.item() == "success"
+
+
+def test_default_n_jobs_does_not_warn_for_dask_input(recwarn):
+    pytest.importorskip("dask.array")
+    data, params, _ = problem(history=False)
+    data = data.expand_dims(voxel=2).copy(deep=True)
+    params = spectroscopy.def_fit_params(data, dict(params.attrs))
+    spectroscopy.fit_data_pseudo_inv(data.chunk({"voxel": 1}), params)
+    assert not [w for w in recwarn if "Joblib options" in str(w.message)]
+
+
 @pytest.mark.parametrize("kind", ["linalg", "nonfinite", "verification"])
 def test_numerical_failure_does_not_abort_neighbor(kind, monkeypatch):
     data, params, _ = problem()
@@ -233,7 +277,8 @@ def test_numerical_failure_does_not_abort_neighbor(kind, monkeypatch):
         return objective, amps
 
     monkeypatch.setattr(model, "_score_fit_parameters", score)
-    result = spectroscopy.fit_data_pseudo_inv(data, params)
+    # The patched scorer only exists in this process, so fit serially.
+    result = spectroscopy.fit_data_pseudo_inv(data, params, n_jobs=1)
     assert result.fit_status.values.tolist() == ["success", "fit_failed"]
     assert (
         result.fit_failure_reason.sel(voxel="bad").item()

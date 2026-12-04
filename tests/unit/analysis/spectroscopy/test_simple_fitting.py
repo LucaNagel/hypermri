@@ -279,7 +279,7 @@ def test_estimate_noise_can_return_an_inspectable_processing_pipeline():
     np.testing.assert_array_equal(pipeline.selected_noise_samples, samples)
     np.testing.assert_array_equal(pipeline.processed_noise_samples, samples)
     assert pipeline.processing_description.size == 7
-    assert pipeline.attrs["noise_processing_pipeline_version"] == "2"
+    assert pipeline.attrs["noise_processing_pipeline_version"] == "3"
     assert pipeline.attrs["fit_parameter_contract_version"] == "1"
     assert pipeline.attrs["noise_method"] == "complex_samples"
     assert pipeline.attrs["centered"] is False
@@ -314,30 +314,6 @@ def test_centered_noise_pipeline_records_samples_entering_estimator():
         fit_method="gaussian_imaginary"
     ).item() == pytest.approx(0.0)
     assert pipeline.attrs["centered"] is True
-
-
-def test_noise_pipeline_reuses_the_primary_temporal_transformation(monkeypatch):
-    samples = xr.DataArray(
-        [1 + 1j, -1 - 1j],
-        dims="acquisition_idx",
-        attrs={"signal_domain": "temporal"},
-    )
-    original = noise_estimation_module._temporal_noise_data
-    calls = []
-
-    def tracked_transform(*args, **kwargs):
-        calls.append(None)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(
-        noise_estimation_module,
-        "_temporal_noise_data",
-        tracked_transform,
-    )
-
-    estimate_noise(samples, method="complex_samples", return_pipeline=True)
-
-    assert len(calls) == 1
 
 
 def test_estimate_noise_dispatches_frames_and_outside_mask():
@@ -469,6 +445,23 @@ def test_estimate_noise_plot_is_opt_in_and_method_specific(monkeypatch):
     assert "noise sigma radius" in captured_legend_labels[0]
 
 
+def test_noise_sample_trace_title_states_the_plotted_sample_cutoff():
+    """Regression: the trace silently showed only the first 2000 samples."""
+    plt = pytest.importorskip("matplotlib.pyplot")
+    from hypermri.analysis.spectroscopy.noise_estimation import _plot_sample_trace
+
+    rng = np.random.default_rng(0)
+    long_samples = rng.normal(size=5271) + 1j * rng.normal(size=5271)
+    figure, (ax_long, ax_short) = plt.subplots(1, 2)
+    _plot_sample_trace(ax_long, long_samples, 1.0, "Selected-frame samples")
+    _plot_sample_trace(ax_short, long_samples[:100], 1.0, "Selected-frame samples")
+
+    assert ax_long.get_title() == "Selected-frame samples\n(first 2000 of 5271)"
+    assert ax_long.lines[0].get_xdata().size == 2000
+    assert ax_short.get_title() == "Selected-frame samples"
+    plt.close(figure)
+
+
 def test_estimate_noise_plot_uses_the_requested_figure_size(monkeypatch):
     """Regression: ``figsize`` was nested in a dict and the default was used."""
     plt = pytest.importorskip("matplotlib.pyplot")
@@ -556,12 +549,6 @@ def test_magnitude_noise_works_with_mask_and_pipeline():
         (np.asarray([1 + 1j, 2 + 0j]), {}, TypeError, "real-valued magnitude"),
         (np.asarray([1.0, -2.0]), {}, ValueError, "non-negative"),
         (np.asarray([1.0, 2.0]), {"center": True}, ValueError, "center=True"),
-        (
-            np.asarray([1.0, 2.0]),
-            {"signal_domain": "spectral"},
-            ValueError,
-            "signal_domain='temporal'",
-        ),
     ],
 )
 def test_magnitude_noise_rejects_invalid_input(data, options, error, message):

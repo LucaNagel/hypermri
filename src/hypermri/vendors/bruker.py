@@ -20,7 +20,9 @@ the upstream attribution and licence.
 import os
 import re
 import time
+import xml.etree.ElementTree as ElementTree
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, ClassVar, Dict, Optional
 
@@ -64,6 +66,79 @@ def debug_log_brukerexp(message="", file_name=DEBUG_FILE, write_to_file=DEBUG_LO
 logger = init_default_logger(
     __name__, fstring="[%(levelname)s] %(name)s.%(funcName)s(): %(message)s "
 )
+
+
+SCAN_PROGRAM_FILE = "ScanProgram.scanProgram"
+
+
+@lru_cache(maxsize=16)
+def _scan_program_names(path: Path, modified_ns: int, size: int) -> dict[int, str]:
+    """Parse the scan names of one ``ScanProgram.scanProgram`` file.
+
+    ``modified_ns`` and ``size`` only key the cache, so that the file of a
+    study is parsed once while all its scans are loaded and again after it
+    changes.
+    """
+    names: dict[int, str] = {}
+    for _, element in ElementTree.iterparse(path):
+        if element.tag != "de.bruker.mri.entities.scanprogram.ScanInstructionEntity":
+            continue
+        expno = element.findtext("expno")
+        name = element.findtext("displayName")
+        if expno is not None and expno.strip().isdigit() and name:
+            names[int(expno)] = name.strip()
+        element.clear()
+    return names
+
+
+def scan_program_name(scan_dir: str | Path) -> str | None:
+    """Return the scan name shown in the ParaVision scan list.
+
+    A scan renamed in the ParaVision examination card keeps its original
+    name in ``acqp`` (``ACQ_scan_name``); only the study's
+    ``ScanProgram.scanProgram`` file, next to the scan folders, holds the
+    new name.
+
+    Parameters
+    ----------
+    scan_dir : str or pathlib.Path
+        Scan folder ``<study>/<expno>``; its name must be the experiment
+        number.
+
+    Returns
+    -------
+    str or None
+        Name of the scan in the scan program, for example
+        ``"NSPECT PHIP 1 (E18)"``. None if the folder name is not a number,
+        the study has no ``ScanProgram.scanProgram`` (for example a scan
+        copied out of its study, or older ParaVision versions), the file
+        cannot be parsed (logged as a warning), or it lists no name for
+        this experiment number.
+
+    Notes
+    -----
+    The parsed names are cached per file, keyed by its modification time
+    and size.
+    """
+    scan_dir = Path(scan_dir)
+    if not scan_dir.name.isdigit():
+        return None
+    program = scan_dir.parent / SCAN_PROGRAM_FILE
+    try:
+        status = program.stat()
+    except OSError:
+        return None
+    try:
+        names = _scan_program_names(program, status.st_mtime_ns, status.st_size)
+    except ElementTree.ParseError as error:
+        logger.warning(
+            "%s cannot be parsed (%s); scan names are taken from ACQ_scan_name "
+            "in acqp, which does not show renames made in ParaVision.",
+            program,
+            error,
+        )
+        return None
+    return names.get(int(scan_dir.name))
 
 
 def _has_samples(data) -> bool:
@@ -1633,8 +1708,26 @@ class BrukerHandler(VendorHandler, StandardizedMRIMixin):
 
         return seq2d_data
 
+    @property
+    def scan_name(self) -> str:
+        """Return the name of the scan as shown in the ParaVision scan list.
+
+        The name comes from the study's ``ScanProgram.scanProgram``, which
+        holds renames made in ParaVision, and otherwise from
+        ``ACQ_scan_name`` in ``acqp`` without its enclosing ``<>``.
+
+        Returns
+        -------
+        str
+            Scan name, for example ``"NSPECT PHIP 1 (E18)"``.
+        """
+        name = scan_program_name(self.path)
+        if name is not None:
+            return name
+        return str(self.acqp["ACQ_scan_name"])[1:-1]
+
     def __str__(self):
-        return f"{self.acqp['ACQ_scan_name'][1:-1]}"  # drop encasing arrows <>
+        return self.scan_name
 
     def __gt__(self, other):
         """This makes it easy to sort multiple experiments by their timestamp."""

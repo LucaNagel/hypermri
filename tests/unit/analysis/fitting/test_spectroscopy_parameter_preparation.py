@@ -177,7 +177,7 @@ def test_frequency_bounds_follow_start_and_range(fid_data):
         derived = fid_pseudo_inv._derive_frequency_bounds(stale, operation="op")
     xr.testing.assert_identical(stale, before)
     bounds = derived[["freq_range_lower_bound_hz", "freq_range_upper_bound_hz"]]
-    assert bounds.sel(voxel=20, metabolite="b").to_array().values.tolist() == [
+    assert bounds.sel(voxel=20, metabolite="b").to_dataarray().values.tolist() == [
         -3.0,
         17.0,
     ]

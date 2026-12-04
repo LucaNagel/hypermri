@@ -102,7 +102,7 @@ _NAMESPACE_CONTRACTS = [
     (
         "hypermri.analysis.spectroscopy",
         (
-            "ACQUISITION_NOISE_MODEL ACQUISITION_TAIL_NOISE_SOURCE "
+            "ACQUISITION_NOISE_MODEL ACQUISITION_TAIL_NOISE_SOURCE KINETIC_MODELS "
             "AUC_RATIO_METHODS AcquisitionTailNoise DETECTION_BASES FIT_TRACE_VERSION LOG_MODES METABOLITE_CS_PPM "
             "PEAK_QUALITY_VERSION QUALITY_CLASSES QUALITY_FLAGS QUALITY_STATUSES "
             "PULSE_ACQUIRE_DEAD_TIME_SEQUENCES "
@@ -123,6 +123,9 @@ _NAMESPACE_CONTRACTS = [
             "estimate_fit_local_uncertainty estimate_fit_uncertainty "
             "estimate_noise evaluate_spectroscopy_fit_quality "
             "fid_basefunc fid_model find_npeaks find_npeaks_nd fit_data_pseudo_inv "
+            "fit_pyruvate_lactate_kinetics plot_pyruvate_lactate_kinetics "
+            "pyruvate_and_lactate_names "
+            "simulate_pyruvate_lactate_signals "
             "fit_spectrum fit_spectrum_trace freq_hz_to_ppm freq_ppm_to_hz freq_to_index generate_fid "
             "get_bw_from_freq_axis get_freq_axis get_metab_cs_ppm "
             "init_default_logger initialise_fit_params_from_results "

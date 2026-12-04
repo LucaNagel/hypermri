@@ -22,6 +22,7 @@ from hypermri.utils.coordinates.grids import assign_xyz_coordinates, has_xyz_coo
 from hypermri.visualization.geometry import display_voxel_centres
 from hypermri.visualization.render_data import PlotDataModel, apply_display_defaults
 from hypermri.visualization.state import PlotState
+from hypermri.visualization.view_dimensions import view_plane_choices
 
 _SPATIAL_DIMS = ("read_idx", "phase_idx", "slice_idx")
 
@@ -328,6 +329,53 @@ class OutlineSource:
     def render(self) -> AnatomyOutline:
         """Return the current anatomy plane and outline (see :func:`anatomy_outline`)."""
         return anatomy_outline(self.anatomy, self.data, self.state, self.volume)
+
+    def plane_choices(self) -> list[str]:
+        """Return the through-plane dimensions the anatomy can be cut along.
+
+        Returns
+        -------
+        list of str
+            As :func:`~hypermri.visualization.view_dimensions.view_plane_choices`
+            of the anatomy: ``slice_idx``, ``read_idx``, ``phase_idx`` for a
+            three-dimensional anatomy, empty for a single plane.
+        """
+        return view_plane_choices(self.data)
+
+    def set_plane(self, slicing_dim: str) -> None:
+        """Cut the anatomy perpendicular to another dimension.
+
+        The new plane starts at the slice nearest the centre of the excited
+        volume, as the first plane does.
+
+        Parameters
+        ----------
+        slicing_dim : str
+            Through-plane dimension, one of :meth:`plane_choices`.
+
+        Returns
+        -------
+        None
+            ``state.spatial.slicing_dim`` and the slice index along it are
+            changed in place.
+
+        Raises
+        ------
+        ValueError
+            If ``slicing_dim`` is not one of :meth:`plane_choices`.
+        """
+        choices = self.plane_choices()
+        if slicing_dim not in choices:
+            raise ValueError(
+                f"ScanView.set_view_plane: slicing_dim must be one of {choices} "
+                f"for the anatomy with dimensions {list(self.data.dims)}; got "
+                f"{slicing_dim!r}."
+            )
+        spatial = self.state.spatial
+        spatial.slicing_dim = slicing_dim
+        spatial.slice_indices[slicing_dim] = nearest_slice(
+            self.data, slicing_dim, self.volume
+        )
 
 
 def outline_source(anatomy: Any, volume: ExcitedVolume) -> OutlineSource:

@@ -30,6 +30,7 @@ _import_optional("cmap")
 from hypermri.visualization.scan_view.options import (  # noqa: E402
     SPECTRAL_DIM,
     _as_float,
+    _checked_time_window,
 )
 
 
@@ -152,6 +153,78 @@ class _TimeCourse:
         """Return the dimension of the time course panel, or None without it."""
         return self._time_dim
 
+    def set_time_course_window(self, window: tuple[int, int] | None) -> None:
+        """Show only some entries of the time course panel ("limit [reps]").
+
+        Limits the x axis of the time course panel to a range of entries
+        along :attr:`time_course_dim`, normally repetitions, and fits the y
+        axes to the curves inside it. The data and the cumulative sum are
+        not changed. The window stays when another voxel is selected and is
+        stored as ``state.spectral.time_course_window``; only the time
+        course panel is redrawn.
+
+        Parameters
+        ----------
+        window : tuple of two int or None
+            First and last shown index along :attr:`time_course_dim`,
+            zero-based and inclusive, in either order. None shows all
+            entries again.
+
+        Raises
+        ------
+        ValueError
+            If no time course panel is shown, or the limits are not two
+            different whole numbers within the dimension.
+
+        Examples
+        --------
+        >>> view.set_time_course_window((0, 30))  # repetitions 0 to 30  # doctest: +SKIP
+        >>> view.set_time_course_window(None)  # all repetitions  # doctest: +SKIP
+        """
+        operation = "ScanView.set_time_course_window"
+        self._require_time_course(operation)
+        checked = _checked_time_window(window, operation)
+        last = self._data.sizes[self._time_dim] - 1
+        if checked is not None and checked[1] > last:
+            raise ValueError(
+                f"{operation}: the window must lie within 0 and {last} along "
+                f"{self._time_dim}; got {tuple(window)}."
+            )
+        self._curve_axes = {
+            **self._curve_axes_settings(),
+            "time_window": None if checked is None else list(checked),
+        }
+
+    def set_fit_course_quantity(self, quantity: str) -> None:
+        """Choose what the time course panel shows for the fitted lines.
+
+        The fitted lines of a spectroscopic fit are drawn on the right axis
+        of the time course panel. ``fit_amps`` is the amplitude of a line in
+        the FID; its height in the spectrum, which the left axis shows for
+        the data, also grows with T2*. ``"peak height"`` scales every
+        amplitude to that height, see
+        :func:`~hypermri.visualization.fit_tool.voxel_amplitude_course`.
+        Stored as ``state.spectral.fit_course_quantity``; the choice stays
+        when another voxel is selected.
+
+        Parameters
+        ----------
+        quantity : {"amplitude", "peak height"}
+            ``"amplitude"`` shows ``|fit_amps|``, ``"peak height"`` the
+            height of each line in the magnitude spectrum (a.u. of the
+            shown spectrum).
+
+        Raises
+        ------
+        ValueError
+            If ``quantity`` is not one of the two choices.
+
+        Examples
+        --------
+        >>> view.set_fit_course_quantity("peak height")  # doctest: +SKIP
+        """
+        self._curve_axes = {**self._curve_axes_settings(), "fit_course": quantity}
+
     def _require_time_course(self, operation: str) -> None:
         """Fail when no time course panel is shown."""
         if self._time_dim is None:
@@ -184,22 +257,34 @@ class _TimeCourse:
         return (choices[0] if choices else None), choices
 
     def _time_view(self, choices: list[str]) -> dict[str, Any] | None:
-        """Describe the time axis for the browser, or None without time course."""
+        """Describe the time axis for the browser, or None without time course.
+
+        The x values are the acquisition times of the ``time`` coordinate
+        when it runs along the time course dimension (for example the
+        repetition times in seconds), else the dimension's own numeric
+        coordinate, else the indices. Clicks in the panel still select an
+        index along the dimension.
+        """
         dim = self._time_dim
         if dim is None:
             return None
-        coord = self._data.coords.get(dim)
-        if (
-            coord is not None
-            and coord.dims == (dim,)
-            and np.issubdtype(coord.dtype, np.number)
-        ):
-            x = np.asarray(coord.values, dtype=float)
-            units = coord.attrs.get("units")
-            label = f"{dim} [{units}]" if units else dim
-        else:
+        x, label = None, dim
+        for name in ("time", dim):
+            coord = self._data.coords.get(name)
+            if (
+                coord is None
+                or coord.dims != (dim,)
+                or not np.issubdtype(coord.dtype, np.number)
+            ):
+                continue
+            values = np.asarray(coord.values, dtype=float)
+            if not np.all(np.isfinite(values)):
+                continue
+            units = coord.attrs.get("units", coord.attrs.get("unit"))
+            x, label = values, (f"{name} [{units}]" if units else name)
+            break
+        if x is None:
             x = np.arange(self._data.sizes[dim], dtype=float)
-            label = dim
         return {
             "dim": dim,
             "x": x.tolist(),
@@ -225,7 +310,9 @@ class _TimeCourse:
             self._time_mask = None
             self._time_block = b""
             self._time_course = {}
+            self._fit_time_course = {}
             return
+        self._update_fit_amplitude_course()
         first, last, follows_point = self._time_range()
         means = curve_range_mean(self._time_curves, first, last)
         if self._time_mask not in self._mask_store:

@@ -454,12 +454,15 @@ class _Display:
         else:
             scale = "plane" if self._plane_curve_scale else "auto"
         window = spectral.display_range
+        time_window = spectral.time_course_window
         return {
             "scale": scale,
             "window": None if window is None else [float(x) for x in window],
             "window_unit": spectral.display_range_unit,
             "fit": bool(spectral.show_fit),
             "residual": bool(spectral.show_fit_residual),
+            "time_window": None if time_window is None else list(time_window),
+            "fit_course": spectral.fit_course_quantity,
         }
 
     def show_fit_curves(
@@ -472,12 +475,15 @@ class _Display:
         residual is the shown signal minus the summed fit, drawn below the
         curves with a dashed zero line, as in ``plot``; it is not drawn for
         the phase. The choices are ``state.spectral.show_fit`` and
-        ``state.spectral.show_fit_residual``; only the curve panel changes.
+        ``state.spectral.show_fit_residual``. Only the curve panel and the
+        fitted amplitudes of the time panel change.
 
         Parameters
         ----------
         fit : bool or None, optional
-            Draw the fitted spectrum; None keeps the current choice.
+            Draw the fitted spectrum and, with a fit along the time axis,
+            the fitted amplitudes in the time panel; None keeps the current
+            choice.
         residual : bool or None, optional
             Draw the residual (only together with the fitted spectrum); None
             keeps the current choice.

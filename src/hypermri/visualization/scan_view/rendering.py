@@ -70,7 +70,7 @@ class _Rendering:
             "rotation": int(self.state.spatial.rotation),
             "processing": self._processing_settings(),
         }
-        if len(view_plane_choices(self._data)) > 1:
+        if len(self._view_plane_choices()) > 1:
             controls["view_plane"] = self._view_plane()
         if self._variable is not None:
             controls["variable"] = self._variable
@@ -183,6 +183,7 @@ class _Rendering:
         self._curve_dim = self._shown_curve_dim()
         self._send_curve_fit_tool()
         self._send_ideal_tool()
+        self._send_kinetics_tool()
         self._send_signal_decay_tool()
         time_dim, time_choices = self._chosen_time_dim()
         image_only = self._curve_dim is None
@@ -295,8 +296,7 @@ class _Rendering:
             "row_dim": row_dim,
             "column_dim": column_dim,
             "view_plane_options": [
-                [get_spatial_dim_label(dim), dim]
-                for dim in view_plane_choices(self._data)
+                [get_spatial_dim_label(dim), dim] for dim in self._view_plane_choices()
             ],
             "row_indices": self._block_indices[row_dim].tolist(),
             "column_indices": self._block_indices[column_dim].tolist(),
