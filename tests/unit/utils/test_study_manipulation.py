@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import numpy as np
@@ -95,7 +96,9 @@ def test_stacking_skips_missing_indices_and_reports_them():
     assert stacked.sizes["run_idx"] == 3
     assert stacked.attrs["scan_indices"] == [8, 11, 13]
     assert list(stacked.attrs["skipped_scan_indices"]) == [9, 10, 12]
-    assert stacked.attrs["varying_parameters"] == {"flip_angle_deg": [10.0, 20.0, 10.0]}
+    assert stacked.attrs["varying_parameters"] == {
+        "flip_angle_deg": {8: 10.0, 11: 20.0, 13: 10.0}
+    }
     np.testing.assert_array_equal(stacked.isel(read_idx=0, phase_idx=0), [8, 11, 13])
 
 
@@ -116,11 +119,87 @@ def test_stacking_fails_when_no_requested_index_exists():
         stack_scans_from_study(study, [5, 6])
 
 
-def test_find_varying_parameters_compares_arrays_and_missing_keys():
-    scans = [
-        SimpleNamespace(params={"te_ms": np.array([1.0, np.nan]), "a": 1, "b": 2}),
-        SimpleNamespace(params={"te_ms": np.array([1.0, np.nan]), "a": 2}),
-    ]
+def test_stacking_along_a_parameter_uses_its_values_as_coordinate():
+    study = _FakeStudy({1: _scan(1, 30.0), 2: _scan(2, 10.0), 3: _scan(3, 20.0)})
 
-    assert find_varying_parameters(scans) == {"a": [1, 2], "b": [2, None]}
-    assert find_varying_parameters(scans, ignore=("a", "b")) == {}
+    stacked = stack_scans_from_study(
+        study,
+        [1, 2, 3],
+        stack_dim_name="flip_angle_deg",
+        sort_by=lambda scan: scan.params["flip_angle_deg"],
+        return_scan_object=False,
+    )
+
+    np.testing.assert_array_equal(stacked["flip_angle_deg"], [10.0, 20.0, 30.0])
+    np.testing.assert_array_equal(stacked["scan_index"], [2, 3, 1])
+    assert stacked["scan_index"].dims == ("flip_angle_deg",)
+
+
+def test_stacking_along_a_time_stamp_gives_local_datetime64():
+    utc_plus_3 = timezone(timedelta(hours=3))
+    scans = {}
+    for idx, minute in ((1, 0), (2, 5)):
+        scans[idx] = _scan(idx, 10.0)
+        scans[idx].params["measurement_time"] = datetime(
+            2026, 3, 1, 12, minute, tzinfo=utc_plus_3
+        )
+
+    stacked = stack_scans_from_study(
+        _FakeStudy(scans),
+        [1, 2],
+        stack_dim_name="measurement_time",
+        return_scan_object=False,
+    )
+
+    coord = stacked["measurement_time"]
+    assert coord.dtype == np.dtype("datetime64[ns]")
+    assert coord.values[1] - coord.values[0] == np.timedelta64(5, "m")
+    assert str(coord.values[0]).startswith("2026-03-01T12:00")
+    assert coord.attrs["timezone"] == "UTC+03:00"
+
+
+def test_stacking_along_a_multi_valued_parameter_keeps_scan_indices(capsys):
+    scans = {idx: _scan(idx, 10.0) for idx in (4, 7)}
+    for scan in scans.values():
+        scan.params["matrix"] = [32, 32]
+
+    stacked = stack_scans_from_study(
+        _FakeStudy(scans), [4, 7], stack_dim_name="matrix", return_scan_object=False
+    )
+
+    np.testing.assert_array_equal(stacked["matrix"], [4, 7])
+    assert "scan_index" not in stacked.coords
+    assert "more than one value per scan" in capsys.readouterr().out
+
+
+def test_find_varying_parameters_skips_missing_indices():
+    study = _FakeStudy({8: _scan(8, 10.0), 11: _scan(11, 20.0), 13: _scan(13, 10.0)})
+
+    with pytest.warns(UserWarning, match=r"not compared, 3 were:\n.*: 9, 10, 12"):
+        varying = find_varying_parameters(study, range(8, 14))
+
+    assert varying == {"flip_angle_deg": {8: 10.0, 11: 20.0, 13: 10.0}}
+
+
+def test_find_varying_parameters_fails_when_no_requested_index_exists():
+    study = _FakeStudy({1: _scan(1, 10.0)})
+
+    with pytest.raises(ValueError, match=r"parameter comparison: none .* \[5\]"):
+        find_varying_parameters(study, [5])
+
+
+def test_find_varying_parameters_compares_arrays_and_missing_keys():
+    study = _FakeStudy(
+        {
+            1: SimpleNamespace(
+                params={"te_ms": np.array([1.0, np.nan]), "a": 1, "b": 2}
+            ),
+            2: SimpleNamespace(params={"te_ms": np.array([1.0, np.nan]), "a": 2}),
+        }
+    )
+
+    assert find_varying_parameters(study) == {
+        "a": {1: 1, 2: 2},
+        "b": {1: 2, 2: None},
+    }
+    assert find_varying_parameters(study, ignore=("a", "b")) == {}

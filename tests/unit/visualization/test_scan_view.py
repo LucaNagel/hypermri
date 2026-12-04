@@ -2306,6 +2306,39 @@ def test_curve_time_block_holds_the_curve_block_of_every_repetition():
     assert plain.curve_time_block is None
 
 
+def test_time_course_runs_along_a_stacking_dimension():
+    # Regression: a dimension other than repetition_idx was cut to the shown
+    # entry before the curves were built, so its time course stayed empty.
+    data = xr.concat(
+        [_csi() * factor for factor in (1, 2, 4, 8)], dim="run_idx"
+    ).assign_coords(run_idx=[10.0, 20.0, 30.0, 40.0])
+    view, _ = _view(data)
+    view.set_time_course_dim("run_idx")
+
+    assert view.time_course_dim == "run_idx"
+    assert view._view["time"]["x"] == [10.0, 20.0, 30.0, 40.0]
+    expected = []
+    for run in range(4):
+        shown = _state()
+        shown.spatial.slice_indices["run_idx"] = run
+        payload = _model(data).get_render_payload(data, shown, include_curve_block=True)
+        expected.append(payload.curve_block[:, :, 10])
+    np.testing.assert_allclose(_time_block(view), np.stack(expected, -1), rtol=1e-6)
+
+
+def test_time_course_shows_datetime_coordinates_in_seconds():
+    times = np.datetime64("2026-03-01T12:00:00", "ns") + np.array(
+        [0, 30, 90], dtype="timedelta64[s]"
+    )
+    data = xr.concat([_csi() * f for f in (1, 2, 3)], dim="measurement_time")
+    data = data.assign_coords(measurement_time=times)
+    view, _ = _view(data)
+    view.set_time_course_dim("measurement_time")
+
+    assert view._view["time"]["x"] == [0.0, 30.0, 90.0]
+    assert view._view["time"]["label"] == "measurement_time [s since 12:00:00]"
+
+
 def test_time_course_follows_the_selected_spectral_point(monkeypatch):
     view, data = _view()
     curves = _repetition_curves(data, view.state)

@@ -262,8 +262,10 @@ class _TimeCourse:
         The x values are the acquisition times of the ``time`` coordinate
         when it runs along the time course dimension (for example the
         repetition times in seconds), else the dimension's own numeric
-        coordinate, else the indices. Clicks in the panel still select an
-        index along the dimension.
+        coordinate, else the indices. A ``datetime64`` coordinate, such as
+        the measurement times of stacked scans, is shown in seconds since
+        its first entry. Clicks in the panel still select an index along
+        the dimension.
         """
         dim = self._time_dim
         if dim is None:
@@ -271,11 +273,17 @@ class _TimeCourse:
         x, label = None, dim
         for name in ("time", dim):
             coord = self._data.coords.get(name)
-            if (
-                coord is None
-                or coord.dims != (dim,)
-                or not np.issubdtype(coord.dtype, np.number)
-            ):
+            if coord is None or coord.dims != (dim,):
+                continue
+            if np.issubdtype(coord.dtype, np.datetime64):
+                if coord.isnull().any():
+                    continue
+                start = coord.values[0]
+                x = (coord.values - start) / np.timedelta64(1, "s")
+                clock = np.datetime_as_string(start, unit="s").split("T")[-1]
+                label = f"{name} [s since {clock}]"
+                break
+            if not np.issubdtype(coord.dtype, np.number):
                 continue
             values = np.asarray(coord.values, dtype=float)
             if not np.all(np.isfinite(values)):

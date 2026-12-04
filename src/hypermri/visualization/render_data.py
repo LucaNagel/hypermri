@@ -1748,7 +1748,8 @@ class PlotDataModel:
             if target_dim and target_dim not in keep_dims:
                 keep_dims.append(target_dim)
 
-            for d in ["repetition_idx", "channel_idx", "acquisition_idx"]:
+            # The time course dimension is kept whole for curve_time_block.
+            for d in ["repetition_idx", "channel_idx", "acquisition_idx", time_dim]:
                 if d in data.dims and d not in keep_dims:
                     keep_dims.append(d)
 
