@@ -1058,6 +1058,71 @@ def _noise_signal_domain(
     return domain, _spectral_transform_length(data, spectral_dim=spectral_dim)
 
 
+def _noise_sigma_in_signal_domain(
+    sigma: xr.DataArray,
+    signal_domain: str,
+    *,
+    spectral_dim: str | None = None,
+    spectral_point_count: int | None = None,
+) -> xr.DataArray:
+    """Return a quadrature sigma converted to ``signal_domain``.
+
+    White noise keeps its distribution under the unnormalized FFT that turns
+    an FID of ``N`` points into its spectrum, but its per-quadrature sigma
+    grows by ``sqrt(N)``. A spectral sigma needs ``N`` as its
+    ``spectral_point_count`` attribute; a temporal sigma is converted with
+    the ``spectral_point_count`` and ``spectral_dim`` passed here. A sigma
+    without ``signal_domain`` attribute is temporal. A sigma already in the
+    requested domain is returned unchanged; otherwise a new DataArray with
+    updated attributes is returned and the input is not mutated.
+    """
+    source = str(sigma.attrs.get("signal_domain", "temporal")).lower()
+    target = str(signal_domain).lower()
+    for name, domain in (("signal_domain", source), ("target", target)):
+        if domain not in {"temporal", "spectral"}:
+            raise ValueError(
+                f"Noise sigma {name} is {domain!r}; expected 'temporal' or 'spectral'."
+            )
+    if source == target:
+        return sigma
+    count = (
+        sigma.attrs.get("spectral_point_count")
+        if source == "spectral"
+        else spectral_point_count
+    )
+    if (
+        isinstance(count, (bool, np.bool_))
+        or not isinstance(count, (int, np.integer))
+        or count < 1
+    ):
+        raise ValueError(
+            "Converting a noise sigma between the temporal and spectral domain "
+            "needs the positive integer 'spectral_point_count' (the number of "
+            "spectral points N); estimate the sigma with estimate_noise, which "
+            "records N, or pass a sigma in the required domain."
+        )
+    factor = np.sqrt(float(count))
+    converted = sigma / factor if target == "temporal" else sigma * factor
+    attrs = {
+        key: value
+        for key, value in sigma.attrs.items()
+        if key not in {"spectral_dim", "spectral_point_count"}
+    }
+    attrs.update(
+        signal_domain=target,
+        converted_from_signal_domain=source,
+        quadrature_convention=(
+            f"SD per {target} real/imaginary quadrature; E[abs(noise)**2]=2*sigma**2"
+        ),
+    )
+    if target == "temporal":
+        attrs["converted_from_spectral_point_count"] = int(count)
+    else:
+        attrs.update(spectral_dim=spectral_dim, spectral_point_count=int(count))
+    converted.attrs = attrs
+    return converted
+
+
 _TRANSFORM_LENGTH_RTOL = 1e-3
 
 
@@ -1702,14 +1767,19 @@ def _noise_processing_pipeline(
     data: xr.DataArray,
     computation: _NoiseComputation,
     *,
+    noise: xr.DataArray,
     method: str,
     center: bool,
     selection_dim: str | None,
     mask_threshold: float,
     in_mask: bool,
 ) -> xr.Dataset:
-    """Build a labelled, inspectable record of the noise calculation."""
-    noise = computation.noise
+    """Build a labelled, inspectable record of the noise calculation.
+
+    ``noise`` is the returned estimate. It differs from ``computation.noise``
+    only when it was converted to another signal domain; the component
+    statistics and distribution fits stay in the domain of the samples.
+    """
     selected = computation.selected
     processed = computation.processed
     dims = computation.reduction_dims
@@ -1736,6 +1806,7 @@ def _noise_processing_pipeline(
     else:
         selection_step = "use all explicitly supplied complex samples"
     transform_step = f"keep samples in the {domain} input domain without transform"
+    returned_domain = noise.attrs["signal_domain"]
     center_step = (
         "subtract the complex mean along the reduction dimensions"
         if center
@@ -1747,18 +1818,26 @@ def _noise_processing_pipeline(
         if sample_type == "magnitude"
         else "validate labelled, complex-valued input"
     )
-    steps = np.asarray(
-        [
-            validation_step,
-            transform_step,
-            selection_step,
-            "exclude non-finite samples",
-            center_step,
-            "calculate sigma = sqrt(sum(abs(z)**2) / (2*N))",
-            "calculate Gaussian, Rayleigh and complex-second-moment parameters",
-        ],
-        dtype="U160",
-    )
+    step_texts = [
+        validation_step,
+        transform_step,
+        selection_step,
+        "exclude non-finite samples",
+        center_step,
+        "calculate sigma = sqrt(sum(abs(z)**2) / (2*N))",
+        "calculate Gaussian, Rayleigh and complex-second-moment parameters",
+    ]
+    if returned_domain != domain:
+        point_count = noise.attrs.get(
+            "spectral_point_count",
+            noise.attrs.get("converted_from_spectral_point_count"),
+        )
+        operation = "multiply" if returned_domain == "spectral" else "divide"
+        step_texts.append(
+            f"convert sigma to the {returned_domain} domain: {operation} by "
+            f"sqrt(N) with N = {point_count}"
+        )
+    steps = np.asarray(step_texts, dtype="U160")
 
     sigma = noise.reset_coords("noise_sample_count", drop=True)
     unit = data.attrs.get("unit", "a.u.")
@@ -1787,6 +1866,7 @@ def _noise_processing_pipeline(
             "noise_method": method,
             "sample_type": sample_type,
             "signal_domain": domain,
+            "returned_signal_domain": returned_domain,
             "centered": bool(center),
             "reduction_dims": dims,
             "primary_estimator": noise.attrs["estimator"],
@@ -2043,6 +2123,48 @@ def _plot_noise_diagnostics(
     plt.show()
 
 
+def _returned_noise_sigma(
+    data: xr.DataArray,
+    computation: _NoiseComputation,
+    *,
+    return_signal_domain: str | None,
+    spectral_dim: str,
+) -> xr.DataArray:
+    """Return the estimate in the requested signal domain.
+
+    The conversion scales sigma by ``sqrt(N)`` instead of Fourier transforming
+    the samples. For white noise both give the same sigma, and the scaling also
+    works for selected frames, masks, magnitude samples and spectra cut to a
+    frequency window. ``N`` of temporal input is the size of ``spectral_dim``
+    in the full input, before any selection.
+    """
+    domain = computation.signal_domain
+    if return_signal_domain is None:
+        return computation.noise
+    target = str(return_signal_domain).strip().lower()
+    if target not in {"temporal", "spectral"}:
+        raise ValueError(
+            "estimate_noise: return_signal_domain must be 'temporal', "
+            f"'spectral' or None, got {return_signal_domain!r}."
+        )
+    if target == domain:
+        return computation.noise
+    if spectral_dim not in computation.reduction_dims:
+        raise ValueError(
+            f"estimate_noise: return_signal_domain={target!r} converts a sigma "
+            f"that is pooled over the spectral dimension '{spectral_dim}', but "
+            f"the estimate reduces only {computation.reduction_dims}. Add "
+            f"'{spectral_dim}' to reduce_dims or name the FID or frequency "
+            "dimension with spectral_dim."
+        )
+    return _noise_sigma_in_signal_domain(
+        computation.noise,
+        target,
+        spectral_dim=spectral_dim,
+        spectral_point_count=int(data.sizes[spectral_dim]),
+    )
+
+
 def estimate_noise(
     data: xr.DataArray,
     *,
@@ -2060,6 +2182,7 @@ def estimate_noise(
     return_pipeline: bool = False,
     figsize: tuple[float, float] = (12.0, 5.0),
     sample_type: str = "complex",
+    return_signal_domain: str | None = None,
 ) -> xr.DataArray | xr.Dataset:
     """Estimate scalar or labelled per-quadrature spectroscopy noise.
 
@@ -2151,6 +2274,18 @@ def estimate_noise(
         ``center=False``; magnitude spectra give a spectral sigma. Regions that
         contain signal follow a Rician, not a Rayleigh, distribution and bias
         the estimate upwards.
+    return_signal_domain : {"temporal", "spectral"}, optional
+        Domain of the returned sigma. If omitted, the sigma is returned in the
+        domain of ``data``. Otherwise a sigma estimated from FIDs is
+        multiplied by ``sqrt(N)`` to describe their spectra, and a sigma
+        estimated from spectra is divided by ``sqrt(N)`` to describe their
+        FIDs, so no Fourier transform of ``data`` is needed. ``N`` is the
+        size of ``spectral_dim`` for temporal input and the transform length
+        described under ``spectral_dim`` for spectral input. The conversion
+        requires ``spectral_dim`` in the reduction dimensions, because a
+        sigma per FID sample or per frequency has no counterpart in the
+        other domain. The samples in the processing Dataset and the plots
+        stay in the input domain.
 
     Returns
     -------
@@ -2158,8 +2293,11 @@ def estimate_noise(
         By default, a float64 ``noise_sigma_quadrature`` DataArray in the input
         amplitude unit and signal domain, with unreduced dimensions preserved
         and ``noise_sample_count`` attached as a coordinate. Its
-        ``signal_domain`` attribute names the domain; spectral estimates also
-        carry ``spectral_dim`` and ``spectral_point_count``. With
+        ``signal_domain`` attribute names the domain of the returned sigma
+        (``return_signal_domain`` if given, otherwise that of ``data``);
+        spectral estimates also carry ``spectral_dim`` and
+        ``spectral_point_count``. A converted sigma records its estimation
+        domain as ``converted_from_signal_domain``. With
         ``return_pipeline=True``, a Dataset containing that identical DataArray
         and the documented intermediate values is returned instead.
 
@@ -2174,7 +2312,9 @@ def estimate_noise(
         If the method, domain, dimensions, mask, coordinates, selection or
         ``sample_type`` are invalid, if spectral input lacks ``spectral_dim``
         or its ``freq_axis_hz`` and ``dwell_time_s`` do not describe a
-        contiguous window of one Fourier transform, if magnitude samples are negative or are combined with
+        contiguous window of one Fourier transform, if
+        ``return_signal_domain`` is invalid or converts an estimate that does
+        not reduce ``spectral_dim``, if magnitude samples are negative or are combined with
         ``center=True``, or if any estimate
         lacks two finite samples and a finite positive value.
     ImportError
@@ -2235,6 +2375,18 @@ def estimate_noise(
         )
         sigma.attrs["signal_domain"]  # "spectral"
 
+    Estimate the same noise but return it for the FIDs, without transforming
+    the spectra yourself::
+
+        fid_sigma = estimate_noise(
+            spectra,
+            method="noise_frames",
+            selection=list(range(7)),
+            selection_dim="repetition_idx",
+            return_signal_domain="temporal",
+        )
+        fid_sigma.attrs["signal_domain"]  # "temporal"
+
     Estimate the noise sigma from the background of a magnitude image::
 
         sigma = estimate_noise(
@@ -2265,6 +2417,12 @@ def estimate_noise(
         spectral_dim=spectral_dim,
     )
     computation.noise.attrs["sample_type"] = normalized_sample_type
+    noise = _returned_noise_sigma(
+        data,
+        computation,
+        return_signal_domain=return_signal_domain,
+        spectral_dim=spectral_dim,
+    )
     if plot:
         _plot_noise_diagnostics(
             data,
@@ -2282,13 +2440,14 @@ def estimate_noise(
         return _noise_processing_pipeline(
             data,
             computation,
+            noise=noise,
             method=normalized,
             center=center,
             selection_dim=selection_dim,
             mask_threshold=mask_threshold,
             in_mask=in_mask,
         )
-    return computation.noise
+    return noise
 
 
 __all__ = [

@@ -161,6 +161,9 @@ attribute says which. With the FFT used for spectra, the spectral noise is
 larger by $\sqrt{N}$ for $N$ spectral points. The fit compares the noise with
 the FID and converts a spectral estimate itself, so both forms can be passed
 to it. Anywhere else, compare the noise only with data of the same domain.
+To get the noise for the other domain without transforming the data, pass
+`return_signal_domain="temporal"` or `"spectral"`; the estimate is then
+converted with the same factor.
 
 ```{code-cell} ipython3
 from hypermri.analysis.spectroscopy import estimate_noise

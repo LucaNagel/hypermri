@@ -198,3 +198,98 @@ def test_auc_ratio_rejects_noise_from_another_domain():
         curves, curves, mask, sigma.assign_attrs(signal_domain="temporal")
     )
     assert np.isfinite(float(result["auc_ratio"]))
+
+
+def test_return_signal_domain_matches_estimate_from_the_other_domain():
+    fids, spectra = _fids_and_spectra()
+
+    fid_as_spectral = estimate_noise(
+        fids, method="complex_samples", return_signal_domain="spectral"
+    )
+    spectra_as_temporal = estimate_noise(
+        spectra, method="complex_samples", return_signal_domain="temporal"
+    )
+
+    assert fid_as_spectral.item() == pytest.approx(
+        estimate_noise(spectra, method="complex_samples").item(), rel=1e-12
+    )
+    assert spectra_as_temporal.item() == pytest.approx(
+        estimate_noise(fids, method="complex_samples").item(), rel=1e-12
+    )
+    assert fid_as_spectral.attrs["signal_domain"] == "spectral"
+    assert fid_as_spectral.attrs["spectral_point_count"] == POINTS
+    assert fid_as_spectral.attrs["converted_from_signal_domain"] == "temporal"
+    assert spectra_as_temporal.attrs["signal_domain"] == "temporal"
+    assert spectra_as_temporal.attrs["converted_from_spectral_point_count"] == POINTS
+    assert "spectral_point_count" not in spectra_as_temporal.attrs
+    assert spectra_as_temporal.name == "noise_sigma_quadrature"
+    assert "noise_sample_count" in spectra_as_temporal.coords
+
+
+def test_return_signal_domain_on_selected_frames_and_cut_spectra():
+    spectra = _spectra_with_frequency_axis()
+    window = spectra.isel(acquisition_idx=slice(10, 50))
+
+    pipeline = estimate_noise(
+        window,
+        method="noise_frames",
+        selection=[0, 1, 2],
+        selection_dim="repetition_idx",
+        return_signal_domain="temporal",
+        return_pipeline=True,
+    )
+    spectral = estimate_noise(
+        window,
+        method="noise_frames",
+        selection=[0, 1, 2],
+        selection_dim="repetition_idx",
+    )
+
+    sigma = pipeline.noise_sigma_quadrature
+    assert sigma.item() == pytest.approx(spectral.item() / np.sqrt(POINTS), rel=1e-12)
+    assert sigma.attrs["signal_domain"] == "temporal"
+    assert pipeline.attrs["signal_domain"] == "spectral"
+    assert pipeline.attrs["returned_signal_domain"] == "temporal"
+    assert pipeline.processed_noise_samples.attrs["signal_domain"] == "spectral"
+
+
+def test_return_signal_domain_of_input_is_unchanged():
+    fids, _ = _fids_and_spectra()
+
+    same = estimate_noise(
+        fids, method="complex_samples", return_signal_domain="temporal"
+    )
+
+    xr.testing.assert_identical(same, estimate_noise(fids, method="complex_samples"))
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"return_signal_domain": "image"}, "must be 'temporal', 'spectral' or None"),
+        (
+            {"return_signal_domain": "spectral", "reduce_dims": "repetition_idx"},
+            "Add 'acquisition_idx' to reduce_dims",
+        ),
+    ],
+)
+def test_return_signal_domain_rejects_invalid_requests(options, message):
+    fids, _ = _fids_and_spectra()
+
+    with pytest.raises(ValueError, match=message):
+        estimate_noise(fids, method="complex_samples", **options)
+
+
+def test_pipeline_records_the_domain_conversion_step():
+    fids, _ = _fids_and_spectra()
+
+    pipeline = estimate_noise(
+        fids,
+        method="complex_samples",
+        return_signal_domain="spectral",
+        return_pipeline=True,
+    )
+
+    assert str(pipeline.processing_description.values[-1]) == (
+        f"convert sigma to the spectral domain: multiply by sqrt(N) with N = {POINTS}"
+    )

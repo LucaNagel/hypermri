@@ -20,6 +20,8 @@ from hypermri.analysis.fitting.models.spectroscopy.model_comparison import (
     conditional_fit_diagnostics,
 )
 
+from .noise_estimation import _noise_sigma_in_signal_domain
+
 NoiseInput = Real | xr.DataArray | xr.Dataset
 
 
@@ -41,48 +43,6 @@ def _fit_parameter_like(
         value = value.isel({dim: 0}, drop=True)
     value, _ = xr.align(value, template, join="exact", exclude="metabolite")
     return value.broadcast_like(template).transpose(*template.dims)
-
-
-def _temporal_noise_sigma(sigma: xr.DataArray) -> xr.DataArray:
-    """Return a quadrature sigma in the temporal FID domain used by the fit.
-
-    A sigma whose ``signal_domain`` attribute is ``"spectral"`` was estimated
-    from spectra of ``N = spectral_point_count`` points. The unnormalized
-    FFT multiplies white-noise sigma by ``sqrt(N)``, so the FID sigma is
-    ``sigma / sqrt(N)``. A sigma without ``signal_domain`` is temporal.
-    """
-    domain = str(sigma.attrs.get("signal_domain", "temporal")).lower()
-    if domain == "temporal":
-        return sigma
-    if domain != "spectral":
-        raise ValueError(
-            "Noise sigma has signal_domain="
-            f"{sigma.attrs['signal_domain']!r}; expected 'temporal' or 'spectral'."
-        )
-    count = sigma.attrs.get("spectral_point_count")
-    if (
-        isinstance(count, (bool, np.bool_))
-        or not isinstance(count, (int, np.integer))
-        or count < 1
-    ):
-        raise ValueError(
-            "A spectral noise sigma needs the positive integer attribute "
-            "'spectral_point_count' (the number of spectral points N) to be "
-            "converted to the FID domain of the fit; estimate it with "
-            "estimate_noise, which records N, or pass a temporal sigma."
-        )
-    temporal = sigma / np.sqrt(float(count))
-    temporal.attrs = {
-        key: value
-        for key, value in sigma.attrs.items()
-        if key not in {"spectral_dim", "spectral_point_count"}
-    }
-    temporal.attrs.update(
-        signal_domain="temporal",
-        converted_from_signal_domain="spectral",
-        converted_from_spectral_point_count=int(count),
-    )
-    return temporal
 
 
 def noise_sigma_for_fit(
@@ -156,7 +116,7 @@ def noise_sigma_for_fit(
 
     if np.iscomplexobj(sigma):
         raise ValueError("Noise sigma must be real-valued.")
-    sigma = _temporal_noise_sigma(sigma)
+    sigma = _noise_sigma_in_signal_domain(sigma, "temporal")
 
     allowed = set(template.dims) - {"metabolite"}
     for dim in list(set(sigma.dims) - allowed):
