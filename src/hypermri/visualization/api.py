@@ -48,7 +48,9 @@ class PlotOptions:
         anatomy is shown with the outline of the excited voxel instead.
     overlay : object or None, optional
         Parameter maps drawn above the map: a DataArray, a Dataset such as
-        fit results, or a mapping of layer names to either.
+        fit results, or a mapping of layer names to either. In the browser
+        viewer a DataArray may also hold spectra on the grid of the data,
+        such as a denoised copy; its spectrum then joins the curve panel.
     variable : str or None, optional
         Dataset variable shown first when ``data`` is a Dataset such as
         ``scan.fit_results``.

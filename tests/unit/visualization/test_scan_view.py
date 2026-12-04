@@ -1520,11 +1520,93 @@ def test_overlay_smoothing_and_tooltips_are_display_settings():
     assert overlay.smoothing == "cubic"
 
 
-def test_overlay_of_spectra_is_still_refused():
+def test_overlay_of_spectra_on_image_data_is_refused():
+    # Spectra need a spectral position of the shown data to be drawn as a map.
     image = _image()
     spectra = image.primary_data.expand_dims(acquisition_idx=4, axis=-1)
-    with pytest.raises(ValueError, match="maps without acquisition_idx"):
+    with pytest.raises(ValueError, match="holds spectra"):
         plot_scan(image, overlay=spectra, coordinate_mode="rps", state=_state())
+
+
+def test_overlay_of_spectra_is_drawn_at_the_shown_spectral_point():
+    # A scaled copy stands in for denoised spectra: same grid, known values.
+    data = _csi()
+    view = plot_scan(data, overlay=2 * data, coordinate_mode="rps", state=_state())
+
+    block = _block(view)
+    index = view.state.spectral.selected_spectral_index
+    np.testing.assert_allclose(_overlay_plane(view), 2 * block[..., index], rtol=1e-5)
+
+    curves = view._fit_curves
+    (curve,) = curves["curves"]
+    assert curve["name"] == "overlay"
+    assert curve["color"] == "#ff7f0e"
+    np.testing.assert_allclose(
+        curve["y"], 2 * block[curves["row"], curves["column"]], rtol=1e-5
+    )
+
+
+def test_overlay_of_spectra_follows_the_spectral_point_chosen_in_the_browser():
+    # The browser moves the map along the spectrum from the curve block
+    # alone; the overlay plane has to be sent again for the new point.
+    data = _csi()
+    view = plot_scan(data, overlay=2 * data, coordinate_mode="rps", state=_state())
+    block = _block(view)
+    old_index = view.state.spectral.selected_spectral_index
+    new_index = old_index + 5
+    assert not np.allclose(block[..., old_index], block[..., new_index])
+
+    view.selection = {**view.selection, "curve_index": new_index}
+
+    assert view.state.spectral.selected_spectral_index == new_index
+    np.testing.assert_allclose(
+        _overlay_plane(view), 2 * block[..., new_index], rtol=1e-5
+    )
+
+
+def test_overlay_spectrum_follows_visibility_and_display_settings():
+    data = _csi()
+    view = plot_scan(data, overlay=2 * data, coordinate_mode="rps", state=_state())
+    magnitude = _overlay_plane(view).copy()
+
+    view._controls = {**view._controls, "spec_part": "Real"}
+    block = _block(view)
+    index = view.state.spectral.selected_spectral_index
+    real = _overlay_plane(view)
+    assert not np.allclose(real, magnitude)
+    np.testing.assert_allclose(real, 2 * block[..., index], rtol=1e-4, atol=1e-3)
+
+    view.set_overlay(visible=False)
+    assert view._fit_curves == {}
+    view.set_overlay(visible=True)
+    assert [curve["name"] for curve in view._fit_curves["curves"]] == ["overlay"]
+
+
+def test_overlay_of_spectra_off_the_data_grid_is_refused():
+    data = _csi()
+    with pytest.raises(ValueError, match="grid of the shown data.*'read_idx'"):
+        plot_scan(
+            data,
+            overlay=data.isel(read_idx=slice(0, 3)),
+            coordinate_mode="rps",
+            state=_state(),
+        )
+
+
+def test_overlay_spectrum_that_cannot_be_processed_raises(monkeypatch):
+    data = _csi()
+    view = plot_scan(data, overlay=2 * data, coordinate_mode="rps", state=_state())
+    preprocessor = view._model.preprocessor
+    process = preprocessor.apply_preprocessing
+
+    def fail_for_overlay(values, *args, **kwargs):
+        if values is view._overlays["overlay"]:
+            raise RuntimeError("invented failure")
+        return process(values, *args, **kwargs)
+
+    monkeypatch.setattr(preprocessor, "apply_preprocessing", fail_for_overlay)
+    with pytest.raises(ValueError, match="Curve overlay 'overlay'.*invented"):
+        view._update_fit_curves(force=True)
 
 
 def test_overlay_controls_change_layer_metabolite_range_and_visibility():
@@ -1619,26 +1701,32 @@ def test_plot_scan_rejects_overlays_it_cannot_draw():
         np.zeros((5, 7, 1, data.sizes["acquisition_idx"])),
         dims=(*GRID_DIMS, "acquisition_idx"),
     )
-    with pytest.raises(ValueError, match="maps without acquisition_idx"):
-        plot_scan(data, overlay=spectra, state=_state())
+    # Fitted spectra of a Dataset are fit curves, not overlay layers.
+    with pytest.raises(ValueError, match="shown as fit curves"):
+        plot_scan(data, overlay=xr.Dataset({"fitted": spectra}), state=_state())
     state = _state()
     state.overlay.mode = "subtract"
     with pytest.raises(ValueError, match="mode 'normal' only"):
         plot_scan(data, overlay=_fit_results(data, with_coordinates=False), state=state)
 
 
-def test_default_layer_with_spectra_falls_back_to_a_map():
+def test_default_layer_with_fitted_spectra_falls_back_to_a_map():
     data = _csi()
     spectra = xr.DataArray(
         np.zeros((5, 7, 1, data.sizes["acquisition_idx"])),
         dims=(*GRID_DIMS, "acquisition_idx"),
     )
     voxel_map = xr.DataArray(np.ones((5, 7, 1)), dims=GRID_DIMS)
-    view = plot_scan(
-        data, overlay={"spectra": spectra, "map": voxel_map}, state=_state()
-    )
-    assert view.state.overlay.active_variable == "map"
-    assert view._view["overlay_options"]["variables"] == [["map", "map"]]
+    # Fitted spectra of a Dataset are no layer; a DataArray of spectra is one.
+    fit = xr.Dataset({"fitted": spectra, "amplitude": voxel_map})
+    view = plot_scan(data, overlay={"fit": fit}, state=_state())
+    assert view.state.overlay.active_variable == "fit_amplitude"
+    variables = [name for _, name in view._view["overlay_options"]["variables"]]
+    assert variables == ["fit_amplitude"]
+
+    view = plot_scan(data, overlay={"fit": fit, "denoised": spectra}, state=_state())
+    variables = [name for _, name in view._view["overlay_options"]["variables"]]
+    assert variables == ["fit_amplitude", "denoised"]
 
 
 def test_overlay_layer_is_prepared_once_per_layer_selection(monkeypatch):

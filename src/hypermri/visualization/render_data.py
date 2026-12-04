@@ -1511,29 +1511,27 @@ class PlotDataModel:
             and dim not in keep_dims
         }
 
-        # Handle spectral/temporal dimension index
-        if state.spectral.selected_spectral_value is not None:
-            for spec_dim in spectral_dims:
-                if spec_dim in data.dims:
-                    npoints = data.sizes[spec_dim]
-                    ref_axis = self._get_spectral_reference_axis(npoints, state, data)
-                    if ref_axis is not None:
-                        idx = int(
-                            np.argmin(
-                                np.abs(
-                                    ref_axis - state.spectral.selected_spectral_value
-                                )
-                            )
-                        )
-                        spatial_selectors[spec_dim] = idx
-                        break
-        elif state.spectral.selected_spectral_index is not None:
-            for spec_dim in spectral_dims:
-                if spec_dim in data.dims:
-                    spatial_selectors[spec_dim] = min(
-                        state.spectral.selected_spectral_index, data.sizes[spec_dim] - 1
-                    )
-                    break
+        # Spectral point: by its value on the displayed axis when that axis
+        # is known, otherwise by its index.
+        spectral = state.spectral
+        for spec_dim in spectral_dims:
+            if spec_dim not in data.dims:
+                continue
+            npoints = data.sizes[spec_dim]
+            ref_axis = (
+                None
+                if spectral.selected_spectral_value is None
+                else self._get_spectral_reference_axis(npoints, state, data)
+            )
+            if ref_axis is not None:
+                spatial_selectors[spec_dim] = int(
+                    np.argmin(np.abs(ref_axis - spectral.selected_spectral_value))
+                )
+            elif spectral.selected_spectral_index is not None:
+                spatial_selectors[spec_dim] = min(
+                    spectral.selected_spectral_index, npoints - 1
+                )
+            break
 
         # Apply slicing
         valid_selectors = {
@@ -2343,6 +2341,13 @@ class PlotDataModel:
 
         ``selectors`` are source indices; each overlay is preprocessed like the
         main signal and the indices are translated to its processed order.
+
+        Raises
+        ------
+        ValueError
+            Naming the overlay when its preprocessing or voxel selection
+            fails, for example because its grid does not match the data;
+            :meth:`get_render_payload` reports it in ``spatial_error``.
         """
         if not overlays:
             return
@@ -2392,8 +2397,12 @@ class PlotDataModel:
 
                     payload.overlays[name] = vals
 
-                except Exception as e:
-                    debug_log_vis_core_model(f"Error processing overlay '{name}': {e}")
+                except Exception as error:
+                    raise ValueError(
+                        f"Curve overlay {name!r} could not be processed like the "
+                        f"shown data ({type(error).__name__}: {error}); pass "
+                        "spectra on the grid of the data."
+                    ) from error
 
     def _handle_spectral_x_axis(
         self,

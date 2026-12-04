@@ -594,6 +594,8 @@ class ScanView(
         if self._curve_dim == SPECTRAL_DIM:
             moved = curve_index != self.state.spectral.selected_spectral_index
             self._select_spectral_index(curve_index, self._curve_x[curve_index])
+            if moved:
+                self._send_spectral_overlay_plane()
             if moved and self.state.spectral.time_course_range is None:
                 # The time course follows the selected spectral point.
                 self._send_time_course()

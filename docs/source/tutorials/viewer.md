@@ -65,6 +65,25 @@ Things to try in Jupyter:
   `view.set_frequency_window((4.0, 5.5), unit="ppm")`;
 - change colour map, range and opacity in the controls above the image.
 
+`overlay=` takes parameter maps, such as fit amplitudes, and also spectra on
+the grid of the scan, for example a denoised copy of its data. The overlay map
+is taken at the same spectral point as the CSI map, with the same display
+settings, and its spectrum is drawn in the spectrum panel next to the
+spectrum of the data:
+
+```python
+from hypermri.analysis.denoising import denoise_tpca
+
+dims = ["read_idx", "phase_idx", "slice_idx", "repetition_idx", "channel_idx"]
+denoised = denoise_tpca(
+    csi.data,
+    feature_dims=["acquisition_idx"],
+    sample_dims=dims,
+    noise_variance=noise_variance,  # E|n|² of the complex samples
+)["denoised"]
+csi.plot(csi.data, overlay=denoised)
+```
+
 Scans without a spatial grid, such as the repeated single-voxel spectra of
 scan 33, open with the spectrum and its time course:
 

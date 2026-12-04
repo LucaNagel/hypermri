@@ -50,6 +50,10 @@ from hypermri.visualization.spatial_overlay import (
 _import_optional("anywidget")
 _import_optional("cmap")
 
+from hypermri.visualization.scan_view.layers import (  # noqa: E402
+    _overlay_source,
+    _spectral_overlay_names,
+)
 from hypermri.visualization.scan_view.options import (  # noqa: E402
     _SAVE_FIT_TOOLS,
     _TOOL_OVERLAY_NAMES,
@@ -57,6 +61,7 @@ from hypermri.visualization.scan_view.options import (  # noqa: E402
     FIT_OVERLAY_NAME,
     IDEAL_OVERLAY_NAME,
     KINETICS_OVERLAY_NAME,
+    OVERLAY_SPECTRUM_COLOURS,
     SPECTRAL_DIM,
     _json_values,
 )
@@ -320,13 +325,15 @@ class _FitResults:
         return fits
 
     def _update_fit_curves(self, *, force: bool = False) -> None:
-        """Send the fitted spectrum of the selected voxel to the curve panel.
+        """Send the fitted and overlay spectra of the selected voxel to the curve panel.
 
         The curves come from the same render payload as the spectrum of
         ``plot`` (:meth:`PlotDataModel.get_render_payload` with the fit
-        Datasets as overlays), so reconstruction, FFT, complex part and
-        metabolite mode match it. Without fit results, or when the curve is
-        not a spectrum, nothing is sent. The result is recomputed only when
+        Datasets and the overlay layers with spectra as overlays), so
+        reconstruction, FFT, complex part and metabolite mode match it. Fits
+        are sent while ``state.spectral.show_fit``, overlay spectra while
+        the overlay is visible. Without either, or when the curve is not a
+        spectrum, nothing is sent. The result is recomputed only when
         the selected voxel changes, unless ``force``. The result tables of
         the fit and kinetics tools and the mask statistics follow the
         selected voxel, too.
@@ -344,8 +351,19 @@ class _FitResults:
         if any(model.dim == self._curve_dim for model in curve_fits):
             self._update_curve_fit_curves(force=force)
             return
-        fits = self._fit_datasets() if self._curve_dim == SPECTRAL_DIM else {}
-        if not fits or not self.state.spectral.show_fit:
+        fits = (
+            self._fit_datasets()
+            if self._curve_dim == SPECTRAL_DIM and self.state.spectral.show_fit
+            else {}
+        )
+        if self._curve_dim == SPECTRAL_DIM and self.state.overlay.visible:
+            fits.update(
+                {
+                    name: _overlay_source(self._overlays, name)
+                    for name in _spectral_overlay_names(self._overlays)
+                }
+            )
+        if not fits:
             self._fit_voxel = None
             self._fit_curves = {}
             return
@@ -534,7 +552,7 @@ class _FitResults:
     def _fit_curves_at(
         self,
         voxel: dict[str, int],
-        fits: dict[str, xr.Dataset],
+        fits: dict[str, xr.Dataset | xr.DataArray],
         *,
         residual: bool = False,
     ) -> tuple[np.ndarray, list[dict[str, Any]]]:
@@ -543,12 +561,20 @@ class _FitResults:
         ``voxel`` replaces entries of ``state.spatial.slice_indices`` (empty
         for the selected voxel); the state itself is not changed. The curves
         come from :meth:`PlotDataModel.get_render_payload` with the fit
-        Datasets as overlays, as in ``plot``. Each curve is a dict with
-        ``name``, ``y`` (float array on the returned axis) and ``color``.
+        Datasets as overlays, as in ``plot``; DataArrays in ``fits`` are
+        overlay spectra, processed like the data and drawn in
+        ``OVERLAY_SPECTRUM_COLOURS``. Each curve is a dict with ``name``,
+        ``y`` (float array on the returned axis) and ``color``.
         With ``residual`` and ``state.spectral.show_fit_residual``, the fit
         residual and its zero line follow, shifted below the curves as in
         ``plot`` (:func:`add_fit_residual_overlay`); a curve on its own axis,
         such as the two-point zero line, carries that axis as ``x``.
+
+        Raises
+        ------
+        ValueError
+            When an overlay spectrum in ``fits`` cannot be processed like the
+            data; the message names the overlay.
         """
         state = self.state
         if voxel:
@@ -557,11 +583,25 @@ class _FitResults:
                 state, spatial=replace(state.spatial, slice_indices=indices)
             )
         payload = self._model.get_render_payload(self._data, state, overlays=fits)
+        if payload.spatial_error and any(
+            isinstance(value, xr.DataArray) for value in fits.values()
+        ):
+            raise ValueError(
+                "ScanView could not compute the overlay spectra of the selected "
+                f"voxel: {payload.spatial_error.splitlines()[0]}"
+            )
         if residual:
             add_fit_residual_overlay(payload, state)
         x = payload.metadata.get("fit_x_axis")
         x = np.asarray(payload.spectral_x if x is None else x, dtype=float)
-        colours = payload.metadata.get("spectral_overlay_colors", {})
+        colours = dict(payload.metadata.get("spectral_overlay_colors", {}))
+        spectra = [
+            name for name, value in fits.items() if isinstance(value, xr.DataArray)
+        ]
+        for number, name in enumerate(spectra):
+            colours[name] = OVERLAY_SPECTRUM_COLOURS[
+                number % len(OVERLAY_SPECTRUM_COLOURS)
+            ]
         labels = payload.metadata.get("spectral_overlay_legend_labels", {})
         curves = []
         for name, y in payload.overlays.items():

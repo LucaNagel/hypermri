@@ -224,13 +224,70 @@ def _overlay_source(overlays: dict[str, Any], variable: str) -> xr.DataArray:
     )
 
 
-def _drawable_overlay_names(overlays: dict[str, Any]) -> list[str]:
-    """Return the overlay layers the browser view can draw: maps without spectra."""
+def _spectral_overlay_names(overlays: dict[str, Any]) -> list[str]:
+    """Return the DataArray overlay layers that hold spectra (``acquisition_idx``).
+
+    Such a layer is drawn as a map at the spectral position of the shown map
+    and its spectrum at the selected voxel joins the curve panel. Dataset
+    variables with spectra, such as fitted spectra of a fit result, are not
+    layers: the fit curves show them.
+    """
     return [
         name
         for name in overlay_variable_names(overlays)
-        if SPECTRAL_DIM not in _overlay_source(overlays, name).dims
+        if split_overlay_variable(overlays, name)[1] is None
+        and SPECTRAL_DIM in _overlay_source(overlays, name).dims
     ]
+
+
+def _drawable_overlay_names(overlays: dict[str, Any]) -> list[str]:
+    """Return the overlay layers the browser view can draw.
+
+    These are maps without ``acquisition_idx`` and the DataArray layers with
+    spectra of :func:`_spectral_overlay_names`.
+    """
+    spectral = set(_spectral_overlay_names(overlays))
+    return [
+        name
+        for name in overlay_variable_names(overlays)
+        if name in spectral or SPECTRAL_DIM not in _overlay_source(overlays, name).dims
+    ]
+
+
+def _check_spectral_overlays(overlays: dict[str, Any], data: xr.DataArray) -> None:
+    """Fail unless every overlay layer with spectra lies on the grid of ``data``.
+
+    The spectrum of a layer at the selected voxel is taken with the voxel's
+    positions in ``data``, and its map at the spectral position of the shown
+    map, so the layer needs ``acquisition_idx`` in ``data`` and every one of
+    its dimensions with the length it has in ``data``. Dimensions of
+    ``data`` that the layer lacks (for example a slice or channel of length
+    one) are allowed.
+
+    Raises
+    ------
+    ValueError
+        Naming the layer and the dimension that does not match.
+    """
+    for name in _spectral_overlay_names(overlays):
+        layer = _overlay_source(overlays, name)
+        if SPECTRAL_DIM not in data.dims:
+            raise ValueError(
+                f"plot_scan overlay {name!r} holds spectra ({SPECTRAL_DIM} with "
+                f"{layer.sizes[SPECTRAL_DIM]} points), but the shown data have no "
+                f"{SPECTRAL_DIM}; pass the spectra as data, or reduce the overlay "
+                "to a map first (for example integrate a peak)."
+            )
+        for dim, size in layer.sizes.items():
+            if data.sizes.get(dim) != size:
+                raise ValueError(
+                    f"plot_scan overlay {name!r} holds spectra and must lie on the "
+                    f"grid of the shown data; its dimension {dim!r} has length "
+                    f"{size}, the data's {data.sizes.get(dim, 'none')} (data "
+                    f"dimensions {dict(data.sizes)}). Pass spectra of the same "
+                    "scan, for example a denoised copy of the data, or reduce the "
+                    "overlay to a map first."
+                )
 
 
 def _overlay_layer_view(

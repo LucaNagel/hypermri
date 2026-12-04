@@ -136,8 +136,12 @@ def plot_scan(
         Parameter maps drawn above the CSI map, as for ``plot``: a
         DataArray, a Dataset such as fit results (one layer per variable,
         named ``"overlay_<variable>"``) or a dict of named DataArrays and
-        Datasets. Layers need the spatial dimensions of a map and no
-        ``acquisition_idx``; a ``metabolite`` dimension is selectable. Fit
+        Datasets. Layers need the spatial dimensions of a map; a
+        ``metabolite`` dimension is selectable. A DataArray layer may also
+        hold spectra (``acquisition_idx``) on the grid of the shown data,
+        for example a denoised copy of it: its map is taken at the shown
+        spectral position with the same display settings as the data, and
+        its spectrum at the selected voxel joins the curve panel. Fit
         amplitudes are shown first, with the opacity of
         ``state.overlay.alpha`` (default 0.4, so the map stays visible) and
         the whole value range as colour range; layer, metabolite, opacity and range can be changed
@@ -228,8 +232,8 @@ def plot_scan(
         ``curve_dim`` names no dimension with more than one entry outside the
         shown plane, ``split_metabolites=True`` is given for data with fewer
         than two repetitions, the data have no curves in a spatial plane, the
-        overlay offers no map (a layer without ``acquisition_idx`` or with
-        one acquisition point, as of a field map scan) or the overlay
+        overlay offers no layer to draw (a map, or a DataArray of spectra),
+        an overlay with spectra lies off the grid of the data, or the overlay
         state asks for a difference mode, or a single-voxel scan shown with
         an anatomy has no voxel or slice geometry, an unsupported patient
         position or an anatomy without scanner coordinates.
@@ -378,8 +382,8 @@ def plot_scan(
         and drawable
         and state.overlay.active_variable not in drawable
     ):
-        # The shared default or a saved layer may be one with spectra, which
-        # only plot shows, or one the overlay passed now does not offer.
+        # The shared default or a saved layer may be a fitted spectrum, which
+        # is no layer, or one the overlay passed now does not offer.
         state.overlay.active_variable = drawable[0]
     _, catalog = active_overlay_source_catalog(
         overlays, overlay_sources, state.overlay.active_variable
