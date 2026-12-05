@@ -107,8 +107,9 @@ spectrum for the time course of a frequency range. The slider
 nspect_2.plot(anatomy=t2_ref)
 ```
 
-The saved view below works without Python: click into the spectrum and move
-the `repetition_idx` slider. In a notebook the viewer can also change the
+The saved view below works without Python: move the `repetition_idx` slider,
+and click into the spectrum or drag over a peak to see the time course of that
+spectral point or range. In a notebook the viewer can also change the
 anatomy slice, the view plane and the processing:
 
 ````{only} phip_views

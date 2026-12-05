@@ -752,7 +752,9 @@ class ScanView(
         anatomy slice slider, "follow map" and the ``metabolite_idx``,
         ``run_idx`` and ``repetition_idx`` sliders that were saved work; the
         view is rendered once per combination for this and then shows what
-        it showed before.
+        it showed before. The time course follows the clicked spectral point
+        or a dragged or typed spectral range while its curves take at most
+        about 8 MB and it shows no mask mean.
         Other controls that ask Python for a new block (map slices,
         processing, overlays, masks) are shown switched off, and the tools
         are left out.

@@ -87,7 +87,12 @@ equal values and equal keys of a dictionary trait kept once and long float
 lists as float32, and the snapshot model shows them when a slider sends its
 controls. A
 slider whose values are saved carries the class ``hm-csi-snapshot-saved`` and
-stays switched on. The documentation's viewer frames
+stays switched on. The curves behind the time course are saved as
+``_time_curves`` up to ``SNAPSHOT_TIME_CURVES_BYTES`` and without a mask time
+course; the snapshot model then answers a new spectral point, a
+``time_course`` range message and "Follow point" itself, with the mean that
+``curve_range_mean`` computes in Python, and the range inputs carry
+``hm-csi-snapshot-saved``. The documentation's viewer frames
 are written by ``scripts/build_docs_snapshots.py``; run it after a visible
 change to the viewer.
 

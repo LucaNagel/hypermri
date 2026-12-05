@@ -10,6 +10,9 @@ by hand in Chrome; these tests cover the page contents.
 import base64
 import json
 import re
+import shutil
+import subprocess
+from importlib.resources import files as resource_files
 from types import SimpleNamespace
 
 import numpy as np
@@ -300,3 +303,85 @@ def test_saved_float_lists_are_float32_with_gaps():
     )
     short = [0.1, 0.2]
     assert snapshot._compact(short) == short
+
+
+def test_snapshot_saves_the_curves_behind_the_time_course():
+    view, _ = _view()
+    state = _state(view.to_html(plotly_js="cdn"))
+    saved = np.frombuffer(
+        base64.b64decode(state["_time_curves"]["base64"]), dtype=np.float32
+    )
+    np.testing.assert_array_equal(saved, view._time_curves.ravel())
+
+
+@pytest.mark.parametrize("mask", [False, True])
+def test_snapshot_leaves_out_large_or_masked_time_curves(monkeypatch, mask):
+    view, _ = _view()
+    if mask:
+        view.add_mask("roi")
+        view.show_time_course_mask("roi")
+    else:
+        monkeypatch.setattr(snapshot, "SNAPSHOT_TIME_CURVES_BYTES", 100)
+    assert "_time_curves" not in _state(view.to_html(plotly_js="cdn"))
+
+
+def test_snapshot_time_course_follows_the_spectral_point_as_python_does():
+    """snapshot.js computes the time course Python sends for a point and a range."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    view, _ = _view()
+    state = _state(view.to_html(plotly_js="cdn"))
+    source = (
+        resource_files("hypermri.visualization")
+        .joinpath("browser", "snapshot.js")
+        .read_text(encoding="utf-8")
+    )
+    # Everything but the call that starts the viewer on a page.
+    functions = source[: source.rindex("render({")]
+    body = f"""
+    const model = snapshotModel({json.dumps(state)});
+    const shown = () => [
+      Array.from(new Float32Array(model.get("_time_block").buffer)),
+      model.get("_time_course"),
+    ];
+    model.set("selection", {{ ...model.get("selection"), curve_index: 20 }});
+    const point = shown();
+    model.send({{ type: "time_course", range: [30.2, 25.9] }});
+    const range = shown();
+    model.set("selection", {{ ...model.get("selection"), curve_index: 40 }});
+    const kept = shown();
+    model.send({{ type: "time_course", range: null }});
+    console.log(JSON.stringify([point, range, kept, shown()]));
+    """
+    result = subprocess.run(
+        [node, "-e", functions + body],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    point, range_, kept, follow = json.loads(result.stdout)
+
+    def python_course():
+        means = np.frombuffer(bytes(view._time_block), dtype=np.float32)
+        course = {k: view._time_course[k] for k in point[1]}
+        return means, course
+
+    # Float32 sums in another order than numpy's: rounding differences only.
+    tolerance = {"rtol": 1e-6, "atol": 1e-6}
+    view.selection = {**view.selection, "curve_index": 20}
+    means, course = python_course()
+    np.testing.assert_allclose(point[0], means, **tolerance)
+    assert point[1] == course
+    view.set_time_course_range(30.2, 25.9)
+    means, course = python_course()
+    np.testing.assert_allclose(range_[0], means, **tolerance)
+    assert range_[1] == course and course["range"] == [26, 30]
+    # A chosen range stays when the spectral point moves.
+    assert kept == range_
+    view.selection = {**view.selection, "curve_index": 40}
+    view.set_time_course_range(None, None)
+    means, course = python_course()
+    np.testing.assert_allclose(follow[0], means, **tolerance)
+    assert follow[1] == course and course["follows_point"] is True

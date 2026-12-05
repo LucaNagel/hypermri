@@ -4,7 +4,9 @@ The snapshot holds the browser code of the viewer, its style, Plotly.js and
 the values the widget has sent to the browser, so it opens in any browser
 without Python. Everything the browser does on its own keeps working: voxel
 and curve-position selection, hover values, colour range, curve axes and
-the display switches. Every slice of an anatomy drawn under a map, every
+the display switches. The time course follows the chosen spectral point or
+range while its curves are small (:data:`SNAPSHOT_TIME_CURVES_BYTES`). Every
+slice of an anatomy drawn under a map, every
 metabolite and, while the page stays small, every run and repetition
 (:data:`SAVED_INDEX_DIMS`) are saved as well, so their sliders and "follow
 map" also work. Other controls that need Python to compute a new block (map
@@ -34,6 +36,7 @@ __all__ = [
     "SAVED_CHOICES_BUDGET_BYTES",
     "SAVED_CHOICES_LIMIT",
     "SAVED_INDEX_DIMS",
+    "SNAPSHOT_TIME_CURVES_BYTES",
     "snapshot_html",
 ]
 
@@ -86,7 +89,29 @@ def _snapshot_state(view: ScanView) -> dict[str, Any]:
     # Tools need Python for every action; the snapshot leaves them out.
     state["_layout"] = {**state["_layout"], "tools": [], "snapshot": True}
     state["tool"] = ""
+    time_curves = _snapshot_time_curves(view)
+    if time_curves is not None:
+        state["_time_curves"] = _json_value(time_curves)
     return state
+
+
+def _snapshot_time_curves(view: ScanView) -> bytes | None:
+    """Return the curves behind the time course, or None if not saved.
+
+    With them the browser computes the time course of any spectral point or
+    range, as :func:`~hypermri.visualization.render_data.curve_range_mean`
+    does in Python, so it follows a click in the spectrum without Python.
+    They are float32 in C order, shape (rows, columns, curve, time). They
+    are left out above :data:`SNAPSHOT_TIME_CURVES_BYTES` and while the
+    time course shows a mask mean, whose coverage only Python has.
+    """
+    curves = view._time_curves
+    if curves is None or view._time_mask is not None:
+        return None
+    block = np.ascontiguousarray(curves, dtype=np.float32)
+    if block.nbytes > SNAPSHOT_TIME_CURVES_BYTES:
+        return None
+    return block.tobytes()
 
 
 #: Slider dimensions whose every index can be saved in a snapshot, so the
@@ -106,6 +131,13 @@ SAVED_CHOICES_LIMIT = 1000
 #: shown block and fit curves. It keeps the repetitions of a spectrum
 #: (a few kB each) and leaves out those of a large image block.
 SAVED_CHOICES_BUDGET_BYTES = 16_000_000
+
+#: Largest size, in bytes, of the curves behind the time course that a
+#: snapshot saves so the time course follows the chosen spectral point (a
+#: few hundred kB for the repetitions of one voxel). Larger ones, such as
+#: those of a whole spectroscopic image, are left out; the time course then
+#: stays at the saved spectral point or range.
+SNAPSHOT_TIME_CURVES_BYTES = 8_000_000
 
 # Saved lists of at least this many floats are stored as float32 base64.
 _FLOAT32_MIN_LENGTH = 64
