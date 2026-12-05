@@ -482,6 +482,7 @@ function render({ model, el }) {
     "change:_view": onNewBlock,
     "change:_anatomy_opacity": onAnatomyOpacity,
     "change:_anatomy_range": onAnatomyRange,
+    "change:_overlay": onOverlayPlane,
     "change:_overlay_opacity": onOverlayOpacity,
     "change:_map_range": onMapRange,
     "change:_display": onDisplay,

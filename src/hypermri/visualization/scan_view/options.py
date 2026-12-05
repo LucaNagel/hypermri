@@ -13,6 +13,10 @@ _import_optional("anywidget")
 _import_optional("cmap")
 
 
+OVERLAY_SPECTRUM_COLOURS = ("#ff7f0e", "#9467bd", "#8c564b", "#e377c2", "#17becf")
+"""Curve colours of overlay layers with spectra, in layer order; they differ
+from the spectrum (blue), the fit (red) and the other metabolite (green)."""
+
 SPECTRAL_DIM = "acquisition_idx"
 #: Overlay name under which the fit tool registers its result; its layers
 #: are ``fit_<variable>``, for example ``fit_fit_amps``.

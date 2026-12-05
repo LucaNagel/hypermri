@@ -32,8 +32,11 @@ _import_optional("anywidget")
 _import_optional("cmap")
 
 from hypermri.visualization.scan_view.layers import (  # noqa: E402
+    _check_spectral_overlays,
     _drawable_overlay_names,
+    _overlay_layer_view,
     _overlay_source,
+    _spectral_overlay_names,
 )
 from hypermri.visualization.scan_view.options import (  # noqa: E402
     OVERLAY_RANGE_MODES,
@@ -94,8 +97,7 @@ class _Overlay:
         ------
         ValueError
             If the view has no overlay, the layer, metabolite, range mode or
-            colormap is unknown, the layer has spectra (``acquisition_idx``),
-            a colour limit is not finite or vmin is not below vmax. The
+            colormap is unknown, a colour limit is not finite or vmin is not below vmax. The
             overlay settings are then left unchanged.
         """
         if not self._overlays:
@@ -200,8 +202,8 @@ class _Overlay:
         ------
         ValueError
             If no overlay scan offers several sources, the key is unknown,
-            the source cannot be loaded or has no layer without spectra. The
-            overlay is then unchanged.
+            the source cannot be loaded, has no layer to draw or has spectra
+            off the grid of the shown data. The overlay is then unchanged.
 
         Examples
         --------
@@ -270,9 +272,14 @@ class _Overlay:
         if not own_layers:
             catalog.current_key = previous_key
             raise ValueError(
-                f"ScanView overlay source {key!r} of {name!r} has no map without "
-                f"acquisition_idx to draw."
+                f"ScanView overlay source {key!r} of {name!r} has no layer to draw: "
+                f"neither a map without acquisition_idx nor spectra."
             )
+        try:
+            _check_spectral_overlays(overlays, self._data)
+        except ValueError:
+            catalog.current_key = previous_key
+            raise
         self._overlays = overlays
         self._overlay_cache = None
         overlay = self.state.overlay
@@ -370,10 +377,12 @@ class _Overlay:
         overlay = self.state.overlay
         if not self._overlay_names():
             raise ValueError(
-                "plot_scan overlays must be maps without acquisition_idx (or "
-                "with one acquisition point), such as fit amplitudes or a field "
-                "map; use hypermri.plot to overlay spectra."
+                "plot_scan overlays must be maps, such as fit amplitudes or a "
+                "field map, or a DataArray of spectra on the grid of the shown "
+                "data; Dataset variables with acquisition_idx (fitted spectra) "
+                "are shown as fit curves, not as overlay layers."
             )
+        _check_spectral_overlays(self._overlays, self._data)
         if overlay.mode != "normal":
             raise ValueError(
                 f"plot_scan draws overlays in mode 'normal' only; state.overlay.mode "
@@ -496,7 +505,10 @@ class _Overlay:
 
         The layer and its whole value range are cached until the layer,
         metabolite or repetition selection changes, so slice changes only
-        cut a new plane.
+        cut a new plane. A layer with spectra is processed like the shown
+        data (FID or spectrum, complex part, line broadening, channel
+        combination, display denoising), so these settings belong to its
+        cache key as well.
         """
         overlay = self.state.overlay
         variable = overlay.active_variable
@@ -513,6 +525,18 @@ class _Overlay:
             spectral.rep_avg_start,
             spectral.rep_avg_end,
         )
+        if variable in _spectral_overlay_names(self._overlays):
+            key += (
+                spectral.show_fid,
+                spectral.spec_part,
+                spectral.spec_unit,
+                spectral.line_broadening_hz,
+                repr(spectral.denoise_components),
+                spectral.combine_channels,
+                spectral.combine_method,
+                self.state.spatial.interpolation,
+                self.state.spatial.coordinate_mode,
+            )
         if self._overlay_cache is not None and self._overlay_cache[0] == key:
             return self._overlay_cache[1]
         reduced = self._model.reduce_spatial_overlay(
@@ -524,6 +548,34 @@ class _Overlay:
         )
         self._overlay_cache = (key, layer)
         return layer
+
+    def _send_spectral_overlay_plane(self) -> None:
+        """Send the overlay plane at the selected spectral point.
+
+        The browser takes the map of the data at a new spectral point from
+        the curve block without asking Python. A layer with spectra arrives
+        as one plane, so after the spectral point moved its plane is cut
+        again here and sent alone in ``_overlay``; its colour limits come
+        from the whole layer and do not change. Layers without spectra, a
+        hidden overlay and k-space leave the plane as it is.
+        """
+        layer = self._overlay_layer()
+        if (
+            layer is None
+            or layer.name not in _spectral_overlay_names(self._overlays)
+            or self._kspace_shown()
+        ):
+            return
+        # As in ``_render``: the browser hides values below the colour minimum.
+        min_to_nan = self.state.spatial.min_to_nan
+        self.state.spatial.min_to_nan = False
+        try:
+            payload = self._model.get_render_payload(
+                self._shown_data(), self.state, spatial_overlay=layer
+            )
+        finally:
+            self.state.spatial.min_to_nan = min_to_nan
+        self._overlay, _ = _overlay_layer_view(payload, layer)
 
 
 def _layer_labels(overlays: dict[str, Any], names: list[str]) -> list[list[str]]:

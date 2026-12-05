@@ -113,6 +113,14 @@ function overlayRangeControls(v, settings, options, send, sendSelection) {
   return [labelled("range", mode), limits];
 }
 
+// A new overlay plane alone: the overlay of spectra at a new spectral point.
+// With a new view the plane arrives together with it and onNewBlock reads it.
+function onOverlayPlane(v) {
+  if (v.model.get("_view") !== v.view) return;
+  v.overlayZ = layerRows(v.model, "_overlay", v.view.overlay);
+  if (v.Plotly) drawImagePanel(v);
+}
+
 function onOverlayOpacity(v) {
   const value = v.model.get("_overlay_opacity");
   const slider = v.overlayOpacitySlider;

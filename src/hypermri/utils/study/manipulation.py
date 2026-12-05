@@ -3,9 +3,16 @@
 import warnings
 from bisect import bisect_left
 from collections.abc import Callable, Sequence
+from datetime import datetime
 
 import numpy as np
 import xarray as xr
+
+from hypermri.study import StudyError
+
+#: Parameters that differ between any two acquisitions and therefore carry no
+#: information about intentional protocol changes.
+BOOKKEEPING_PARAMETERS = ("experiment_number", "measurement_time", "timestamp")
 
 
 def _get_scan_data_for_stacking(scan):
@@ -23,6 +30,213 @@ def _get_scan_data_for_stacking(scan):
         return data_array
 
     return None
+
+
+def _values_equal(first, second):
+    """Return whether two parameter values are equal, including arrays and containers."""
+    if first is second:
+        return True
+    if isinstance(first, dict) and isinstance(second, dict):
+        return first.keys() == second.keys() and all(
+            _values_equal(first[key], second[key]) for key in first
+        )
+    if isinstance(first, (list, tuple)) and isinstance(second, (list, tuple)):
+        return len(first) == len(second) and all(
+            _values_equal(a, b) for a, b in zip(first, second, strict=True)
+        )
+    if isinstance(first, np.ndarray) or isinstance(second, np.ndarray):
+        try:
+            return bool(np.array_equal(first, second, equal_nan=True))
+        except TypeError:
+            return bool(np.array_equal(first, second))
+    if isinstance(first, float) and isinstance(second, float):
+        if np.isnan(first) and np.isnan(second):
+            return True
+    try:
+        return bool(first == second)
+    except (TypeError, ValueError):
+        return False
+
+
+def _scans_from_study(study, scan_indices, operation):
+    """Return ``(index, scan)`` pairs in request order and the indices not in the study.
+
+    Raises ``ValueError`` naming ``operation`` when none of the indices is in
+    the study.
+    """
+    if scan_indices is None:
+        scan_indices = list(study.dataframe.index)
+    scans = []
+    skipped = {}
+    for idx in scan_indices:
+        try:
+            scans.append((idx, study[idx]))
+        except StudyError:
+            skipped[idx] = "not in the study"
+    if not scans:
+        if skipped:
+            raise ValueError(
+                f"No scans selected for {operation}: none of the requested "
+                f"indices {list(skipped)} is in the study. Available indices: "
+                f"{list(study.dataframe.index)}."
+            )
+        raise ValueError(f"No scans selected for {operation}.")
+    return scans, skipped
+
+
+def _warn_skipped_scans(skipped, n_used, action, stacklevel):
+    """Warn once about left-out scans, listing their indices grouped by reason."""
+    indices_by_reason = {}
+    for idx, reason in skipped.items():
+        indices_by_reason.setdefault(reason, []).append(str(idx))
+    details = "\n".join(
+        f"  {reason}: {', '.join(indices)}"
+        for reason, indices in indices_by_reason.items()
+    )
+    warnings.warn(
+        f"{len(skipped)} of the requested scans were not {action}, "
+        f"{n_used} were:\n{details}",
+        UserWarning,
+        stacklevel=stacklevel,
+    )
+
+
+def _varying_parameters(scans_by_index, ignore):
+    """Return ``{name: {index: value}}`` for parameters that differ between scans."""
+    ignored = set(ignore)
+    parameter_sets = {
+        idx: dict(getattr(scan, "params", None) or {})
+        for idx, scan in scans_by_index.items()
+    }
+    names = sorted(
+        {name for params in parameter_sets.values() for name in params} - ignored
+    )
+    varying = {}
+    for name in names:
+        values = {idx: params.get(name) for idx, params in parameter_sets.items()}
+        first, *others = values.values()
+        if not all(_values_equal(first, value) for value in others):
+            varying[name] = values
+    return varying
+
+
+def find_varying_parameters(
+    study: object,
+    scan_indices: Sequence | None = None,
+    ignore: Sequence[str] = BOOKKEEPING_PARAMETERS,
+) -> dict[str, dict]:
+    """Find the acquisition parameters that differ between scans of a study.
+
+    Compares the standardized parameter mapping ``scan.params`` of the
+    selected scans, for example to find out whether the flip angle,
+    repetition time or RF power was changed between the acquisitions of a
+    series. Arrays, lists and nested dictionaries are compared element by
+    element; two NaN values count as equal. Like
+    :func:`stack_scans_from_study`, requested indices that are not in the
+    study are skipped with a warning.
+
+    Parameters
+    ----------
+    study : hypermri.Study
+        Study that holds the scans.
+    scan_indices : sequence of int or str, or None, optional
+        Scan indices (experiment numbers) or scan names to compare. ``None``
+        (default) compares all scans of the study.
+    ignore : sequence of str, optional
+        Parameter names left out of the comparison. By default the experiment
+        number and the acquisition time stamps, which differ for every
+        acquisition. Pass ``()`` to compare every parameter.
+
+    Returns
+    -------
+    dict of str to dict
+        For each parameter that does not have the same value in all compared
+        scans, a dict from scan index to its value, in the order of
+        ``scan_indices``. A parameter missing from a scan has the value
+        ``None`` there. Values keep the units named by their keys (for
+        example ``flipangle_deg`` in degrees). The mapping is sorted by
+        parameter name and empty when all scans agree.
+
+    Raises
+    ------
+    ValueError
+        If none of the requested indices is in the study.
+
+    Warns
+    -----
+    UserWarning
+        If requested indices are not in the study; the message lists them.
+
+    Notes
+    -----
+    Reads only parameters that are already loaded; no data is read or
+    reconstructed and the scans are not modified.
+
+    Examples
+    --------
+    >>> find_varying_parameters(study, range(8, 14))  # doctest: +SKIP
+    {'flipangle_deg': {8: 10.0, 11: 15.0, 13: 20.0}}
+    """
+    scans, skipped = _scans_from_study(study, scan_indices, "parameter comparison")
+    if skipped:
+        _warn_skipped_scans(skipped, len(scans), "compared", stacklevel=3)
+    return _varying_parameters(dict(scans), ignore)
+
+
+def _format_varying_parameters(varying):
+    """Describe which scan indices share which value of each varying parameter."""
+    if not varying:
+        return (
+            "All stacked scans have the same acquisition parameters "
+            f"(not compared: {', '.join(BOOKKEEPING_PARAMETERS)})."
+        )
+    lines = ["Parameters that differ between the stacked scans:"]
+    for name, values in varying.items():
+        groups = []
+        for idx, value in values.items():
+            for group in groups:
+                if _values_equal(group[0], value):
+                    group[1].append(idx)
+                    break
+            else:
+                groups.append((value, [idx]))
+        described = "; ".join(
+            f"{value!r} (scans {', '.join(str(i) for i in indices)})"
+            for value, indices in groups
+        )
+        lines.append(f"  {name}: {described}")
+    return "\n".join(lines)
+
+
+def _parameter_coordinate(scans, name):
+    """Return the values of parameter ``name`` as a stacking coordinate.
+
+    Returns ``(values, attrs, None)`` when every scan has one scalar value
+    for ``name``, ``(None, None, reason)`` when ``name`` is a parameter of a
+    scan but cannot serve as a one-dimensional coordinate, and
+    ``(None, None, None)`` when ``name`` is no parameter at all. Time zone
+    aware datetimes become ``datetime64`` in the stored local time, with the
+    time zone in ``attrs["timezone"]``.
+    """
+    parameter_sets = [getattr(scan, "params", None) or {} for scan in scans]
+    if not any(name in params for params in parameter_sets):
+        return None, None, None
+    values = []
+    for params in parameter_sets:
+        value = params.get(name)
+        if value is None or isinstance(value, dict):
+            return None, None, "it is missing or not a single value in some scans"
+        array = np.asarray(value)
+        if array.size != 1:
+            return None, None, "it has more than one value per scan"
+        values.append(array.reshape(()).item())
+    attrs = {}
+    if all(isinstance(value, datetime) for value in values):
+        zones = {str(value.tzinfo) for value in values if value.tzinfo is not None}
+        if len(zones) == 1:
+            attrs["timezone"] = zones.pop()
+        values = [np.datetime64(value.replace(tzinfo=None), "ns") for value in values]
+    return np.asarray(values), attrs, None
 
 
 def _extract_sort_value(scan, sort_by):
@@ -61,17 +275,9 @@ def _extract_sort_value(scan, sort_by):
 
 def _prepare_stack_inputs(study, scan_indices, sort_by):
     """Collect scan objects and metadata prior to stacking."""
-    if scan_indices is None:
-        scan_indices = list(study.dataframe.index)
-    else:
-        scan_indices = list(scan_indices)
-
-    scan_objects = []
-    for idx in scan_indices:
-        scan_objects.append(study[idx])
-
-    if not scan_objects:
-        raise ValueError("No scans selected for stacking.")
+    scans, skipped = _scans_from_study(study, scan_indices, "stacking")
+    scan_indices = [idx for idx, _ in scans]
+    scan_objects = [scan for _, scan in scans]
 
     scan_types = [type(scan).__name__ for scan in scan_objects]
     unique_scan_types = set(scan_types)
@@ -107,6 +313,7 @@ def _prepare_stack_inputs(study, scan_indices, sort_by):
         scan_indices_sorted,
         scan_type_class,
         scan_type_name,
+        skipped,
     )
 
 
@@ -162,18 +369,55 @@ def _stack_scan_objects(
     match_orientation_to,
     average_repetitions,
     return_scan_object,
+    skipped_scan_indices=None,
 ):
-    """Stack the provided scan objects into a single DataArray or scan object."""
+    """Stack the provided scan objects into a single DataArray or scan object.
+
+    Scans whose data cannot be obtained are left out; they are reported
+    together with ``skipped_scan_indices`` in one warning and in the
+    ``skipped_scan_indices`` attribute of the result.
+    """
     if not scan_objects:
         raise ValueError("No scan objects were provided for stacking.")
 
-    first_scan = scan_objects[0]
-    first_reco = _get_scan_data_for_stacking(first_scan)
-    if first_reco is None:
-        raise ValueError(
-            "Selected scans contain no stackable data. The first scan has neither "
-            "data nor scanner_data available."
+    skipped = dict(skipped_scan_indices or {})
+    kept_scans, kept_values, kept_indices, source_data = [], [], [], []
+    for position, scan in enumerate(scan_objects):
+        label = (
+            scan_indices_sorted[position]
+            if position < len(scan_indices_sorted)
+            else f"index_{position}"
         )
+        try:
+            data = _get_scan_data_for_stacking(scan)
+        except Exception as error:
+            skipped[label] = (
+                f"loading its data failed ({type(error).__name__}: {error})"
+            )
+            continue
+        if data is None:
+            skipped[label] = "it has neither data nor scanner_data"
+            continue
+        kept_scans.append(scan)
+        kept_values.append(sort_values[position])
+        kept_indices.append(label)
+        source_data.append(data)
+
+    if skipped:
+        _warn_skipped_scans(skipped, len(kept_scans), "stacked", stacklevel=4)
+    if not kept_scans:
+        raise ValueError(
+            "None of the selected scans has stackable data; see the warning "
+            "above for the reason per scan index."
+        )
+    scan_objects, sort_values, scan_indices_sorted = (
+        kept_scans,
+        kept_values,
+        kept_indices,
+    )
+
+    first_scan = scan_objects[0]
+    first_reco = source_data[0]
 
     rotate_k = 0
     has_spatial_dims = "x" in first_reco.dims and "y" in first_reco.dims
@@ -217,18 +461,7 @@ def _stack_scan_objects(
             print(f"  Applying {rotate_k}x90° rotation")
 
     data_list = []
-    for scan_idx, scan in enumerate(scan_objects):
-        data = _get_scan_data_for_stacking(scan)
-        if data is None:
-            scan_label = (
-                scan_indices_sorted[scan_idx]
-                if scan_idx < len(scan_indices_sorted)
-                else f"index_{scan_idx}"
-            )
-            raise ValueError(
-                f"Scan '{scan_label}' has no stackable data. Expected data or scanner_data."
-            )
-
+    for data in source_data:
         if rotate_k != 0 and has_spatial_dims:
             data = data.copy()
             x_axis = list(data.dims).index("x")
@@ -344,12 +577,34 @@ def _stack_scan_objects(
 
     stacked_data = xr.concat(data_list, dim=stack_dim_name, combine_attrs="override")
     stacked_data.attrs.update(common_attrs)
-    stacked_data = stacked_data.assign_coords({stack_dim_name: sort_values})
+    values, coord_attrs, reason = _parameter_coordinate(scan_objects, stack_dim_name)
+    if values is None:
+        stacked_data = stacked_data.assign_coords({stack_dim_name: sort_values})
+        if reason is not None:
+            print(
+                f"{stack_dim_name} is a scan parameter but is not used as "
+                f"coordinate because {reason}; the coordinate holds "
+                f"{'the sort values' if sort_by is not None else 'the scan indices'}."
+            )
+    else:
+        stacked_data = stacked_data.assign_coords(
+            {
+                stack_dim_name: (stack_dim_name, values, coord_attrs),
+                "scan_index": (stack_dim_name, list(scan_indices_sorted)),
+            }
+        )
 
     stacked_data.attrs["scan_indices"] = scan_indices_sorted
     stacked_data.attrs["sorted_by"] = str(sort_by) if sort_by is not None else "None"
     stacked_data.attrs["rotation_applied"] = rotate_k
     stacked_data.attrs["stack_dim_name"] = stack_dim_name
+    stacked_data.attrs["skipped_scan_indices"] = skipped
+    varying = _varying_parameters(
+        dict(zip(scan_indices_sorted, scan_objects, strict=True)),
+        BOOKKEEPING_PARAMETERS,
+    )
+    stacked_data.attrs["varying_parameters"] = varying
+    print(_format_varying_parameters(varying))
 
     if hasattr(first_scan, "n_slices"):
         stacked_data.attrs["n_slices"] = first_scan.n_slices
@@ -503,13 +758,21 @@ def stack_scans_from_study(
     This is a general-purpose function that works for any kind of data (B1, spectroscopy, etc.).
     It can match the orientation of the stacked data to a reference scan.
 
+    Requested indices that are not in the study, and scans whose data cannot
+    be loaded, are left out of the stack. One ``UserWarning`` names every
+    left-out index with its reason, and the same mapping is stored in the
+    ``skipped_scan_indices`` attribute. The acquisition parameters that differ
+    between the stacked scans (see :func:`find_varying_parameters`) are
+    printed and stored in the ``varying_parameters`` attribute.
+
     Parameters
     ----------
     study : hypermri.Study
         Study object containing the scans to stack
     scan_indices : list of int or str, or None
         List of scan indices (int) or scan names (str) to include in the stacked dataset.
-        If None, all scans from the study will be stacked.
+        If None, all scans from the study will be stacked. Indices that are
+        not in the study are skipped with a warning.
     stack_dim_name : str, optional
         Name for the new stacking dimension. Default is 'stack_idx'.
         Examples: 'rfpower_idx', 'slice_idx', 'repetition_idx', etc.
@@ -539,6 +802,38 @@ def stack_scans_from_study(
         If return_scan_object=False: xr.DataArray with stacked data.
         The stacked data has a new first dimension named according to stack_dim_name.
         Coordinates and attributes are preserved from the first scan.
+        Stacking adds these attributes to the data:
+
+        - ``scan_indices``: indices of the stacked scans, in stack order.
+        - ``skipped_scan_indices``: dict from each left-out index to the
+          reason; empty when every requested scan was stacked.
+        - ``varying_parameters``: dict from each acquisition parameter that
+          differs between the stacked scans (for example
+          ``flipangle_deg``) to a dict from scan index to value, in stack
+          order; empty when all scans agree. Experiment number and time
+          stamps are not compared.
+
+        When ``stack_dim_name`` names a scan parameter with one value per
+        scan (for example ``flipangle_deg`` or ``measurement_time``), the
+        coordinate of the stacking dimension holds these values and a second
+        coordinate ``scan_index`` along it holds the scan indices. Time
+        stamps become ``datetime64[ns]`` values in local scanner time, with
+        their UTC offset in the coordinate attribute ``timezone``. A
+        parameter that is missing in a scan or has more than one value (for
+        example ``matrix``) is not used; a printed note says so and the
+        coordinate holds the sort values or the scan indices as without a
+        parameter name.
+
+    Raises
+    ------
+    ValueError
+        If none of the requested scans is in the study or has stackable data.
+
+    Warns
+    -----
+    UserWarning
+        If requested scans were left out; the message lists their indices
+        grouped by reason.
 
     Examples
     --------
@@ -574,6 +869,7 @@ def stack_scans_from_study(
         scan_indices_sorted,
         scan_type_class,
         scan_type_name,
+        skipped,
     ) = _prepare_stack_inputs(
         study=study,
         scan_indices=scan_indices,
@@ -591,6 +887,7 @@ def stack_scans_from_study(
         match_orientation_to=match_orientation_to,
         average_repetitions=average_repetitions,
         return_scan_object=return_scan_object,
+        skipped_scan_indices=skipped,
     )
 
 
@@ -655,6 +952,7 @@ def stack_scans_from_study_with_insertions(
         scan_indices_sorted,
         scan_type_class,
         scan_type_name,
+        skipped,
     ) = _prepare_stack_inputs(
         study=study,
         scan_indices=scan_indices,
@@ -735,4 +1033,5 @@ def stack_scans_from_study_with_insertions(
         match_orientation_to=match_orientation_to,
         average_repetitions=average_repetitions,
         return_scan_object=return_scan_object,
+        skipped_scan_indices=skipped,
     )
