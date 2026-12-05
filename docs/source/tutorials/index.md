@@ -2,11 +2,13 @@
 
 Each tutorial is a short notebook: the code cells are run while the
 documentation is built, and the output below them is the real result.
-The button at the top of each tutorial page downloads it as a Jupyter
-notebook.
+The buttons at the top of each tutorial page download it as a Jupyter
+notebook or run it on [Binder](https://mybinder.org) in the browser, without
+installing anything. A Binder session needs a few minutes to start and is
+deleted after some time without use, so save your own changes locally.
 
-The data of the two pyruvate tutorials are restricted for now; use your own
-study to follow along. The loading, reconstruction
+The two pyruvate tutorials download their in vivo data from Zenodo on first
+use. The loading, reconstruction
 and viewer tutorials use the public *Lego phantom* session of the BrukerAPI
 test data set (Pšorn, Zenodo,
 [doi:10.5281/zenodo.4048253](https://doi.org/10.5281/zenodo.4048253),

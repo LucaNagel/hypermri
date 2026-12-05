@@ -4,6 +4,7 @@
 [![Documentation](https://readthedocs.org/projects/hypermri/badge/?version=stable)](https://hypermri.readthedocs.io/en/stable/)
 [![Tests](https://github.com/LucaNagel/hypermri/actions/workflows/test.yml/badge.svg)](https://github.com/LucaNagel/hypermri/actions/workflows/test.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](https://github.com/LucaNagel/hypermri/blob/main/LICENSE)
+[![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/LucaNagel/hypermri/main?urlpath=lab/tree/notebooks)
 
 **Python research tools for loading, reconstructing, and visualizing MRI data.**
 
@@ -259,7 +260,9 @@ complete, and scanner-reconstructed `2dseq` data is not cut again. See the
 [support matrix](https://hypermri.readthedocs.io/en/stable/support.html)
 for the exact reconstruction contract.
 
-The tutorials in the documentation show more examples.
+The tutorials in the documentation show more examples. To try them without
+installing anything, open them on
+[Binder](https://mybinder.org/v2/gh/LucaNagel/hypermri/main?urlpath=lab/tree/notebooks).
 
 ## Citation
 

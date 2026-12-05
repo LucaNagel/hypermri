@@ -69,10 +69,7 @@ Measurement data
 
 The pages in ``BSSFP_PAGES`` of ``docs/source/conf.py`` use the example dataset
 ``hp_pyruvate_bssfp_mouse`` (Zenodo DOI 10.5281/zenodo.24742011). Read the Docs
-downloads it before the build. The files are restricted, so the download needs
-the token of a Zenodo share link (the part after ``token=`` in the link) in the
-environment variable ``HYPERMRI_ZENODO_TOKEN``. On Read the Docs, keep this
-variable non-public. Locally, set the variable and run::
+downloads it before the build. Locally, run::
 
    hypermri-download-example-data hp_pyruvate_bssfp_mouse
 
@@ -103,9 +100,7 @@ add a new phantom page to that list.
 
 The page ``tutorials/pyruvate_phip_rat_kidney.md`` (``PHIP_PAGES``) uses the
 example dataset ``hp_pyruvate_phip_rat_kidney`` (Zenodo DOI
-10.5281/zenodo.24862308) in the same way. Its files are restricted as well;
-each Zenodo record has its own share link, so its token goes into
-``HYPERMRI_ZENODO_TOKEN_PHIP``::
+10.5281/zenodo.24862308) in the same way::
 
    hypermri-download-example-data hp_pyruvate_phip_rat_kidney
 

@@ -69,7 +69,7 @@ def test_packaged_registry_refuses_fetch_before_filesystem_or_network_access(
 def test_pyruvate_bssfp_example_is_pinned_to_one_zenodo_version():
     """The example fetches one fixed Zenodo file, verified by its SHA-256.
 
-    Provenance: Zenodo record 24742011 (version 2, CC-BY-4.0, restricted
+    Provenance: Zenodo record 24742011 (version 2, CC-BY-4.0, public
     files). The size and the SHA-256 were computed from the author's local copy of the archive.
     """
     info = get_dataset_info("hp_pyruvate_bssfp_mouse")
@@ -81,17 +81,16 @@ def test_pyruvate_bssfp_example_is_pinned_to_one_zenodo_version():
     assert info["checksum"] == (
         "sha256:a71d6c11e0777b2d220d42b410656fbc55553702de6f476567bcc1752c6f37f1"
     )
-    assert info["access_token_env"] == "HYPERMRI_ZENODO_TOKEN"
+    assert "access_token_env" not in info
     assert {"21/method", "22/method"} <= set(info["required_paths"])
 
 
 def test_pyruvate_phip_example_is_pinned_to_one_zenodo_version():
     """The PHIP rat kidney example fetches one fixed Zenodo file, verified by its SHA-256.
 
-    Provenance: Zenodo record 24862308 (CC-BY-4.0, restricted files). The
-    size and the SHA-256 were computed from the author's local copy of the
-    uploaded archive. The restricted files of each Zenodo record need the
-    token of their own share link, hence a token variable of its own.
+    Provenance: Zenodo record 24862308 (CC-BY-4.0, public files). The size
+    and the SHA-256 were computed from the author's local copy of the
+    uploaded archive.
     """
     info = get_dataset_info("hp_pyruvate_phip_rat_kidney")
     assert info["doi"] == "10.5281/zenodo.24862308"
@@ -102,7 +101,7 @@ def test_pyruvate_phip_example_is_pinned_to_one_zenodo_version():
     assert info["checksum"] == (
         "sha256:3e5ca864075f7837306ba635b43f4fe25f6667facc70a24b9e400ad282493e09"
     )
-    assert info["access_token_env"] == "HYPERMRI_ZENODO_TOKEN_PHIP"
+    assert "access_token_env" not in info
     assert {"5/fid", "27/fid", "29/fid", "32/fid"} <= set(info["required_paths"])
 
 

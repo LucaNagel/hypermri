@@ -1,0 +1,6 @@
+#!/bin/bash
+# Binder runs this in the repository root after installing
+# binder/requirements.txt. It writes the tutorial notebooks, the same ones the
+# documentation offers for download, into the folder "notebooks".
+set -euo pipefail
+python scripts/build_docs_notebooks.py --notebook-dir notebooks

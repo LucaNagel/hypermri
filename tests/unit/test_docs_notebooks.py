@@ -82,3 +82,16 @@ def test_every_tutorial_page_converts_to_a_valid_notebook(notebooks, tmp_path):
         assert code, path.name
         assert all(not cell.outputs for cell in code)
         assert not any("HYPERMRI_DOCS_PHANTOM" in cell.source for cell in code)
+
+
+def test_notebook_dir_writes_the_notebooks_binder_opens(notebooks, tmp_path):
+    """binder/postBuild writes the same notebooks into a plain folder."""
+    output = tmp_path / "notebooks"
+    assert notebooks.main(["--notebook-dir", str(output)]) == 0
+
+    pages = notebooks.tutorial_pages()
+    assert sorted(path.name for path in output.iterdir()) == sorted(
+        f"{page.stem}.ipynb" for page in pages
+    )
+    postbuild = (ROOT / "binder" / "postBuild").read_text("utf-8")
+    assert "build_docs_notebooks.py --notebook-dir notebooks" in postbuild

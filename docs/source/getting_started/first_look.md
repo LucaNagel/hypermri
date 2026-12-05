@@ -18,8 +18,7 @@ opens it in the viewer.
 The example is a hyperpolarized [1-13C]pyruvate experiment on a healthy mouse,
 measured at 7 T with Bruker ParaVision 7 (Zenodo,
 [doi:10.5281/zenodo.24742011](https://doi.org/10.5281/zenodo.24742011),
-CC-BY-4.0). Its files are restricted for now and are used to build this
-documentation, so the download below works only with access to them. To follow
+CC-BY-4.0); the cell below downloads it (about 24 MB) on first use. To follow
 along with your own data, set `study_path` to the study folder instead and use
 your own scan numbers.
 

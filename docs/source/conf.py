@@ -174,7 +174,12 @@ html_title = "HyperMRI documentation"
 html_static_path = ["_static"]
 
 # ``tutorial_notebooks`` is filled when the builder starts (see setup below).
-html_context = {"tutorial_notebooks": []}
+# ``binder_ref`` is the Git branch or tag that the Binder button of a tutorial
+# starts: the one Read the Docs builds this version from, locally ``main``.
+html_context = {
+    "tutorial_notebooks": [],
+    "binder_ref": os.environ.get("READTHEDOCS_GIT_IDENTIFIER", "main"),
+}
 
 html_css_files = [
     # "css/numpy-theme.css",

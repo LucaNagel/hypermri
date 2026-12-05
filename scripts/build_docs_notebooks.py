@@ -23,6 +23,11 @@ To write the notebooks by hand into an existing build::
 
     sphinx-build -b html docs/source docs/_build/html
     python scripts/build_docs_notebooks.py
+
+Binder (``binder/postBuild``) writes the same notebooks into the folder
+``notebooks`` of the repository::
+
+    python scripts/build_docs_notebooks.py --notebook-dir notebooks
 """
 
 from __future__ import annotations
@@ -246,6 +251,29 @@ def build_notebooks(build_dir: Path, source_dir: Path = SOURCE_DIR) -> list[Path
     Returns
     -------
     list of pathlib.Path
+        Written files, as :func:`write_notebooks` returns them.
+
+    Raises
+    ------
+    ValueError
+        If a tutorial page cannot be converted (see :func:`tutorial_notebook`).
+    """
+    return write_notebooks(build_dir / NOTEBOOK_FOLDER, source_dir)
+
+
+def write_notebooks(output: Path, source_dir: Path = SOURCE_DIR) -> list[Path]:
+    """Write one notebook per tutorial page into a folder.
+
+    Parameters
+    ----------
+    output : pathlib.Path
+        Folder that receives the notebooks; it is created if missing.
+    source_dir : pathlib.Path
+        Source folder of the documentation.
+
+    Returns
+    -------
+    list of pathlib.Path
         Written files, ``<page name>.ipynb`` for every page of
         :func:`tutorial_pages`. Existing files of the same name are
         overwritten.
@@ -255,7 +283,6 @@ def build_notebooks(build_dir: Path, source_dir: Path = SOURCE_DIR) -> list[Path
     ValueError
         If a tutorial page cannot be converted (see :func:`tutorial_notebook`).
     """
-    output = build_dir / NOTEBOOK_FOLDER
     output.mkdir(parents=True, exist_ok=True)
     written = []
     for page in tutorial_pages(source_dir):
@@ -281,14 +308,24 @@ def main(argv: list[str] | None = None) -> int:
         Process exit code, 0 on success.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument(
         "--build-dir",
         type=Path,
         default=BUILD_DIR,
         help="built HTML documentation to add the notebooks to",
     )
+    target.add_argument(
+        "--notebook-dir",
+        type=Path,
+        help="folder to write the notebooks to directly, for example for Binder",
+    )
     args = parser.parse_args(argv)
-    for path in build_notebooks(args.build_dir):
+    if args.notebook_dir is not None:
+        written = write_notebooks(args.notebook_dir)
+    else:
+        written = build_notebooks(args.build_dir)
+    for path in written:
         print(path)
     return 0
 

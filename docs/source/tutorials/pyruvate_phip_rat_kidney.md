@@ -20,8 +20,7 @@ anatomy and the physiology of the animal.
 
 The example data are on Zenodo
 ([doi:10.5281/zenodo.24862308](https://doi.org/10.5281/zenodo.24862308),
-CC-BY-4.0). The files are restricted for now and are used to build this
-documentation. Two viewers are embedded as saved views that work without
+CC-BY-4.0). Two viewers are embedded as saved views that work without
 Python; the fit tool and the sliders that need new data from Python work only
 in Jupyter.
 
@@ -37,8 +36,8 @@ import numpy as np
 
 ## Data loading
 
-`fetch_example_data` downloads the example study, which works only with
-access to its restricted files. For your own data, set `path` to the study
+`fetch_example_data` downloads the example study (about 52 MB) on first
+use. For your own data, set `path` to the study
 folder and use your own scan numbers. The `Key` column is the experiment
 number `E` in ParaVision.
 
