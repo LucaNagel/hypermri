@@ -79,12 +79,20 @@ of a view with the same browser code into one HTML file;
 in ``PYTHON_GROUPS`` in ``browser/viewer.js`` are switched off there; a new
 control group that needs Python belongs in that list, and a single input in an
 otherwise browser-only group is marked with ``needsPython``. The anatomy slice
-and the dimensions in ``SAVED_INDEX_DIMS`` (the metabolite) are the Python
-answers saved for every choice: ``to_html`` renders each combination and
-stores the traits that change as ``_saved_choices``, with equal values kept
-once, and the snapshot model shows them when a slider sends its controls. A
+and the dimensions in ``SAVED_INDEX_DIMS`` (the metabolite, and runs and
+repetitions within ``SAVED_CHOICES_LIMIT`` and ``SAVED_CHOICES_BUDGET_BYTES``)
+are the Python answers saved for every choice: ``to_html`` renders each
+combination and stores the traits that change as ``_saved_choices``, with
+equal values and equal keys of a dictionary trait kept once and long float
+lists as float32, and the snapshot model shows them when a slider sends its
+controls. A
 slider whose values are saved carries the class ``hm-csi-snapshot-saved`` and
-stays switched on. The documentation's viewer frames
+stays switched on. The curves behind the time course are saved as
+``_time_curves`` up to ``SNAPSHOT_TIME_CURVES_BYTES`` and without a mask time
+course; the snapshot model then answers a new spectral point, a
+``time_course`` range message and "Follow point" itself, with the mean that
+``curve_range_mean`` computes in Python, and the range inputs carry
+``hm-csi-snapshot-saved``. The documentation's viewer frames
 are written by ``scripts/build_docs_snapshots.py``; run it after a visible
 change to the viewer.
 

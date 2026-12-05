@@ -10,6 +10,9 @@ by hand in Chrome; these tests cover the page contents.
 import base64
 import json
 import re
+import shutil
+import subprocess
+from importlib.resources import files as resource_files
 from types import SimpleNamespace
 
 import numpy as np
@@ -21,6 +24,7 @@ from plotly.offline import get_plotlyjs_version  # noqa: E402
 # Pytest puts this test directory on sys.path (rootdir-less "prepend" import
 # mode), so the sibling module imports by its basename even under python -I.
 from test_scan_view import (  # noqa: E402
+    _csi,
     _interleaved_image,
     _stacked_anatomy_scan,
     _stacked_csi,
@@ -28,7 +32,7 @@ from test_scan_view import (  # noqa: E402
 )
 from test_scan_view import _state as _plot_state  # noqa: E402
 
-from hypermri.visualization.scan_view import plot_scan  # noqa: E402
+from hypermri.visualization.scan_view import plot_scan, snapshot  # noqa: E402
 
 _STATE = re.compile(
     r'<script id="hypermri-state" type="application/json">(.*?)</script>', re.S
@@ -91,12 +95,35 @@ def test_snapshot_rejects_an_unknown_plotly_source():
         view.to_html(plotly_js="local")
 
 
+def _decoded_value(value):
+    """Return a saved value as the widget sent it (as snapshot.js decodes it)."""
+    if isinstance(value, list):
+        return [_decoded_value(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if "base64" in value:
+        return base64.b64decode(value["base64"])
+    if "float32" in value:
+        floats = np.frombuffer(base64.b64decode(value["float32"]), dtype="<f4")
+        return [None if np.isnan(x) else float(x) for x in floats]
+    return {key: _decoded_value(item) for key, item in value.items()}
+
+
 def _decoded(choices, choice, name):
     """Return the saved value of trait *name* for *choice*, decoded."""
-    value = choices["values"][choice["traits"][name]]
-    if isinstance(value, dict) and "base64" in value:
-        return base64.b64decode(value["base64"])
-    return value
+    reference = choice["traits"][name]
+    if isinstance(reference, dict):
+        return {
+            key: _decoded_value(choices["values"][position])
+            for key, position in reference.items()
+        }
+    return _decoded_value(choices["values"][reference])
+
+
+@pytest.fixture
+def metabolites_only(monkeypatch):
+    """Save only the metabolite slider, as the anatomy tests expect."""
+    monkeypatch.setattr(snapshot, "SAVED_INDEX_DIMS", ("metabolite_idx",))
 
 
 def _shown(view):
@@ -129,7 +156,7 @@ def _metabolite_controls(view, metabolite):
     return {**view._controls, "indices": indices}
 
 
-def test_snapshot_saves_every_anatomy_slice_and_keeps_the_view():
+def test_snapshot_saves_every_anatomy_slice_and_keeps_the_view(metabolites_only):
     view = _anatomy_view()
     view.set_anatomy_slice(4)
     before = _shown(view)
@@ -154,6 +181,9 @@ def test_snapshot_saves_every_anatomy_slice_and_keeps_the_view():
     assert _decoded(choices, by_slice[0], "_anatomy") != before["anatomy"]
     # "Follow map" and slice 4 draw the same anatomy plane, stored once.
     assert by_slice[None]["traits"]["_anatomy"] == by_slice[4]["traits"]["_anatomy"]
+    # Parts of the view trait that no slice changes are stored once.
+    shapes = {choice["traits"]["_view"]["shape"] for choice in by_slice.values()}
+    assert len(shapes) == 1
 
     assert _shown(view) == before
 
@@ -183,7 +213,7 @@ def test_snapshot_saves_every_metabolite_and_keeps_the_view():
     assert _shown(view) == before
 
 
-def test_snapshot_saves_every_anatomy_slice_for_every_metabolite():
+def test_snapshot_saves_every_anatomy_slice_for_every_metabolite(metabolites_only):
     view = _anatomy_view(split_metabolites=True)
     assert view._view["other_dims"]["metabolite_idx"] == 2
     before = _shown(view)
@@ -209,6 +239,149 @@ def test_snapshot_saves_every_anatomy_slice_for_every_metabolite():
     assert _shown(view) == before
 
 
-def test_snapshot_without_anatomy_or_metabolites_saves_no_choices():
+def _single_repetition_view():
+    state = _plot_state()
+    state.spatial.slice_indices = {**state.spatial.slice_indices, "repetition_idx": 0}
+    view, _ = _view(_csi(n_rep=1), state)
+    return view
+
+
+def test_snapshot_without_saved_sliders_saves_no_choices():
+    view = _single_repetition_view()
+    assert view._view["other_dims"]["repetition_idx"] == 1
+    assert "_saved_choices" not in _state(view.to_html(plotly_js="cdn"))
+
+
+def test_snapshot_saves_every_repetition_of_a_small_block():
+    view, _ = _view()
+    assert view._view["other_dims"]["repetition_idx"] == 3
+    expected = {}
+    for repetition in range(3):
+        indices = {**view._controls["indices"], "repetition_idx": repetition}
+        view._controls = {**view._controls, "indices": indices}
+        expected[repetition] = bytes(view._block)
+    assert len(set(expected.values())) == 3
+    before = _shown(view)
+    choices = _state(view.to_html(plotly_js="cdn"))["_saved_choices"]
+
+    assert choices["anatomy"] is False and choices["dims"] == ["repetition_idx"]
+    by_repetition = {
+        choice["indices"]["repetition_idx"]: choice for choice in choices["choices"]
+    }
+    assert sorted(by_repetition) == [0, 1, 2]
+    for repetition, choice in by_repetition.items():
+        assert _decoded(choices, choice, "_block") == expected[repetition]
+        controls = _decoded(choices, choice, "_controls")
+        assert controls["indices"]["repetition_idx"] == repetition
+    assert _shown(view) == before
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("SAVED_CHOICES_BUDGET_BYTES", 100), ("SAVED_CHOICES_LIMIT", 2)],
+)
+def test_snapshot_leaves_out_sliders_beyond_the_budget(monkeypatch, name, value):
+    monkeypatch.setattr(snapshot, name, value)
     view, _ = _view()
     assert "_saved_choices" not in _state(view.to_html(plotly_js="cdn"))
+
+
+def test_saved_float_lists_are_float32_with_gaps():
+    curve = [0.5, None, *np.linspace(-1.0, 1.0, 70).tolist()]
+    value = {"x": list(range(80)), "curves": [{"name": "fit", "y": curve}]}
+    compact = snapshot._compact(value)
+
+    assert compact["x"] == value["x"]
+    assert set(compact["curves"][0]["y"]) == {"float32"}
+    decoded = _decoded_value(compact)["curves"][0]["y"]
+    assert decoded[1] is None
+    np.testing.assert_allclose(
+        [y for y in decoded if y is not None],
+        [y for y in curve if y is not None],
+        rtol=1e-7,
+        atol=1e-7,
+    )
+    short = [0.1, 0.2]
+    assert snapshot._compact(short) == short
+
+
+def test_snapshot_saves_the_curves_behind_the_time_course():
+    view, _ = _view()
+    state = _state(view.to_html(plotly_js="cdn"))
+    saved = np.frombuffer(
+        base64.b64decode(state["_time_curves"]["base64"]), dtype=np.float32
+    )
+    np.testing.assert_array_equal(saved, view._time_curves.ravel())
+
+
+@pytest.mark.parametrize("mask", [False, True])
+def test_snapshot_leaves_out_large_or_masked_time_curves(monkeypatch, mask):
+    view, _ = _view()
+    if mask:
+        view.add_mask("roi")
+        view.show_time_course_mask("roi")
+    else:
+        monkeypatch.setattr(snapshot, "SNAPSHOT_TIME_CURVES_BYTES", 100)
+    assert "_time_curves" not in _state(view.to_html(plotly_js="cdn"))
+
+
+def test_snapshot_time_course_follows_the_spectral_point_as_python_does():
+    """snapshot.js computes the time course Python sends for a point and a range."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    view, _ = _view()
+    state = _state(view.to_html(plotly_js="cdn"))
+    source = (
+        resource_files("hypermri.visualization")
+        .joinpath("browser", "snapshot.js")
+        .read_text(encoding="utf-8")
+    )
+    # Everything but the call that starts the viewer on a page.
+    functions = source[: source.rindex("render({")]
+    body = f"""
+    const model = snapshotModel({json.dumps(state)});
+    const shown = () => [
+      Array.from(new Float32Array(model.get("_time_block").buffer)),
+      model.get("_time_course"),
+    ];
+    model.set("selection", {{ ...model.get("selection"), curve_index: 20 }});
+    const point = shown();
+    model.send({{ type: "time_course", range: [30.2, 25.9] }});
+    const range = shown();
+    model.set("selection", {{ ...model.get("selection"), curve_index: 40 }});
+    const kept = shown();
+    model.send({{ type: "time_course", range: null }});
+    console.log(JSON.stringify([point, range, kept, shown()]));
+    """
+    result = subprocess.run(
+        [node, "-e", functions + body],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    point, range_, kept, follow = json.loads(result.stdout)
+
+    def python_course():
+        means = np.frombuffer(bytes(view._time_block), dtype=np.float32)
+        course = {k: view._time_course[k] for k in point[1]}
+        return means, course
+
+    # Float32 sums in another order than numpy's: rounding differences only.
+    tolerance = {"rtol": 1e-6, "atol": 1e-6}
+    view.selection = {**view.selection, "curve_index": 20}
+    means, course = python_course()
+    np.testing.assert_allclose(point[0], means, **tolerance)
+    assert point[1] == course
+    view.set_time_course_range(30.2, 25.9)
+    means, course = python_course()
+    np.testing.assert_allclose(range_[0], means, **tolerance)
+    assert range_[1] == course and course["range"] == [26, 30]
+    # A chosen range stays when the spectral point moves.
+    assert kept == range_
+    view.selection = {**view.selection, "curve_index": 40}
+    view.set_time_course_range(None, None)
+    means, course = python_course()
+    np.testing.assert_allclose(follow[0], means, **tolerance)
+    assert follow[1] == course and course["follows_point"] is True

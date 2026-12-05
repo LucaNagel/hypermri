@@ -5,6 +5,8 @@
 // inputs (in the displayed spectral unit); "follow point" shows the value at
 // the selected spectral point again. "mask mean" adds the mean inside the
 // chosen mask. All changes go to Python as a `{type: "time_course"}` message.
+// An HTML snapshot with the time curves saved answers the range and "follow
+// point" itself (snapshot.js); the other inputs need Python.
 
 function sendTimeCourse(v, content) {
   v.model.send({ type: "time_course", ...content });
@@ -42,6 +44,9 @@ function timeCourseControls(v) {
   maskBox.addEventListener("change", () =>
     sendTimeCourse(v, { mask: maskBox.checked ? v.activeMask : null }),
   );
+  if (v.isSnapshot && v.model.get("_time_curves")) {
+    for (const input of [lower, upper, follow]) input.classList.add("hm-csi-snapshot-saved");
+  }
   items.push(
     labelled(`from${unit}`, lower),
     labelled("to", upper),

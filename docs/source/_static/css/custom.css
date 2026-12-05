@@ -114,3 +114,21 @@ iframe.hm-snapshot.hm-explainer {
 .hm-tutorial-cards .sd-card-title {
     font-size: 1.05rem;
 }
+
+/* Notebook download and Binder links at the top of each tutorial page */
+.hm-notebook-download {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.hm-notebook-download .btn {
+  border: 1px solid var(--pst-color-border);
+  color: var(--pst-color-text-base);
+  white-space: nowrap;
+}
+
+.hm-notebook-download .btn:hover {
+  border-color: var(--pst-color-primary);
+  color: var(--pst-color-primary);
+}

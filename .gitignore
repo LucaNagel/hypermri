@@ -305,3 +305,6 @@ examples
 
 # Tutorial card images are written into the HTML build, never the sources.
 /docs/source/_static/thumbnails/
+
+# Tutorial notebooks written by binder/postBuild
+/notebooks/

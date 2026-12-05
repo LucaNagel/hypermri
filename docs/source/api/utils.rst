@@ -1,12 +1,13 @@
 Utilities
 =========
 
-The utilities package provides a comprehensive set of helper functions and classes
-organized by domain.
+Helpers that several parts of HyperMRI share, grouped by topic. Start with
+:doc:`utils/study` for working with a whole study (summaries, stacking scans)
+and :doc:`utils/io` for reading and writing files.
 
 .. toctree::
    :maxdepth: 2
-   :caption: Utility Modules:
+   :caption: Utility modules
 
    utils/mathematics
    utils/physics

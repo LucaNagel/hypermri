@@ -131,6 +131,7 @@ else:
 # dataset cache; Read the Docs downloads it before the build. With the data,
 # the HTML build also writes the views of these pages and of the landing page
 # to ``_static/generated`` and sets the tag ``bssfp_views``, which shows them.
+# The PHIP tutorial works the same way with the tag ``phip_views``.
 BSSFP_DATASET = "hp_pyruvate_bssfp_mouse"
 BSSFP_PAGES = [
     "getting_started/first_look.md",
@@ -139,6 +140,26 @@ BSSFP_PAGES = [
 _has_bssfp = is_dataset_cached(BSSFP_DATASET)
 if not _has_bssfp:
     nb_execution_excludepatterns += BSSFP_PAGES
+
+# The PHIP pyruvate tutorial reads its example dataset the same way; without
+# it the page shows its code without output.
+PHIP_DATASET = "hp_pyruvate_phip_rat_kidney"
+PHIP_PAGES = ["tutorials/pyruvate_phip_rat_kidney.md"]
+_has_phip = is_dataset_cached(PHIP_DATASET)
+if not _has_phip:
+    nb_execution_excludepatterns += PHIP_PAGES
+
+# Tag that shows the views of a dataset, and whether its data are cached.
+EXAMPLE_VIEW_TAGS = {
+    BSSFP_DATASET: ("bssfp_views", _has_bssfp),
+    PHIP_DATASET: ("phip_views", _has_phip),
+}
+
+# Read the Docs stops a build after 15 minutes. There the build leaves out the
+# saved view that fits the four PHIP shots again, and the page omits it; every
+# other build writes it and sets the tag ``phip_fit_view``, which shows it.
+ON_READTHEDOCS = os.environ.get("READTHEDOCS") == "True"
+PHIP_FIT_VIEW = ("phip_stacked_fit", "phip_fit_view")
 
 templates_path = ["_templates"]
 exclude_patterns = [
@@ -157,6 +178,14 @@ html_theme = "pydata_sphinx_theme"
 html_title = "HyperMRI documentation"
 
 html_static_path = ["_static"]
+
+# ``tutorial_notebooks`` is filled when the builder starts (see setup below).
+# ``binder_ref`` is the Git branch or tag that the Binder button of a tutorial
+# starts: the one Read the Docs builds this version from, locally ``main``.
+html_context = {
+    "tutorial_notebooks": [],
+    "binder_ref": os.environ.get("READTHEDOCS_GIT_IDENTIFIER", "main"),
+}
 
 html_css_files = [
     # "css/numpy-theme.css",
@@ -189,6 +218,8 @@ html_theme_options = {
             "icon": "fa-brands fa-github",
         },
     ],
+    # Link to the downloadable notebook at the top of each tutorial page.
+    "article_header_end": ["notebook-download.html"],
     "footer_start": ["copyright"],
     "footer_end": ["theme-version"],
 }
@@ -220,9 +251,11 @@ def setup(app):
                 node["reftarget"] = "builtins.type"
 
     app.connect("doctree-read", _qualify_builtin_type_references)
-    app.connect("builder-inited", _show_bssfp_views)
+    app.connect("builder-inited", _show_example_views)
+    app.connect("builder-inited", _list_tutorial_notebooks)
+    app.connect("build-finished", _write_tutorial_notebooks)
     # The card images are photographed from the views, so the views come first.
-    app.connect("build-finished", _write_bssfp_views)
+    app.connect("build-finished", _write_example_views)
     app.connect("build-finished", _write_tutorial_thumbnails)
 
 
@@ -239,33 +272,67 @@ def _load_script(name):
     return module
 
 
-def _show_bssfp_views(app):
-    """Set the tag ``bssfp_views`` when this build writes the bSSFP views."""
+def _show_example_views(app):
+    """Set the tag of each example dataset whose views this build writes."""
     from sphinx.util import logging
 
-    if not _has_bssfp:
-        logging.getLogger(__name__).info(
-            "Dataset %s is not in the cache: its pages show code without output. "
-            "Run 'hypermri-download-example-data %s' to add the output.",
-            BSSFP_DATASET,
-            BSSFP_DATASET,
-        )
-    elif app.builder.name in ("html", "dirhtml"):
-        app.tags.add("bssfp_views")
+    for dataset, (tag, cached) in EXAMPLE_VIEW_TAGS.items():
+        if not cached:
+            logging.getLogger(__name__).info(
+                "Dataset %s is not in the cache: its pages show code without "
+                "output. Run 'hypermri-download-example-data %s' to add the output.",
+                dataset,
+                dataset,
+            )
+        elif app.builder.name in ("html", "dirhtml"):
+            app.tags.add(tag)
+            if dataset == PHIP_DATASET and not ON_READTHEDOCS:
+                app.tags.add(PHIP_FIT_VIEW[1])
 
 
-def _write_bssfp_views(app, exception):
-    """Write the bSSFP views into the finished HTML build.
+def _list_tutorial_notebooks(app):
+    """Name the pages that link to their notebook at the top.
 
-    They hold measured data of many slices and are too large for the
-    repository. An error stops the build, because the pages link to them.
+    ``html_context["tutorial_notebooks"]`` holds the page names, for example
+    ``"tutorials/loading"``; ``_templates/notebook-download.html`` reads it.
+    """
+    pages = _load_script("build_docs_notebooks").tutorial_pages()
+    app.config.html_context["tutorial_notebooks"] = [
+        f"tutorials/{page.stem}" for page in pages
+    ]
+
+
+def _write_tutorial_notebooks(app, exception):
+    """Write the downloadable notebooks of the tutorials into the HTML build.
+
+    Every tutorial page links to its notebook, so an error stops the build.
     """
     from pathlib import Path
 
-    if exception is None and app.tags.has("bssfp_views"):
-        _load_script("build_docs_snapshots").build_example_views(
-            Path(app.outdir) / "_static" / "generated"
-        )
+    if exception is None and app.builder.format == "html":
+        _load_script("build_docs_notebooks").build_notebooks(Path(app.outdir))
+
+
+def _write_example_views(app, exception):
+    """Write the views of the cached example datasets into the HTML build.
+
+    They hold measured data of many slices and are too large for the
+    repository. An error stops the build, because the pages link to them.
+    Without the tag ``phip_fit_view`` the stacked PHIP fit view is left out.
+    """
+    from pathlib import Path
+
+    if exception is not None:
+        return
+    view, view_tag = PHIP_FIT_VIEW
+    for dataset, (tag, _cached) in EXAMPLE_VIEW_TAGS.items():
+        if app.tags.has(tag):
+            skip = set()
+            if dataset == PHIP_DATASET and not app.tags.has(view_tag):
+                skip = {view}
+            _load_script("build_docs_snapshots").build_example_views(
+                dataset, Path(app.outdir) / "_static" / "generated", skip=skip
+            )
 
 
 def _write_tutorial_thumbnails(app, exception):
@@ -287,6 +354,8 @@ def _write_tutorial_thumbnails(app, exception):
         names = sorted(thumbnails.THUMBNAILS)
         if not app.tags.has("bssfp_views"):
             names.remove("pyruvate_bssfp")
+        if not app.tags.has("phip_views"):
+            names.remove("pyruvate_phip_rat_kidney")
         written = thumbnails.build_thumbnails(Path(app.outdir), names)
     except Exception as error:  # noqa: BLE001 - the images are optional
         logger.info("Tutorial card images skipped: %s", error)

@@ -1,11 +1,22 @@
 Analysis
 ========
 
-Spectroscopy utilities and fitting pipelines exposed for scripting and notebook workflows.
+Numerical analysis of reconstructed, labelled data. The functions take and
+return :class:`xarray.DataArray` or :class:`xarray.Dataset` objects and keep
+their dimensions, coordinates and units; none of them needs the viewer.
+
+- :doc:`analysis/spectroscopy`: frequency axes, peaks, noise, SNR, spectral
+  fitting and the conversion kinetics of hyperpolarized substrates.
+- :doc:`analysis/fitting`: the general fitting framework, its models and the
+  labelled fit results.
+- :doc:`analysis/anatomical`, :doc:`analysis/dce`,
+  :doc:`analysis/physiology`, :doc:`analysis/denoising` and
+  :doc:`analysis/spatial_filtering` for images, contrast-agent curves,
+  breathing and temperature traces, and noise reduction.
 
 .. toctree::
    :maxdepth: 2
-   :caption: Analysis Modules:
+   :caption: Analysis modules
 
    analysis/anatomical
    analysis/dce

@@ -16,8 +16,7 @@ The study we explore was conducted on a healthy mouse. After positioning and shi
 
 The example data are on Zenodo
 ([doi:10.5281/zenodo.24742011](https://doi.org/10.5281/zenodo.24742011),
-CC-BY-4.0). The files are restricted for now and are used to build this
-documentation. The frames on this page are views saved with `view.to_html()`.
+CC-BY-4.0). The frames on this page are views saved with `view.to_html()`.
 Controls that need a running Python, such as tools and processing, are
 switched off there; run the cells in Jupyter to use them.
 
@@ -35,7 +34,7 @@ import numpy as np
 
 ## Data loading
 
-Load the scan data using `hm.Study`. `fetch_example_data` downloads the example study, which works only with access to its restricted files. For your own data, set `path` to the study folder and use your own scan numbers. You can add specific keywords to get an overview of the data using the `keywords` argument, e.g. in this case `flipangle_deg` to see the used flipangle in degree.
+Load the scan data using `hm.Study`. `fetch_example_data` downloads the example study (about 24 MB) on first use. For your own data, set `path` to the study folder and use your own scan numbers. You can add specific keywords to get an overview of the data using the `keywords` argument, e.g. in this case `flipangle_deg` to see the used flipangle in degree.
 
 The parameters that are always given are the `Key`, which equates to the experiment number `E` in Bruker ParaVision. Both `SequenceClass` and `Sequence Type` indicate the measurement technique. `Reconstructions` lists the reconstructions stored by ParaVision; there is usually one, but more can be added in ParaVision, for example a phase image.
 
@@ -274,7 +273,7 @@ plot_side_by_side(t2_ax, t2_cor)
 
 Optional: Save the masks here:
 
-```python
+```{code-block} python
 from hypermri.utils.io.files import save_data
 
 save_data(

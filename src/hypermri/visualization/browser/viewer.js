@@ -221,7 +221,7 @@ function onSelection(v) {
 }
 
 // In a snapshot only the anatomy slice and the indices of saved dimensions
-// (the metabolite) have values saved for every choice.
+// (SAVED_INDEX_DIMS in snapshot.py) have values saved for every choice.
 function snapshotAnswers(v, update) {
   const saved = v.model.get("_saved_choices");
   if (!saved) return false;
