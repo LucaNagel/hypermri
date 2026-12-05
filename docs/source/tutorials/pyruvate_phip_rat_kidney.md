@@ -224,8 +224,10 @@ fit_params
 
 `fit_spectrum` fits every repetition and channel. The result is again an
 xarray Dataset with the coordinates of the data. On a laptop with several
-cores one fit takes about half a minute; on Binder, which gives a session one
-CPU, it takes two to three minutes, and this tutorial runs six fits.
+cores one fit of a scan takes about half a minute; on Binder, which gives a
+session one CPU, it takes two to three minutes. This tutorial fits nine scans
+in all (the stack below fits the four shots again), about 20 minutes on
+Binder.
 
 ```{code-cell} ipython3
 fit_results = fit_spectrum(data=nspect_2.data, fit_params=fit_params)
@@ -392,6 +394,8 @@ The viewer gets a `run_idx` slider to switch between the shots, and one fit
 covers all of them:
 
 ```{code-cell} ipython3
+:tags: [skip-execution]
+
 fit_results_stacked = fit_spectrum(data=run_data_stacked.data, fit_params=fit_params)
 ```
 
@@ -403,6 +407,7 @@ state.spectral.time_course_window = (0, 50)
 run_data_stacked.plot(overlay=fit_results_stacked, state=state)
 ```
 
+`````{only} phip_fit_view
 The saved view shows the four shots with their fitted spectra and the fitted
 amplitude of every metabolite over time; the `run_idx` slider chooses the
 shot and `repetition_idx` the time point:
@@ -413,6 +418,7 @@ shot and `repetition_idx` the time point:
         title="Stacked PHIP shots with their fitted spectra"></iframe>
 ```
 ````
+`````
 
 ## Kinetic modelling
 

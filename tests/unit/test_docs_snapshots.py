@@ -66,3 +66,26 @@ def test_example_views_belong_to_registered_datasets(snapshots, tmp_path):
     }
     with pytest.raises(KeyError):
         snapshots.build_example_views("unknown_dataset", tmp_path)
+    with pytest.raises(KeyError, match="not views of"):
+        snapshots.build_example_views(
+            "hp_pyruvate_phip_rat_kidney", tmp_path, skip={"unknown_view"}
+        )
+
+
+def test_skipped_example_view_is_not_computed(snapshots, monkeypatch, tmp_path):
+    """Read the Docs leaves out the view that fits the four PHIP shots."""
+    import hypermri
+    import hypermri.datasets
+
+    monkeypatch.setattr(hypermri.datasets, "fetch_example_data", lambda *a, **k: "p")
+    monkeypatch.setattr(hypermri, "Study", lambda *a, **k: "study")
+    written = {}
+    monkeypatch.setattr(
+        snapshots, "_write_views", lambda study, views, output: written.update(views)
+    )
+
+    snapshots.build_example_views(
+        "hp_pyruvate_phip_rat_kidney", tmp_path, skip={"phip_stacked_fit"}
+    )
+
+    assert set(written) == {"phip_nspect_t2"}

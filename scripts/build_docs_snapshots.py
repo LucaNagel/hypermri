@@ -200,7 +200,9 @@ def _write_views(study, views: dict[str, Callable], output: Path) -> list[Path]:
     return written
 
 
-def build_example_views(dataset: str, output: Path) -> list[Path]:
+def build_example_views(
+    dataset: str, output: Path, skip: set[str] | frozenset[str] = frozenset()
+) -> list[Path]:
     """Write the views of a cached example dataset.
 
     Parameters
@@ -210,16 +212,21 @@ def build_example_views(dataset: str, output: Path) -> list[Path]:
     output : pathlib.Path
         Directory for the HTML files, normally ``_static/generated`` of a
         built documentation; created when missing.
+    skip : set of str, optional
+        Names of views of the dataset not to write, for example
+        ``{"phip_stacked_fit"}``, whose spectral fit takes minutes.
 
     Returns
     -------
     list of pathlib.Path
-        Written files, one ``<name>.html`` per view of the dataset.
+        Written files, one ``<name>.html`` per view of the dataset that is
+        not skipped.
 
     Raises
     ------
     KeyError
-        If ``dataset`` has no views in :data:`EXAMPLE_VIEWS`.
+        If ``dataset`` has no views in :data:`EXAMPLE_VIEWS`, or if ``skip``
+        names a view the dataset does not have.
 
     Notes
     -----
@@ -232,6 +239,13 @@ def build_example_views(dataset: str, output: Path) -> list[Path]:
     from hypermri.datasets import fetch_example_data
 
     views = EXAMPLE_VIEWS[dataset]
+    unknown = set(skip) - set(views)
+    if unknown:
+        raise KeyError(
+            f"build_example_views: {sorted(unknown)} are not views of {dataset}; "
+            f"its views are {sorted(views)}."
+        )
+    views = {name: make_view for name, make_view in views.items() if name not in skip}
     study = Study(fetch_example_data(dataset, quiet=True), verbose=False)
     return _write_views(study, views, output)
 

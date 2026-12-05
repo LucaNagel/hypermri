@@ -13,6 +13,9 @@ A downloaded notebook holds what a reader runs in Jupyter, without outputs:
 * ``{code-cell}`` blocks become code cells, except those tagged
   ``remove-cell`` or ``remove-input``, which only serve the documentation
   build (its data path, a static stand-in for an interactive figure);
+* a ``{code-cell}`` tagged ``skip-execution``, which the documentation build
+  does not run because it takes too long there, becomes an ordinary code cell
+  without that tag, so that it runs in Jupyter;
 * ordinary ``python`` and ``ipython`` code blocks become code cells, because
   they hold the interactive steps the build cannot run;
 * ``{code-block}`` blocks stay in the text as an example that is not run;
@@ -52,6 +55,7 @@ _FENCE = re.compile(r"^(?P<ticks>`{3,})(?P<info>.*)$")
 _ROLE = re.compile(r"\{(?P<role>[a-z:]+)\}`(?P<text>[^`]+)`")
 _CODE_ROLES = {"class", "func", "meth", "attr", "mod", "data", "obj", "exc"}
 _BUILD_ONLY_TAGS = {"remove-cell", "remove-input"}
+_BUILD_ONLY_CELL_TAGS = {"skip-execution"}
 _DROPPED_DIRECTIVES = {"raw", "only"}
 
 
@@ -213,8 +217,9 @@ def tutorial_notebook(text: str, name: str = "page") -> nbformat.NotebookNode:
             if _BUILD_ONLY_TAGS.isdisjoint(tags):
                 flush_markdown()
                 cell = nbformat.v4.new_code_cell("\n".join(source))
-                if tags:
-                    cell.metadata["tags"] = tags
+                kept_tags = [tag for tag in tags if tag not in _BUILD_ONLY_CELL_TAGS]
+                if kept_tags:
+                    cell.metadata["tags"] = kept_tags
                 cells.append(cell)
         elif kind == "code-block":
             language = directive.group("argument") or ""

@@ -53,6 +53,17 @@ def test_build_only_cells_and_raw_blocks_are_left_out(notebooks):
     assert notebook.cells[1].metadata["tags"] == ["remove-stderr"]
 
 
+def test_cell_skipped_by_the_build_runs_in_the_notebook(notebooks):
+    """A cell the build skips is a normal code cell in the downloaded notebook."""
+    page = HEADER + (
+        "# Title\n\n"
+        "```{code-cell} ipython3\n:tags: [skip-execution]\n\nfit = slow()\n```\n"
+    )
+    notebook = notebooks.tutorial_notebook(page)
+    assert _cells(notebook) == [("markdown", "# Title"), ("code", "fit = slow()")]
+    assert "tags" not in notebook.cells[1].metadata
+
+
 def test_code_block_directive_stays_text(notebooks):
     page = HEADER + "Save masks:\n\n```{code-block} python\nsave(path)\n```\n"
     cells = _cells(notebooks.tutorial_notebook(page))

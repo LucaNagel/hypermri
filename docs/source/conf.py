@@ -155,6 +155,12 @@ EXAMPLE_VIEW_TAGS = {
     PHIP_DATASET: ("phip_views", _has_phip),
 }
 
+# Read the Docs stops a build after 15 minutes. There the build leaves out the
+# saved view that fits the four PHIP shots again, and the page omits it; every
+# other build writes it and sets the tag ``phip_fit_view``, which shows it.
+ON_READTHEDOCS = os.environ.get("READTHEDOCS") == "True"
+PHIP_FIT_VIEW = ("phip_stacked_fit", "phip_fit_view")
+
 templates_path = ["_templates"]
 exclude_patterns = [
     "api/generated/**",
@@ -280,6 +286,8 @@ def _show_example_views(app):
             )
         elif app.builder.name in ("html", "dirhtml"):
             app.tags.add(tag)
+            if dataset == PHIP_DATASET and not ON_READTHEDOCS:
+                app.tags.add(PHIP_FIT_VIEW[1])
 
 
 def _list_tutorial_notebooks(app):
@@ -310,15 +318,20 @@ def _write_example_views(app, exception):
 
     They hold measured data of many slices and are too large for the
     repository. An error stops the build, because the pages link to them.
+    Without the tag ``phip_fit_view`` the stacked PHIP fit view is left out.
     """
     from pathlib import Path
 
     if exception is not None:
         return
+    view, view_tag = PHIP_FIT_VIEW
     for dataset, (tag, _cached) in EXAMPLE_VIEW_TAGS.items():
         if app.tags.has(tag):
+            skip = set()
+            if dataset == PHIP_DATASET and not app.tags.has(view_tag):
+                skip = {view}
             _load_script("build_docs_snapshots").build_example_views(
-                dataset, Path(app.outdir) / "_static" / "generated"
+                dataset, Path(app.outdir) / "_static" / "generated", skip=skip
             )
 
 
