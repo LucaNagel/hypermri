@@ -1,6 +1,7 @@
 """Tests of the script that writes the downloadable tutorial notebooks."""
 
 import importlib.util
+import os
 from pathlib import Path
 
 import nbformat
@@ -95,3 +96,18 @@ def test_notebook_dir_writes_the_notebooks_binder_opens(notebooks, tmp_path):
     )
     postbuild = (ROOT / "binder" / "postBuild").read_text("utf-8")
     assert "build_docs_notebooks.py --notebook-dir notebooks" in postbuild
+
+
+def test_binder_start_limits_blas_to_one_thread():
+    """binder/start runs JupyterLab with one BLAS thread per library.
+
+    A Binder session may use one CPU but sees all host cores; with the default
+    thread count one spectral fit of the PHIP tutorial did not finish in 300 s
+    on mybinder.org, with one thread it took 138 s.
+    """
+    start = ROOT / "binder" / "start"
+    text = start.read_text("utf-8")
+    for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+        assert f"export {variable}=1" in text
+    assert text.rstrip().endswith('exec "$@"')
+    assert os.access(start, os.X_OK)

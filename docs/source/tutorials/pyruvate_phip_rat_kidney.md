@@ -223,7 +223,9 @@ fit_params
 ```
 
 `fit_spectrum` fits every repetition and channel. The result is again an
-xarray Dataset with the coordinates of the data:
+xarray Dataset with the coordinates of the data. On a laptop with several
+cores one fit takes about half a minute; on Binder, which gives a session one
+CPU, it takes two to three minutes, and this tutorial runs six fits.
 
 ```{code-cell} ipython3
 fit_results = fit_spectrum(data=nspect_2.data, fit_params=fit_params)
