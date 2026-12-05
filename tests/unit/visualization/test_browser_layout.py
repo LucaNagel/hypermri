@@ -244,6 +244,7 @@ def test_time_panel_draws_fitted_amplitudes_on_their_own_axis():
         [node, "-e", helper.group(0) + models.group(0) + body],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     # FID amplitudes on the right axis; peak heights on the data's left axis.
@@ -279,7 +280,11 @@ def test_time_window_limits_the_time_axis_and_fits_both_y_axes():
     console.log(JSON.stringify([shown, timeAxes(v, traces)]));
     """
     result = subprocess.run(
-        [node, "-e", functions + body], capture_output=True, text=True, check=True
+        [node, "-e", functions + body],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     )
     shown, full = json.loads(result.stdout)
     # Repetitions 1 to 3 are the times 3 s to 9 s.
@@ -339,6 +344,7 @@ def _run_smoothing_script(expression):
         [node, "-e", f"{helpers}\nconsole.log(JSON.stringify({expression}));"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
         timeout=60,
     )
@@ -731,6 +737,7 @@ def _run_curve_position_script(view, actions):
         [node, "-e", stand_ins + functions + body],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
         timeout=60,
     )
@@ -811,7 +818,12 @@ def _run_button_row_script(function, call):
     }})) }}));
     """
     result = subprocess.run(
-        [node, "-e", script], capture_output=True, text=True, check=True, timeout=60
+        [node, "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=60,
     )
     return json.loads(result.stdout)
 
