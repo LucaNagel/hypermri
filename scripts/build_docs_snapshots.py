@@ -124,7 +124,8 @@ def _phip_stacked_fit(study):
     """The four PHIP shots stacked along ``run_idx`` with their fitted spectra.
 
     The start frequencies are those that ``find_npeaks_nd`` finds on the PHIP
-    tutorial page; each line may move by up to 40 Hz, as there.
+    tutorial page; each line may move by up to 40 Hz, and the fit uses 11
+    grid points and 3 passes, as there.
     """
     from hypermri.analysis.spectroscopy.fitting import def_fit_params, fit_spectrum
     from hypermri.utils.study.manipulation import stack_scans_from_study
@@ -151,6 +152,8 @@ def _phip_stacked_fit(study):
             "min_t2_s": [0.01] * len(start_freqs_hz),
             "max_t2_s": [0.06] * len(start_freqs_hz),
             "metabs_freq_ranges": [40] * len(start_freqs_hz),
+            "npoints": 11,
+            "rep_fitting": 3,
         },
     )
     state = PlotState()
