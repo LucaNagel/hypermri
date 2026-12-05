@@ -6,6 +6,7 @@ These tolerances protect identical execution, not physiological fit accuracy.
 
 import contextlib
 import io
+import time
 
 import numpy as np
 import pytest
@@ -140,6 +141,59 @@ def test_quantitative_threaded_and_serial_routes_agree(model):
         for key in ("use_multiprocessing", "number_of_cpu_cores"):
             result.attrs["fit_prepared_options"].pop(key, None)
     _assert_complete_equal(actual, expected)
+
+
+def test_threaded_ideal_voxels_keep_their_own_field_offset(monkeypatch):
+    """Concurrent voxels must not share the solver's field-offset iterate.
+
+    Each voxel carries a different invented field offset (-40 to +40 Hz), so a
+    voxel that read another voxel's iterate would converge from a different
+    start. A short pause in every solver step makes the threads switch inside
+    the iteration, which is where the iterates could be overwritten. The serial
+    fit is the reference; rtol=1e-12 and atol=1e-14 protect identical
+    execution, as in the other routing contracts of this module.
+    """
+    from hypermri.analysis.fitting.ideal import IDEAL_Solver
+
+    define_s_corrected = IDEAL_Solver.define_S_corrected
+
+    def define_s_corrected_with_thread_switch(self, signal_data):
+        time.sleep(0.001)
+        return define_s_corrected(self, signal_data)
+
+    monkeypatch.setattr(
+        IDEAL_Solver, "define_S_corrected", define_s_corrected_with_thread_switch
+    )
+    _, options = _invented_input("ideal", complex_storage=True)
+    echo_idx = np.arange(6)
+    times = (echo_idx - (echo_idx.size - 1) / 2) * 0.001
+    offsets_hz = np.linspace(-40.0, 40.0, 24)
+    signal = (1.5 + 0.4 * np.exp(2j * np.pi * 120.0 * times[None, :])) * np.exp(
+        2j * np.pi * offsets_hz[:, None] * times[None, :]
+    )
+    data = xr.DataArray(
+        signal[:, None, None, :].astype(np.complex128),
+        dims=("read_idx", "phase_idx", "slice_idx", "echo_idx"),
+        coords={
+            "read_idx": np.arange(offsets_hz.size),
+            "phase_idx": [0],
+            "slice_idx": [0],
+            "echo_idx": echo_idx,
+        },
+        attrs={"unit": "a.u.", "invented_fixture": True},
+    )
+    with (
+        contextlib.redirect_stdout(io.StringIO()),
+        contextlib.redirect_stderr(io.StringIO()),
+    ):
+        expected = api.fit(data, "ideal", {**options, "use_multiprocessing": False})
+        with parallel_config(backend="threading"):
+            actual = api.fit(
+                data,
+                "ideal",
+                {**options, "use_multiprocessing": True, "number_of_cpu_cores": 8},
+            )
+    xr.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-14)
 
 
 def _domain_function(model):

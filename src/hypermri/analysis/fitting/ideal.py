@@ -4,6 +4,7 @@ Maintained IDEAL workflows use hypermri.analysis.quantitative.fit_ideal; this
 legacy solver retains the existing scientific calculations and state.
 """
 
+import copy
 import os
 import warnings
 
@@ -940,9 +941,11 @@ class IDEAL_Solver:
                 f"init_T2_star_s,init_Theta,stop_f_offset_hz,stop_T2_star_s,stop_theta,max_iterations,={init_T2_star_s, init_Theta, stop_f_offset_hz, stop_T2_star_s, stop_theta, max_iterations}"
             )
 
-            # dummy function for one voxel, that gets serialized
+            # Each voxel iterates on its own shallow copy because the solver
+            # keeps its field-offset and theta iterate on the instance, which
+            # threads running at the same time would otherwise overwrite.
             def calc_voxel(idx):
-                solution = self.solve_one_voxel_parallel(
+                solution = copy.copy(self).solve_one_voxel_parallel(
                     signal_data,
                     fmap,
                     init_T2_star_s,
