@@ -10,9 +10,9 @@ change to the viewer or to the reconstruction of these scans::
 
     python scripts/build_docs_snapshots.py /path/to/20200612_094625_lego_phantom_3_1_2
 
-The views of the hyperpolarized bSSFP example (``EXAMPLE_VIEWS``) are too large
-for the repository. The documentation build writes them into its HTML output
-when the dataset is in the local cache (see ``docs/source/conf.py``).
+The views of the hyperpolarized example datasets (``EXAMPLE_VIEWS``) are too
+large for the repository. The documentation build writes them into its HTML
+output when their dataset is in the local cache (see ``docs/source/conf.py``).
 
 Animal names and IDs are left out of every snapshot. Each snapshot loads
 Plotly.js from jsDelivr (``plotly_js="cdn"``), so a page
@@ -27,7 +27,8 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_DIR = PROJECT_ROOT / "docs" / "source" / "_static" / "snapshots"
-EXAMPLE_DATASET = "hp_pyruvate_bssfp_mouse"
+BSSFP_DATASET = "hp_pyruvate_bssfp_mouse"
+PHIP_DATASET = "hp_pyruvate_phip_rat_kidney"
 IDENTIFYING_PARAMETERS = frozenset({"subject_name", "subject_id"})
 """Rows of the viewer's parameter table that are never published."""
 
@@ -94,7 +95,7 @@ def _kidney_coverage(study):
     from hypermri.datasets import fetch_example_data
     from hypermri.utils.io.files import load_data
 
-    masks = fetch_example_data(EXAMPLE_DATASET, quiet=True) / "masks"
+    masks = fetch_example_data(BSSFP_DATASET, quiet=True) / "masks"
     t2_ax, bssfp = study[20], study[21]
     t2_ax.masks = t2_ax.masks.assign(
         Kidney_Left=load_data(file_path=str(masks), file_name="t2_ax_left_kidney"),
@@ -106,7 +107,7 @@ def _kidney_coverage(study):
     return _axial_kidney_slice(bssfp.plot(overlay=coverage, anatomy=t2_ax))
 
 
-EXAMPLE_VIEWS: dict[str, Callable] = {
+BSSFP_VIEWS: dict[str, Callable] = {
     "bssfp_t2_cor": _bssfp_t2_cor,
     "bssfp": lambda study: study[21].plot(),
     "t2_cor": lambda study: study[22].plot(),
@@ -116,7 +117,60 @@ EXAMPLE_VIEWS: dict[str, Callable] = {
     # Last, because it adds masks to the axial scan.
     "kidney_coverage": _kidney_coverage,
 }
-"""Views of the bSSFP example, written only by the documentation build."""
+"""Views of the bSSFP example on the landing page and its tutorial."""
+
+
+def _phip_stacked_fit(study):
+    """The four PHIP shots stacked along ``run_idx`` with their fitted spectra.
+
+    The start frequencies are those that ``find_npeaks_nd`` finds on the PHIP
+    tutorial page; each line may move by up to 40 Hz, as there.
+    """
+    from hypermri.analysis.spectroscopy.fitting import def_fit_params, fit_spectrum
+    from hypermri.utils.study.manipulation import stack_scans_from_study
+    from hypermri.visualization.state import PlotState
+
+    stacked = stack_scans_from_study(
+        study=study,
+        scan_indices=[5, 27, 29, 32],
+        stack_dim_name="run_idx",
+        average_repetitions=False,
+    )
+    start_freqs_hz = {
+        "Pyruvate": -438.30,
+        "Lactate": 479.82,
+        "Alanine": -16.15,
+        "Pyruvatehydrate": 191.47,
+        "Urea": -982.70,
+    }
+    fit_params = def_fit_params(
+        data=study[27].data,
+        fit_params={
+            "metabs": list(start_freqs_hz),
+            "metabs_freqs_hz": list(start_freqs_hz.values()),
+            "min_t2_s": [0.01] * len(start_freqs_hz),
+            "max_t2_s": [0.06] * len(start_freqs_hz),
+            "metabs_freq_ranges": [40] * len(start_freqs_hz),
+        },
+    )
+    state = PlotState()
+    state.spectral.time_course_window = (0, 50)
+    fits = fit_spectrum(data=stacked.data, fit_params=fit_params)
+    return stacked.plot(overlay=fits, state=state)
+
+
+PHIP_VIEWS: dict[str, Callable] = {
+    "phip_nspect_t2": lambda study: study[27].plot(anatomy=study[35]),
+    "phip_stacked_fit": _phip_stacked_fit,
+}
+"""Views of the PHIP pyruvate tutorial."""
+
+
+EXAMPLE_VIEWS: dict[str, dict[str, Callable]] = {
+    BSSFP_DATASET: BSSFP_VIEWS,
+    PHIP_DATASET: PHIP_VIEWS,
+}
+"""Views of each example dataset, written only by the documentation build."""
 
 
 def remove_identifiers(view) -> None:
@@ -146,11 +200,13 @@ def _write_views(study, views: dict[str, Callable], output: Path) -> list[Path]:
     return written
 
 
-def build_example_views(output: Path) -> list[Path]:
-    """Write the views of the cached bSSFP example dataset.
+def build_example_views(dataset: str, output: Path) -> list[Path]:
+    """Write the views of a cached example dataset.
 
     Parameters
     ----------
+    dataset : str
+        Key of :data:`EXAMPLE_VIEWS`, the registry name of the dataset.
     output : pathlib.Path
         Directory for the HTML files, normally ``_static/generated`` of a
         built documentation; created when missing.
@@ -158,20 +214,26 @@ def build_example_views(output: Path) -> list[Path]:
     Returns
     -------
     list of pathlib.Path
-        Written files, one ``<name>.html`` per key of :data:`EXAMPLE_VIEWS`.
+        Written files, one ``<name>.html`` per view of the dataset.
+
+    Raises
+    ------
+    KeyError
+        If ``dataset`` has no views in :data:`EXAMPLE_VIEWS`.
 
     Notes
     -----
     The dataset is downloaded first when it is not in the cache. Call
     :func:`hypermri.datasets.is_dataset_cached` before to avoid that. The
-    kidney masks are pickle files; they are loaded only from the archive whose
-    checksum the dataset registry pins.
+    kidney masks of the bSSFP example are pickle files; they are loaded only
+    from the archive whose checksum the dataset registry pins.
     """
     from hypermri import Study
     from hypermri.datasets import fetch_example_data
 
-    study = Study(fetch_example_data(EXAMPLE_DATASET, quiet=True), verbose=False)
-    return _write_views(study, EXAMPLE_VIEWS, output)
+    views = EXAMPLE_VIEWS[dataset]
+    study = Study(fetch_example_data(dataset, quiet=True), verbose=False)
+    return _write_views(study, views, output)
 
 
 def build_snapshots(phantom: Path, output: Path, names: list[str]) -> list[Path]:

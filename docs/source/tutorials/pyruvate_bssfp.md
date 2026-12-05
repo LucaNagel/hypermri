@@ -274,7 +274,7 @@ plot_side_by_side(t2_ax, t2_cor)
 
 Optional: Save the masks here:
 
-```python
+```{code-block} python
 from hypermri.utils.io.files import save_data
 
 save_data(

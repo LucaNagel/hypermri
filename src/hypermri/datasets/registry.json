@@ -33,6 +33,35 @@
         "masks/t2_ax_right_kidney.pkl"
       ]
     },
+    "hp_pyruvate_phip_rat_kidney": {
+      "enabled": true,
+      "release_status": "released",
+      "description": "Four injections of parahydrogen-polarized (PHIP) [1-13C]pyruvate in a healthy rat: dynamic slice spectroscopy over the kidneys, a T2 anatomy and PC-SAM physiology, Bruker 7 T, ParaVision 7 (Nagel et al., Adv. Sci. 2023, doi:10.1002/advs.202303441, fig. 5 a-c). The files are restricted: downloading them needs an access token.",
+      "creator": "Luca Nagel",
+      "title": "HP 13C Pyr (PHIP) 4x in Rat kidney",
+      "publisher": "Zenodo",
+      "doi": "10.5281/zenodo.24862308",
+      "source_url": "https://zenodo.org/records/24862308",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "source": "archive",
+      "archive_url": "https://zenodo.org/records/24862308/files/HP%2013C%20Pyr%20%28PHIP%29%204x%20in%20Rat%20kidney.zip?download=1",
+      "archive_name": "hp_pyruvate_phip_rat_kidney.zip",
+      "archive_size_bytes": 51733278,
+      "checksum": "sha256:3e5ca864075f7837306ba635b43f4fe25f6667facc70a24b9e400ad282493e09",
+      "access_token_env": "HYPERMRI_ZENODO_TOKEN_PHIP",
+      "relative_path": "HP 13C Pyr (PHIP) 4x in Rat kidney",
+      "required_paths": [
+        "subject",
+        "5/method",
+        "5/fid",
+        "27/fid",
+        "29/fid",
+        "32/fid",
+        "35/pdata/1/2dseq",
+        "Trend5.txt"
+      ]
+    },
     "tutorial": {
       "enabled": false,
       "release_status": "unreleased",

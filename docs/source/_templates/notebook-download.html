@@ -1,0 +1,13 @@
+{#- Link to the notebook of a tutorial page, at the top of the page.
+    The notebooks are written into _static/notebooks by
+    scripts/build_docs_notebooks.py after the build; conf.py lists the pages
+    in html_context["tutorial_notebooks"]. -#}
+{%- if pagename in tutorial_notebooks %}
+{%- set notebook = pagename.split("/")[-1] ~ ".ipynb" %}
+<div class="hm-notebook-download">
+  <a class="btn btn-sm" href="{{ pathto('_static/notebooks/' ~ notebook, 1) }}"
+     download="{{ notebook }}" title="Download this tutorial as a Jupyter notebook">
+    <i class="fa-solid fa-download"></i> Notebook ({{ notebook }})
+  </a>
+</div>
+{%- endif %}

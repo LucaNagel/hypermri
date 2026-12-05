@@ -114,7 +114,7 @@ recordings are joined in time, and copies of the same recording are used once.
 The files are read on first use, not when the study is loaded. The phantom
 study has no recording, so these lines are not run here:
 
-```python
+```{code-block} python
 study.physiology  # table of all samples, or None without an export
 study.load_physiology("path/to/Trend3.txt")  # a file or folder elsewhere
 study.plot_physiology()

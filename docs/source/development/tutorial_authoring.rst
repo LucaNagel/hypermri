@@ -79,7 +79,8 @@ variable non-public. Locally, set the variable and run::
 Without the dataset these pages show their code without output. With it, the
 HTML build runs them, writes the views in ``EXAMPLE_VIEWS`` of
 ``scripts/build_docs_snapshots.py`` to ``_static/generated`` of the build and
-sets the tag ``bssfp_views``. These views are too large for the repository.
+sets the tag ``bssfp_views``; ``EXAMPLE_VIEWS`` holds the views of each
+dataset. These views are too large for the repository.
 Put their iframes in an ``{only} bssfp_views`` block. Saved views leave out the
 animal's name and ID; do not print ``params``, ``study.subject`` or the
 subject rows of ``paper_summary`` on a page.
@@ -100,9 +101,39 @@ visible cell and reads the build's copy in a hidden one:
 the phantom pages listed in ``PHANTOM_PAGES`` are shown without running them;
 add a new phantom page to that list.
 
+The page ``tutorials/pyruvate_phip_rat_kidney.md`` (``PHIP_PAGES``) uses the
+example dataset ``hp_pyruvate_phip_rat_kidney`` (Zenodo DOI
+10.5281/zenodo.24862308) in the same way. Its files are restricted as well;
+each Zenodo record has its own share link, so its token goes into
+``HYPERMRI_ZENODO_TOKEN_PHIP``::
+
+   hypermri-download-example-data hp_pyruvate_phip_rat_kidney
+
+Its views in ``EXAMPLE_VIEWS`` are shown in ``{only} phip_views`` blocks.
+
 Do not add private scanner data or identifying metadata to make a page run.
 ``src/hypermri/datasets/registry.json`` owns the metadata of every public
 dataset.
+
+Downloadable notebooks
+----------------------
+
+The top of every tutorial page links to the page as a Jupyter notebook.
+After the HTML build, ``scripts/build_docs_notebooks.py`` converts each
+tutorial into ``_static/notebooks/<page>.ipynb`` of the build; the notebooks
+are not committed. A notebook contains what a reader runs:
+
+- ``{code-cell}`` blocks become code cells, except those tagged
+  ``remove-cell`` or ``remove-input``, which only serve the build (its data
+  path, a static stand-in for an interactive figure);
+- ``python`` code blocks become code cells too: they hold the interactive
+  steps the build cannot run, such as ``scan.plot()``;
+- ``{code-block} python`` blocks stay text, for an example that must not run
+  as it stands, for example because it needs a file of the reader's own;
+- ``{raw}`` and ``{only}`` blocks are left out.
+
+A directive the conversion does not know stops the build; add it to the
+script.
 
 Building
 --------

@@ -54,3 +54,15 @@ def test_parameter_table_of_a_real_view_is_filtered(snapshots):
     snapshots.remove_identifiers(view)
 
     assert [row["name"] for row in view._parameters] == ["flipangle_deg"]
+
+
+def test_example_views_belong_to_registered_datasets(snapshots, tmp_path):
+    from hypermri.datasets import list_datasets
+
+    assert set(snapshots.EXAMPLE_VIEWS) <= set(list_datasets())
+    assert set(snapshots.EXAMPLE_VIEWS["hp_pyruvate_phip_rat_kidney"]) == {
+        "phip_nspect_t2",
+        "phip_stacked_fit",
+    }
+    with pytest.raises(KeyError):
+        snapshots.build_example_views("unknown_dataset", tmp_path)

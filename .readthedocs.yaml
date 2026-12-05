@@ -29,9 +29,11 @@ build:
       # The uv environment has no pip, so uv installs into the build's Python.
       - uv pip install --python "$(command -v python)" playwright && python -m playwright install chromium-headless-shell || true
     pre_build:
-      # Without the dataset, its pages show their code without output. Files
-      # with restricted access need the secret HYPERMRI_ZENODO_TOKEN.
+      # Without a dataset, its pages show their code without output. Files
+      # with restricted access need the secrets HYPERMRI_ZENODO_TOKEN and
+      # HYPERMRI_ZENODO_TOKEN_PHIP, one per Zenodo record.
       - hypermri-download-example-data hp_pyruvate_bssfp_mouse || echo "Example dataset not available"
+      - hypermri-download-example-data hp_pyruvate_phip_rat_kidney || echo "Example dataset not available"
 
 # uv installs the package with its docs extra much faster than pip.
 python:

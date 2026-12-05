@@ -2,10 +2,11 @@
 
 Each tutorial is a short notebook: the code cells are run while the
 documentation is built, and the output below them is the real result.
-Copy the cells into Jupyter to follow along.
+The button at the top of each tutorial page downloads it as a Jupyter
+notebook.
 
-The data of the pyruvate tutorial are restricted for now; use your own study
-to follow along. The loading, reconstruction
+The data of the two pyruvate tutorials are restricted for now; use your own
+study to follow along. The loading, reconstruction
 and viewer tutorials use the public *Lego phantom* session of the BrukerAPI
 test data set (Pšorn, Zenodo,
 [doi:10.5281/zenodo.4048253](https://doi.org/10.5281/zenodo.4048253),
@@ -19,6 +20,7 @@ Download
 :hidden:
 
 pyruvate_bssfp
+pyruvate_phip_rat_kidney
 loading
 reconstruction
 spectroscopy_fitting
@@ -40,6 +42,19 @@ viewer
 
 Hyperpolarized pyruvate in a mouse: overlays, kidney masks, time courses and
 the lactate/pyruvate ratio.
+:::
+
+:::{grid-item-card} {octicon}`pulse` Pyruvate (PHIP) spectroscopy in vivo
+:link: pyruvate_phip_rat_kidney
+:link-type: doc
+
+```{raw} html
+<img class="hm-card-thumb" src="../_static/thumbnails/pyruvate_phip_rat_kidney.png"
+     alt="Fitted metabolite time courses" loading="lazy" onerror="this.remove()">
+```
+
+Four PHIP pyruvate injections in a rat kidney: spectral fitting, SNR,
+lactate/pyruvate AUC ratio and k_PL.
 :::
 
 :::{grid-item-card} {octicon}`file-directory` Loading data
