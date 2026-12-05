@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "release_target": "0.1.3",
+  "release_target": "0.1.4",
   "distribution_name": "hypermri",
   "license_identifier": "AGPL-3.0-only",
   "rights_review_complete": true,
