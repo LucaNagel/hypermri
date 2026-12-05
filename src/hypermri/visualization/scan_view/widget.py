@@ -746,9 +746,13 @@ class ScanView(
         kernel, a click or the arrow keys choose a voxel, hover shows values,
         and the colour range, curve axes and display switches work as in the
         notebook. Every slice of an anatomy drawn under the map and every
-        metabolite are saved too, so the anatomy slice slider, "follow map"
-        and the ``metabolite_idx`` slider work; the view is rendered once
-        per combination for this and then shows what it showed before.
+        metabolite are saved too, and so are every run and repetition while
+        the page stays below about 16 MB of saved values (for example the
+        repetitions of a single-voxel spectrum, not those of an image). The
+        anatomy slice slider, "follow map" and the ``metabolite_idx``,
+        ``run_idx`` and ``repetition_idx`` sliders that were saved work; the
+        view is rendered once per combination for this and then shows what
+        it showed before.
         Other controls that ask Python for a new block (map slices,
         processing, overlays, masks) are shown switched off, and the tools
         are left out.

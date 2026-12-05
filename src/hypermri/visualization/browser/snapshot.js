@@ -1,9 +1,10 @@
 // Start of an HTML snapshot (ScanView.to_html): a stand-in for the widget
 // model that serves the values saved from Python and keeps the browser's own
 // changes (voxel, curve position, colour range) on the page. Nothing is sent
-// anywhere. A chosen anatomy slice or metabolite is answered from the values
-// Python saved for every combination of them (_saved_choices). This file is
-// appended to the viewer parts only in a snapshot.
+// anywhere. A chosen anatomy slice or index of a saved slider is answered
+// from the values Python saved for every combination of them
+// (_saved_choices). This file is appended to the viewer parts only in a
+// snapshot.
 
 function decodeBytes(text) {
   const binary = atob(text);
@@ -14,6 +15,28 @@ function decodeBytes(text) {
 
 function decodeValue(value) {
   return value && typeof value === "object" && "base64" in value ? decodeBytes(value.base64) : value;
+}
+
+// A saved value as the widget sent it: binary buffers as bytes and the
+// float32 lists of _compact in snapshot.py as numbers, NaN as null.
+function decodeSaved(value) {
+  if (Array.isArray(value)) return value.map(decodeSaved);
+  if (!value || typeof value !== "object") return value;
+  if ("base64" in value) return decodeBytes(value.base64);
+  if ("float32" in value) {
+    const floats = new Float32Array(decodeBytes(value.float32).buffer);
+    return Array.from(floats, (number) => (Number.isNaN(number) ? null : number));
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decodeSaved(item)]));
+}
+
+// The value of one trait of a saved choice: a position in `values`, or for a
+// dictionary one position per key, so parts shared by choices are stored once.
+function savedTrait(saved, reference) {
+  if (typeof reference === "number") return decodeSaved(saved.values[reference]);
+  return Object.fromEntries(
+    Object.entries(reference).map(([key, position]) => [key, decodeSaved(saved.values[position])])
+  );
 }
 
 function snapshotModel(state) {
@@ -34,7 +57,7 @@ function snapshotModel(state) {
     const choice = saved.choices.find(wanted);
     if (!choice) return;
     const names = Object.keys(choice.traits).sort((a, b) => (a === "_view") - (b === "_view"));
-    for (const name of names) change(name, decodeValue(saved.values[choice.traits[name]]));
+    for (const name of names) change(name, savedTrait(saved, choice.traits[name]));
   };
   return {
     get: (name) => values[name],

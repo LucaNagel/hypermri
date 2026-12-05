@@ -4,11 +4,11 @@ The snapshot holds the browser code of the viewer, its style, Plotly.js and
 the values the widget has sent to the browser, so it opens in any browser
 without Python. Everything the browser does on its own keeps working: voxel
 and curve-position selection, hover values, colour range, curve axes and
-the display switches. Every slice of an anatomy drawn under a map and every
-metabolite (:data:`SAVED_INDEX_DIMS`) are saved as well, so their sliders
-and "follow map" also work. Other controls that need Python to compute a new
-block (map slices, processing, overlays, masks and tools) are shown switched
-off.
+the display switches. Every slice of an anatomy drawn under a map, every
+metabolite and, while the page stays small, every run and repetition
+(:data:`SAVED_INDEX_DIMS`) are saved as well, so their sliders and "follow
+map" also work. Other controls that need Python to compute a new block (map
+slices, processing, overlays, masks and tools) are shown switched off.
 """
 
 from __future__ import annotations
@@ -22,12 +22,20 @@ import json
 from importlib.resources import files as resource_files
 from typing import TYPE_CHECKING, Any, Literal
 
+import numpy as np
+
 from hypermri.visualization.layout import browser_script
 
 if TYPE_CHECKING:
     from hypermri.visualization.scan_view.widget import ScanView
 
-__all__ = ["PLOTLY_JS_SOURCES", "SAVED_INDEX_DIMS", "snapshot_html"]
+__all__ = [
+    "PLOTLY_JS_SOURCES",
+    "SAVED_CHOICES_BUDGET_BYTES",
+    "SAVED_CHOICES_LIMIT",
+    "SAVED_INDEX_DIMS",
+    "snapshot_html",
+]
 
 #: Where a snapshot takes Plotly.js from: ``"inline"`` embeds the copy of the
 #: installed plotly package (about 4.6 MB, works offline), ``"cdn"`` loads
@@ -81,10 +89,26 @@ def _snapshot_state(view: ScanView) -> dict[str, Any]:
     return state
 
 
-#: Slider dimensions whose every index is saved in a snapshot, so the slider
-#: works without Python. Each index costs one render per anatomy choice and
-#: adds the plane of the map to the page.
-SAVED_INDEX_DIMS = ("metabolite_idx",)
+#: Slider dimensions whose every index can be saved in a snapshot, so the
+#: slider works without Python, in the order they are taken. Each index
+#: costs one render per combination of the dimensions before it and the
+#: anatomy choices. ``metabolite_idx`` is always saved; each further
+#: dimension only while :data:`SAVED_CHOICES_LIMIT` and
+#: :data:`SAVED_CHOICES_BUDGET_BYTES` hold.
+SAVED_INDEX_DIMS = ("metabolite_idx", "run_idx", "repetition_idx")
+
+#: Largest number of renders (slider combinations) a snapshot saves when it
+#: adds a dimension after ``metabolite_idx``.
+SAVED_CHOICES_LIMIT = 1000
+
+#: Estimated size, in bytes, up to which a snapshot adds a dimension after
+#: ``metabolite_idx``: the number of combinations times the size of the
+#: shown block and fit curves. It keeps the repetitions of a spectrum
+#: (a few kB each) and leaves out those of a large image block.
+SAVED_CHOICES_BUDGET_BYTES = 16_000_000
+
+# Saved lists of at least this many floats are stored as float32 base64.
+_FLOAT32_MIN_LENGTH = 64
 
 
 def _restore(view: ScanView, saved: Any) -> None:
@@ -95,12 +119,63 @@ def _restore(view: ScanView, saved: Any) -> None:
     view._controls = view._current_controls()
 
 
+def _saved_dims(view: ScanView, shown: dict[str, Any], anatomy_count: int) -> list[str]:
+    """Return the slider dimensions of :data:`SAVED_INDEX_DIMS` to save.
+
+    ``metabolite_idx`` is taken whenever it has a slider. Each further
+    dimension is taken when, with it, the number of combinations (times
+    *anatomy_count*) stays within :data:`SAVED_CHOICES_LIMIT` and their
+    estimated size within :data:`SAVED_CHOICES_BUDGET_BYTES`; a dimension
+    that does not fit is skipped and the next one is tried.
+    """
+    sizes = view._view.get("other_dims", {})
+    per_choice = len(bytes(view._block)) + len(
+        json.dumps(_compact(shown.get("_fit_curves", {})))
+    )
+    dims: list[str] = []
+    count = anatomy_count
+    for dim in SAVED_INDEX_DIMS:
+        size = sizes.get(dim, 1)
+        if size < 2:
+            continue
+        fits = (
+            count * size <= SAVED_CHOICES_LIMIT
+            and count * size * per_choice <= SAVED_CHOICES_BUDGET_BYTES
+        )
+        if dim == "metabolite_idx" or fits:
+            dims.append(dim)
+            count *= size
+    return dims
+
+
+def _compact(value: Any) -> Any:
+    """Return a saved value with long lists of floats as float32 base64.
+
+    A list of at least ``_FLOAT32_MIN_LENGTH`` floats or ``None`` (a gap)
+    becomes ``{"float32": text}``, with ``None`` as NaN; ``snapshot.js``
+    turns it back into a list of numbers and ``null``. The curves of a
+    saved choice so take about a quarter of their JSON text; float32 keeps
+    about seven significant digits, enough for drawing.
+    """
+    if isinstance(value, list):
+        if len(value) >= _FLOAT32_MIN_LENGTH and all(
+            item is None or type(item) is float for item in value
+        ):
+            numbers = [float("nan") if item is None else item for item in value]
+            data = np.asarray(numbers, dtype="<f4").tobytes()
+            return {"float32": base64.b64encode(data).decode("ascii")}
+        return [_compact(item) for item in value]
+    if isinstance(value, dict) and "base64" not in value:
+        return {key: _compact(item) for key, item in value.items()}
+    return value
+
+
 def _saved_choices(view: ScanView, shown: dict[str, Any]) -> dict[str, Any] | None:
     """Return the traits of every slider choice the snapshot can show.
 
     The choices are the anatomy slice under the map (each slice and "follow
-    map") and every index of the dimensions in :data:`SAVED_INDEX_DIMS`
-    that has a slider, in all combinations. For each combination the view
+    map") and every index of the dimensions :func:`_saved_dims` takes from
+    :data:`SAVED_INDEX_DIMS`, in all combinations. For each combination the view
     starts from the shown state, gets the same ``_controls`` the browser
     sliders send (anatomy first, as it may move the map slice) and is
     rendered. Afterwards the display state is put back and rendered again,
@@ -122,9 +197,12 @@ def _saved_choices(view: ScanView, shown: dict[str, Any]) -> dict[str, Any] | No
         ``choices`` has ``"indices"`` (dimension to index), ``"anatomy"``
         (slice index or None for "follow map", only when ``anatomy`` is
         true) and ``"traits"``: every trait that differs between choices,
-        mapped to its value as a position in ``values``. Equal values are
-        stored once, so a map plane shared by several anatomy slices and an
-        anatomy plane shared by several metabolites cost no extra space.
+        mapped to its value as a position in ``values``, or for a
+        dictionary trait to one position per key. Equal values are stored
+        once, so a map plane shared by several anatomy slices, an anatomy
+        plane shared by several metabolites and the unchanged keys of
+        ``_view`` cost no extra space. Long float lists are stored as
+        float32 (:func:`_compact`).
         None when there is nothing to choose.
     """
     anatomy_choices: list[int | None] = []
@@ -132,8 +210,8 @@ def _saved_choices(view: ScanView, shown: dict[str, Any]) -> dict[str, Any] | No
         _, count = view._anatomy_slice_axis()
         if count > 1:
             anatomy_choices = [None, *range(count)]
+    dims = _saved_dims(view, shown, max(len(anatomy_choices), 1))
     sizes = view._view.get("other_dims", {})
-    dims = [dim for dim in SAVED_INDEX_DIMS if sizes.get(dim, 1) > 1]
     if not anatomy_choices and not dims:
         return None
     saved = copy.deepcopy(view.state)
@@ -166,14 +244,22 @@ def _saved_choices(view: ScanView, shown: dict[str, Any]) -> dict[str, Any] | No
     )
     values: list[Any] = []
     positions: dict[str, int] = {}
+
+    def position(value: Any) -> int:
+        text = json.dumps(value, sort_keys=True, allow_nan=False)
+        if text not in positions:
+            positions[text] = len(values)
+            values.append(_compact(value))
+        return positions[text]
+
     for choice, state in rendered:
-        traits = {}
+        traits: dict[str, Any] = {}
         for name in changed:
-            text = json.dumps(state[name], sort_keys=True, allow_nan=False)
-            if text not in positions:
-                positions[text] = len(values)
-                values.append(state[name])
-            traits[name] = positions[text]
+            value = state[name]
+            if isinstance(value, dict) and "base64" not in value:
+                traits[name] = {key: position(part) for key, part in value.items()}
+            else:
+                traits[name] = position(value)
         choice["traits"] = traits
     return {
         "anatomy": bool(anatomy_choices),
@@ -197,9 +283,10 @@ def snapshot_html(
     ----------
     view : ScanView
         Viewer whose shown plane, selection, colour range, masks, layers and
-        name are saved. With an anatomy under the map or several
-        metabolites, the view is rendered once per combination of anatomy
-        slice and metabolite and then shows what it showed before.
+        name are saved. With an anatomy under the map or a slider of
+        :data:`SAVED_INDEX_DIMS` that is saved, the view is rendered once
+        per combination of anatomy slice and slider indices and then shows
+        what it showed before. Its data are not changed.
     plotly_js : {"inline", "cdn"}, optional
         Source of Plotly.js, see :data:`PLOTLY_JS_SOURCES`. Default
         ``"inline"``.
@@ -211,8 +298,9 @@ def snapshot_html(
         when ``plotly_js="inline"`` and otherwise by the float32 block of
         the shown plane, stored as base64 text (4/3 of its size in bytes).
         An anatomy under the map adds one anatomy plane per slice, and
-        each further metabolite one map plane per map slice the anatomy
-        slider reaches.
+        each further saved slider index the changed map plane, curves and
+        fit curves of every combination, kept below about
+        :data:`SAVED_CHOICES_BUDGET_BYTES` for runs and repetitions.
 
     Raises
     ------
