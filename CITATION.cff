@@ -16,7 +16,7 @@ authors:
     orcid: "https://orcid.org/0000-0002-5530-6264"
   - name: HyperMRI contributors
     website: "https://github.com/LucaNagel/hypermri/blob/main/CONTRIBUTORS.md"
-version: 0.1.4
+version: 0.1.5
 date-released: "2026-12-05"
 license: AGPL-3.0-only
 repository-code: "https://github.com/LucaNagel/hypermri"

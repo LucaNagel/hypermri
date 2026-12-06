@@ -248,6 +248,16 @@ and, next to it, the fitted amplitude of every metabolite over time; the
 nspect_2.plot(overlay=fit_results, anatomy=t2_ref)
 ```
 
+````{only} phip_views
+The saved view of this fit works without Python; move the `repetition_idx`
+slider to compare fit and measurement at each time point:
+
+```{raw} html
+<iframe class="hm-snapshot" src="../_static/generated/phip_nspect_fit.html" loading="lazy"
+        title="Second PHIP shot with its fit on the T2 reference"></iframe>
+```
+````
+
 Among others, `fit_amps` holds the complex amplitudes of the lines (in the
 time domain, like the FID), `fit_t2s` the T2* in seconds, `fit_freqs` and
 `fit_freqs_ppm` the frequencies and `fit_fwhm_hz` the line widths.

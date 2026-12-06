@@ -62,6 +62,7 @@ def test_example_views_belong_to_registered_datasets(snapshots, tmp_path):
     assert set(snapshots.EXAMPLE_VIEWS) <= set(list_datasets())
     assert set(snapshots.EXAMPLE_VIEWS["hp_pyruvate_phip_rat_kidney"]) == {
         "phip_nspect_t2",
+        "phip_nspect_fit",
         "phip_stacked_fit",
     }
     with pytest.raises(KeyError):
@@ -88,4 +89,4 @@ def test_skipped_example_view_is_not_computed(snapshots, monkeypatch, tmp_path):
         "hp_pyruvate_phip_rat_kidney", tmp_path, skip={"phip_stacked_fit"}
     )
 
-    assert set(written) == {"phip_nspect_t2"}
+    assert set(written) == {"phip_nspect_t2", "phip_nspect_fit"}
