@@ -203,7 +203,12 @@ for name, freq in start_freqs_hz.items():
 `def_fit_params` turns the settings into an xarray Dataset with the
 dimensions and coordinates of the data, so that different voxels could also
 get different bounds. Each line may move by up to 40 Hz from its start
-frequency, and its T2* lies between 10 and 60 ms:
+frequency, and its T2* lies between 10 and 60 ms. The fit searches
+frequency and T2* of one line after the other on a grid: `npoints` sets the
+grid points per search and `rep_fitting` the number of passes over all
+lines. The defaults are 31 points and 5 passes; 11 points and 3 passes are
+enough for these clearly separated lines and make the fit several times
+faster:
 
 ```{code-cell} ipython3
 from hypermri.analysis.spectroscopy.fitting import def_fit_params, fit_spectrum
@@ -217,21 +222,30 @@ fit_params = def_fit_params(
         "min_t2_s": [0.01] * len(metabolites),
         "max_t2_s": [0.06] * len(metabolites),
         "metabs_freq_ranges": [40] * len(metabolites),
+        "npoints": 11,
+        "rep_fitting": 3,
     },
 )
 fit_params
 ```
 
 `fit_spectrum` fits every repetition and channel. The result is again an
-xarray Dataset with the coordinates of the data. On a laptop with several
-cores one fit of a scan takes about half a minute; on Binder, which gives a
-session one CPU, it takes two to three minutes. This tutorial fits nine scans
-in all (the stack below fits the four shots again), about 20 minutes on
-Binder.
+xarray Dataset with the coordinates of the data. On a laptop one fit of a
+scan takes about 10 seconds; on Binder, which gives a session one CPU, about
+one minute. This tutorial fits nine scans in all (the stack below fits the
+four shots again), about 10 minutes on Binder.
 
 ```{code-cell} ipython3
 fit_results = fit_spectrum(data=nspect_2.data, fit_params=fit_params)
 list(fit_results.data_vars)
+```
+
+With `overlay=` the viewer draws the fitted spectrum over the measured one
+and, next to it, the fitted amplitude of every metabolite over time; the
+`repetition_idx` slider shows how well the fit follows each time point:
+
+```python
+nspect_2.plot(overlay=fit_results, anatomy=t2_ref)
 ```
 
 Among others, `fit_amps` holds the complex amplitudes of the lines (in the
