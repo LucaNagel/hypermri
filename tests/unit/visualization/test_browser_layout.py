@@ -240,8 +240,10 @@ def test_time_panel_draws_fitted_amplitudes_on_their_own_axis():
     models = re.search(
         r"function kineticsModelTraces\(course, time\) \{(.*?)\n\}", script, re.S
     )
+    # The script goes to stdin: Windows limits a command line to 32767 characters.
     result = subprocess.run(
-        [node, "-e", helper.group(0) + models.group(0) + body],
+        [node],
+        input=helper.group(0) + models.group(0) + body,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -279,8 +281,10 @@ def test_time_window_limits_the_time_axis_and_fits_both_y_axes():
     v.model.get = () => ({ time_window: null });
     console.log(JSON.stringify([shown, timeAxes(v, traces)]));
     """
+    # The script goes to stdin: Windows limits a command line to 32767 characters.
     result = subprocess.run(
-        [node, "-e", functions + body],
+        [node],
+        input=functions + body,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -340,8 +344,10 @@ def _run_smoothing_script(expression):
     script = browser_script()
     start = script.index("function hideBelowMinimumColours")
     helpers = script[start : script.index("// The CSI map.", start)]
+    # The script goes to stdin: Windows limits a command line to 32767 characters.
     result = subprocess.run(
-        [node, "-e", f"{helpers}\nconsole.log(JSON.stringify({expression}));"],
+        [node],
+        input=f"{helpers}\nconsole.log(JSON.stringify({expression}));",
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -733,8 +739,10 @@ def _run_curve_position_script(view, actions):
     }}
     console.log(JSON.stringify(out));
     """
+    # The script goes to stdin: Windows limits a command line to 32767 characters.
     result = subprocess.run(
-        [node, "-e", stand_ins + functions + body],
+        [node],
+        input=stand_ins + functions + body,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -817,8 +825,10 @@ def _run_button_row_script(function, call):
       colour: item.style.props["--hm-metabolite"] ?? null, title: item.title ?? null,
     }})) }}));
     """
+    # The script goes to stdin: Windows limits a command line to 32767 characters.
     result = subprocess.run(
-        [node, "-e", script],
+        [node],
+        input=script,
         capture_output=True,
         text=True,
         encoding="utf-8",

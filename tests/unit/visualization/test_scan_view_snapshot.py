@@ -354,8 +354,10 @@ def test_snapshot_time_course_follows_the_spectral_point_as_python_does():
     model.send({{ type: "time_course", range: null }});
     console.log(JSON.stringify([point, range, kept, shown()]));
     """
+    # The script goes to stdin: Windows limits a command line to 32767 characters.
     result = subprocess.run(
-        [node, "-e", functions + body],
+        [node],
+        input=functions + body,
         capture_output=True,
         text=True,
         encoding="utf-8",
