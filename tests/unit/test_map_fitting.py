@@ -436,7 +436,7 @@ def test_constructor_fit_error_keeps_loaded_scans(
     monkeypatch.setattr(_map_fitting, "fit_adc", fail)
     study = Study(tmp_path, auto_fit=True, verbose=False, sort=None)
     assert len(study) == 2
-    assert all(scan.fit_status["adc"]["state"] == "failed" for scan in study)
+    assert all(scan.fit_status["adc"]["state"] == "failed" for scan in study.values())
 
 
 def test_actual_msme_automatic_manual_direct_and_numerical_t2_agree(
