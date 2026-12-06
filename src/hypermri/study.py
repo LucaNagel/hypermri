@@ -41,7 +41,15 @@ logger = init_default_logger(__name__)
 
 
 class StudyError(Exception):
-    pass
+    """Report an invalid request to a :class:`Study`."""
+
+
+class StudyKeyError(StudyError, KeyError):
+    """Report a scan key that the study does not contain.
+
+    It is a :class:`KeyError`, so ``key in study`` and ``study.get(key)``
+    answer False and None for unknown keys, as for any mapping.
+    """
 
 
 def _custom_reconstruction_status(scan):
@@ -420,15 +428,40 @@ class Study(Mapping, StandardizedPathMixin):
             self.display(colorize=colorize)
 
     def __getitem__(self, key):
+        """Return the scan object stored under a scan key.
+
+        Parameters
+        ----------
+        key : int or str
+            Scan key as in the index of :attr:`dataframe`, for Bruker the
+            experiment number.
+
+        Returns
+        -------
+        MRIExperiment
+            The loaded scan object; nothing is loaded or reconstructed.
+
+        Raises
+        ------
+        StudyKeyError
+            If the study has no scan with this key.
+        """
         if key in self.__scans.index:
             return self.__scans.loc[(key, "ScanObject")]
-        else:
-            raise StudyError(f"{key} is not a valid key.")
+        raise StudyKeyError(
+            f"Study has no scan {key!r}; valid keys are {list(self.__scans.index)}."
+        )
 
     def __iter__(self):
-        return iter(self.__scans["ScanObject"])
+        """Iterate over the scan keys in the row order of :attr:`dataframe`.
+
+        As for any mapping, ``study.values()`` gives the scan objects and
+        ``study.items()`` pairs of key and scan object, in the same order.
+        """
+        return iter(self.__scans.index)
 
     def __len__(self):
+        """Return the number of scans in the study."""
         return len(self.__scans)
 
     def __str__(self):

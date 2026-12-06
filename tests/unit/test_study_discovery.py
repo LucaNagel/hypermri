@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 
 class _DummyHandler:
     vendor = "siemens"
@@ -63,7 +65,7 @@ def test_study_discovers_top_level_siemens_dat_file(tmp_path, monkeypatch):
     )
 
     assert len(study) == 1
-    assert next(iter(study)).path == dat_file.resolve()
+    assert next(iter(study.values())).path == dat_file.resolve()
 
 
 def test_study_accepts_direct_siemens_dat_file(tmp_path, monkeypatch):
@@ -83,4 +85,37 @@ def test_study_accepts_direct_siemens_dat_file(tmp_path, monkeypatch):
     )
 
     assert len(study) == 1
-    assert next(iter(study)).path == dat_file.resolve()
+    assert next(iter(study.values())).path == dat_file.resolve()
+
+
+def test_study_is_a_mapping_from_scan_keys_to_scans(tmp_path, monkeypatch):
+    import hypermri.study as study_module
+
+    def load_numbered_scan(path, **kwargs):
+        scan = _load_dummy_scan(path, **kwargs)
+        scan._id = int(scan.path.name.split("MID")[1][:5])
+        return scan
+
+    monkeypatch.setattr(study_module, "load_scan", load_numbered_scan)
+    for mid in (104, 105):
+        (tmp_path / f"meas_MID{mid:05d}_FID52379_csi.dat").write_bytes(b"")
+
+    study = study_module.Study(
+        tmp_path, verbose=False, smart_load=False, load_data=False, sort=None
+    )
+
+    keys = list(study.dataframe.index)
+    assert len(keys) == 2
+    assert list(study) == keys
+    assert list(study.keys()) == keys
+    assert [scan.path.name for scan in study.values()] == [
+        study[key].path.name for key in keys
+    ]
+    assert [(key, scan) for key, scan in study.items()] == [
+        (key, study[key]) for key in keys
+    ]
+    assert keys[0] in study
+    assert "no such scan" not in study
+    assert study.get("no such scan") is None
+    with pytest.raises(study_module.StudyKeyError, match="valid keys are"):
+        study["no such scan"]

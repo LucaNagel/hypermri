@@ -118,7 +118,7 @@ def test_smart_study_uses_canonical_loader_once_with_requested_mode(
     ]
     assert detection_calls == [scan_path.resolve()]
 
-    loaded_scan = next(iter(study))
+    loaded_scan = next(iter(study.values()))
     assert isinstance(loaded_scan, _FinalSequence)
     assert study.dataframe.loc[7, "SequenceClass"] == "_FinalSequence"
     assert study.dataframe.loc[7, "Sequence Type"] == "final_type"
@@ -186,6 +186,6 @@ def test_non_smart_study_disables_sequence_resolution_on_shared_loader(
         }
     ]
     assert detection_calls == [scan_path.resolve()]
-    assert isinstance(next(iter(study)), _PreliminaryExperiment)
+    assert isinstance(next(iter(study.values())), _PreliminaryExperiment)
     assert "SequenceClass" not in study.dataframe
     assert "Sequence Type" not in study.dataframe

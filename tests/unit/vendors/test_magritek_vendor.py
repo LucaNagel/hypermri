@@ -215,7 +215,7 @@ def test_study_accepts_direct_magritek_scan_directory(tmp_path):
     study = Study(scan_dir, verbose=False, smart_load=False, load_data=True)
 
     assert len(study) == 1
-    scan = next(iter(study))
+    scan = next(iter(study.values()))
     assert scan.handler is not None
     assert scan.handler.vendor == "magritek"
     assert scan.type == "PolarizationMonitoring13C"
@@ -238,7 +238,7 @@ def test_def_fit_params_can_convert_ppm_after_repetition_mean(tmp_path):
 
     scan_dir = _write_magritek_dataset(tmp_path)
     study = Study(scan_dir, verbose=False, smart_load=False, load_data=True)
-    scan = next(iter(study))
+    scan = next(iter(study.values()))
 
     data_mean = scan.scanner_data.mean(dim="repetition_idx")
     fit_params = def_fit_params(
@@ -257,7 +257,7 @@ def test_magritek_sequence_smart_loads_as_singlepulse(tmp_path):
 
     scan_dir = _write_magritek_dataset(tmp_path)
     study = Study(scan_dir, verbose=False, log_mode="error")
-    scan = next(iter(study))
+    scan = next(iter(study.values()))
 
     assert type(scan).__name__ == "Singlepulse"
     assert scan.handler.vendor == "magritek"
@@ -382,7 +382,7 @@ def test_direct_and_study_minimal_loading_are_equivalent(tmp_path):
                 smart_load=True,
                 load_data="minimal",
                 sort=None,
-            )
+            ).values()
         )
     )
 
