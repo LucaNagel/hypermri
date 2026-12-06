@@ -120,23 +120,15 @@ BSSFP_VIEWS: dict[str, Callable] = {
 """Views of the bSSFP example on the landing page and its tutorial."""
 
 
-def _phip_stacked_fit(study):
-    """The four PHIP shots stacked along ``run_idx`` with their fitted spectra.
+def _phip_fit_params(study):
+    """Fit settings of the PHIP tutorial page for its five metabolites.
 
     The start frequencies are those that ``find_npeaks_nd`` finds on the PHIP
     tutorial page; each line may move by up to 40 Hz, and the fit uses 11
     grid points and 3 passes, as there.
     """
-    from hypermri.analysis.spectroscopy.fitting import def_fit_params, fit_spectrum
-    from hypermri.utils.study.manipulation import stack_scans_from_study
-    from hypermri.visualization.state import PlotState
+    from hypermri.analysis.spectroscopy.fitting import def_fit_params
 
-    stacked = stack_scans_from_study(
-        study=study,
-        scan_indices=[5, 27, 29, 32],
-        stack_dim_name="run_idx",
-        average_repetitions=False,
-    )
     start_freqs_hz = {
         "Pyruvate": -438.30,
         "Lactate": 479.82,
@@ -144,7 +136,7 @@ def _phip_stacked_fit(study):
         "Pyruvatehydrate": 191.47,
         "Urea": -982.70,
     }
-    fit_params = def_fit_params(
+    return def_fit_params(
         data=study[27].data,
         fit_params={
             "metabs": list(start_freqs_hz),
@@ -156,14 +148,37 @@ def _phip_stacked_fit(study):
             "rep_fitting": 3,
         },
     )
+
+
+def _phip_nspect_fit(study):
+    """The second PHIP shot with its fitted spectra on the T2 reference."""
+    from hypermri.analysis.spectroscopy.fitting import fit_spectrum
+
+    fits = fit_spectrum(data=study[27].data, fit_params=_phip_fit_params(study))
+    return study[27].plot(overlay=fits, anatomy=study[35])
+
+
+def _phip_stacked_fit(study):
+    """The four PHIP shots stacked along ``run_idx`` with their fitted spectra."""
+    from hypermri.analysis.spectroscopy.fitting import fit_spectrum
+    from hypermri.utils.study.manipulation import stack_scans_from_study
+    from hypermri.visualization.state import PlotState
+
+    stacked = stack_scans_from_study(
+        study=study,
+        scan_indices=[5, 27, 29, 32],
+        stack_dim_name="run_idx",
+        average_repetitions=False,
+    )
     state = PlotState()
     state.spectral.time_course_window = (0, 50)
-    fits = fit_spectrum(data=stacked.data, fit_params=fit_params)
+    fits = fit_spectrum(data=stacked.data, fit_params=_phip_fit_params(study))
     return stacked.plot(overlay=fits, state=state)
 
 
 PHIP_VIEWS: dict[str, Callable] = {
     "phip_nspect_t2": lambda study: study[27].plot(anatomy=study[35]),
+    "phip_nspect_fit": _phip_nspect_fit,
     "phip_stacked_fit": _phip_stacked_fit,
 }
 """Views of the PHIP pyruvate tutorial."""
