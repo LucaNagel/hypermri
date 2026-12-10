@@ -1,12 +1,13 @@
 // Control group "kinetics": fit the pyruvate-to-lactate conversion rate kPL
-// to the fitted amplitudes of the fit tool, offered when that fit has a
+// to the fitted amplitudes of the spectral fit tool, offered when that fit has a
 // pyruvate and a lactate line over more than one repetition. The user may
 // choose other lines, the model, the flip angles (empty: the scan's), a
 // fixed lactate T1, the fit start and the frame interval (empty: the time
 // axis). After the run, the overlay "kinetics" holds the kPL and T1 maps,
 // the time panel shows the model curves next to the fitted amplitudes, and
 // the result table shows the values of the selected voxel (`_kinetics_table`,
-// from Python's kinetics_table).
+// from Python's kinetics_table). The row "History" has one button per run;
+// a click shows that run again with its settings and its spectral fit.
 //
 // Python owns the settings and checks them (`_kinetics_tool`, see
 // hypermri.visualization.kinetics_tool). Every input goes to Python as a
@@ -149,6 +150,7 @@ function kineticsControls(v) {
         "run",
         [labelled("T1 lactate s", t1), labelled("start s", start), labelled("frame interval s", interval), run],
       ],
+      ["History", "run", fitHistoryItems(v, settings, sendKinetics)],
     ]),
     messageRow,
   ];

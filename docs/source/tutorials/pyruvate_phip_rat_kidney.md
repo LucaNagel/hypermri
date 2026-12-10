@@ -21,7 +21,7 @@ anatomy and the physiology of the animal.
 The example data are on Zenodo
 ([doi:10.5281/zenodo.24862308](https://doi.org/10.5281/zenodo.24862308),
 CC-BY-4.0). Two viewers are embedded as saved views that work without
-Python; the fit tool and the sliders that need new data from Python work only
+Python; the spectral fit tool and the sliders that need new data from Python work only
 in Jupyter.
 
 ## Import
@@ -125,8 +125,8 @@ The first repetitions show only the [13C]urea phantom. Then hyperpolarized
 
 ## Fitting in the viewer
 
-The fit tool of the viewer shows the fit live and lets you change the fit
-parameters on the go. Run the cell below and choose `tool` → `fit`; the
+The spectral fit tool of the viewer shows the fit live and lets you change the fit
+parameters on the go. Run the cell below and choose `tool` → `spectral fit`; the
 checkbox `Tutorial` explains the tool.
 
 1. Click on the pyruvate peak (171.2 ppm) in the spectrum.

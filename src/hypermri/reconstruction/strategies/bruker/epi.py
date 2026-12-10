@@ -176,7 +176,14 @@ class BrukerEpiRawRecoStrategy(BrukerCartesianRawRecoStrategy):
 
     @staticmethod
     def _semantic_2d_layout(handler, kspace: np.ndarray):
-        """Map brukerapi's object/repetition axes to MRI semantic dimensions."""
+        """Map brukerapi's object/repetition axes to MRI semantic dimensions.
+
+        DtiEpi stores its diffusion images in the raw repetition loop, with
+        the b-value loop inside the repetition loop. When the raw repetition
+        count is a multiple of the number of b-values, raw repetition ``r``
+        becomes b-value ``r % NB`` of ``repetition_idx`` ``r // NB``. Other
+        unassigned repetitions stay on ``acquisition_idx``.
+        """
         read_size, phase_size, object_count, raw_repetitions, channels = kspace.shape
         method = getattr(handler, "method", None) or {}
         method_name = str(method.get("Method", "")).lower()
@@ -217,6 +224,7 @@ class BrukerEpiRawRecoStrategy(BrukerCartesianRawRecoStrategy):
             object_kind = "acquisition"
             slice_count, echo_count, object_acquisitions = 1, 1, object_count
 
+        repetition_count = 1
         if object_kind == "inversion":
             repetition_kind = "acquisition"
             inversion_count, bvalue_count, repetition_acquisitions = (
@@ -224,13 +232,20 @@ class BrukerEpiRawRecoStrategy(BrukerCartesianRawRecoStrategy):
                 1,
                 raw_repetitions,
             )
-        elif "dtiepi" in method_name and b_values.size == raw_repetitions:
+        elif (
+            "dtiepi" in method_name
+            and b_values.size > 0
+            and raw_repetitions % b_values.size == 0
+        ):
+            # DtiEpi runs the diffusion loop inside the repetition loop:
+            # raw repetition r is b-value r % NB of repetition r // NB.
             repetition_kind = "bvalue"
             inversion_count, bvalue_count, repetition_acquisitions = (
                 1,
-                raw_repetitions,
+                b_values.size,
                 1,
             )
+            repetition_count = raw_repetitions // b_values.size
         elif n_inversions > 1 and raw_repetitions % n_inversions == 0:
             repetition_kind = "inversion"
             inversion_count, bvalue_count, repetition_acquisitions = (
@@ -255,6 +270,7 @@ class BrukerEpiRawRecoStrategy(BrukerCartesianRawRecoStrategy):
                 inversion_count,
                 echo_count,
                 bvalue_count,
+                repetition_count,
                 acquisition_count,
                 channels,
             ),
@@ -270,7 +286,9 @@ class BrukerEpiRawRecoStrategy(BrukerCartesianRawRecoStrategy):
                     inversion_index = object_index
                 elif repetition_kind == "inversion":
                     inversion_index = repetition_index % n_inversions
-                bvalue_index = repetition_index if repetition_kind == "bvalue" else 0
+                bvalue_index, cycle_index = 0, 0
+                if repetition_kind == "bvalue":
+                    cycle_index, bvalue_index = divmod(repetition_index, bvalue_count)
                 repetition_acquisition = (
                     repetition_index // n_inversions
                     if repetition_kind == "inversion"
@@ -287,6 +305,7 @@ class BrukerEpiRawRecoStrategy(BrukerCartesianRawRecoStrategy):
                     inversion_index,
                     echo_index,
                     bvalue_index,
+                    cycle_index,
                     acquisition_index,
                     :,
                 ] = kspace[:, :, object_index, repetition_index, :]
@@ -298,12 +317,13 @@ class BrukerEpiRawRecoStrategy(BrukerCartesianRawRecoStrategy):
             "inversion_idx",
             "echo_idx",
             "bvalue_idx",
+            "repetition_idx",
             "acquisition_idx",
             "channel_idx",
         ]
         keep = [0, 1, 2]
-        keep.extend(axis for axis in range(3, 7) if full.shape[axis] > 1)
-        keep.append(7)
+        keep.extend(axis for axis in range(3, 8) if full.shape[axis] > 1)
+        keep.append(8)
         squeezed = np.squeeze(
             full, axis=tuple(axis for axis in range(full.ndim) if axis not in keep)
         )
@@ -586,7 +606,8 @@ class BrukerEpiRawRecoStrategy(BrukerCartesianRawRecoStrategy):
         -------
         xarray.DataArray or None
             Complex image intensities in scanner units, ordered read, phase,
-            slice, retained inversion/echo/diffusion/acquisition loops, channel.
+            slice, retained inversion/echo/diffusion/repetition/acquisition
+            loops, channel.
             Indices and spatial coordinates in mm are supplied by the Cartesian
             finisher. Only encoded spatial axes are inverse transformed.
             Reads and calculations are eager and deterministic; acquired

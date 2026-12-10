@@ -21,11 +21,11 @@ _REMOVED_OPTIONS = {
     "anatomy_align": "use coordinate_mode='xyz' to align anatomy and map in scanner space",
     "return_controller": "plot returns the ScanView itself",
     "enable_mask": "set view.tool = 'masks' on the returned view",
-    "enable_peak_selector": "set view.tool = 'fit' on the returned view",
-    "quick_fit": "set view.tool = 'fit' on the returned view",
-    "skip_quick_fit": "the fit tool starts only when view.tool = 'fit' is set",
-    "fit_params": "choose the lines in the fit tool (view.tool = 'fit')",
-    "peak_selector_params": "choose the lines in the fit tool (view.tool = 'fit')",
+    "enable_peak_selector": "set view.tool = 'spectral_fit' on the returned view",
+    "quick_fit": "set view.tool = 'spectral_fit' on the returned view",
+    "skip_quick_fit": "the spectral fit tool starts only when view.tool = 'spectral_fit' is set",
+    "fit_params": "choose the lines in the spectral fit tool (view.tool = 'spectral_fit')",
+    "peak_selector_params": "choose the lines in the spectral fit tool (view.tool = 'spectral_fit')",
     "backend": "the view always draws with Plotly in the browser",
     "profile_logging": "the browser viewer has no profiling log",
     "profile_log_path": "the browser viewer has no profiling log",
@@ -65,6 +65,11 @@ class PlotOptions:
     split_metabolites : bool or None, optional
         Split repetitions that alternate between two metabolites into
         ``metabolite_idx``. None splits only the interleaved FISP sequence.
+    echoes_as_spectrum : bool, optional
+        Show multi-echo data (``echo_idx`` with echo times, as in MGE scans)
+        as spectra, with the echo train of each voxel as FID. Default False
+        shows the signal over the echo times; the viewer offers a switch
+        between both.
     settings_context : str or None, optional
         Key under which ``view.save_settings()`` stores the display on the
         scan. None uses ``"plot_scan"``.
@@ -105,6 +110,7 @@ class PlotOptions:
     coordinate_mode: str | None = None
     curve_dim: str | None = None
     split_metabolites: bool | None = None
+    echoes_as_spectrum: bool = False
     settings_context: str | None = None
     state: PlotState | None = None
     slice_indices: Mapping[str, int] | None = None
@@ -156,7 +162,7 @@ def plot(
     The map shows the selected plane, the curve panel the spectrum (or
     curve) of the selected voxel. Clicking and the arrow keys change the
     selection in the browser; masks are drawn with ``view.tool = "masks"``
-    and spectra are fitted with ``view.tool = "fit"``. See
+    and spectra are fitted with ``view.tool = "spectral_fit"``. See
     :func:`~hypermri.visualization.scan_view.plot_scan` for every detail of
     the data, anatomy and overlay handling.
 
@@ -166,7 +172,9 @@ def plot(
         Labelled samples with at least two of ``read_idx``, ``phase_idx`` and
         ``slice_idx`` (or a single-voxel spectrum), a Dataset of maps such as
         ``scan.fit_results``, or a scan whose ``primary_data`` supplies them.
-        The samples are not modified.
+        If the raw reconstruction of the scan fails, its scanner
+        reconstruction ``scan.scanner_data`` is shown with a warning that
+        names the failure. The samples are not modified.
     options : PlotOptions or None, optional
         Display settings. None keeps saved settings and defaults.
     scan : object or None, optional
@@ -188,6 +196,15 @@ def plot(
         option and how to correct it.
     ImportError
         If the optional visualization dependencies are unavailable.
+    ReconstructionError
+        If the raw reconstruction of a scan fails and the scan has no
+        scanner reconstruction to show instead.
+
+    Warns
+    -----
+    UserWarning
+        When the scanner reconstruction replaces a failed raw
+        reconstruction.
 
     Examples
     --------
@@ -214,6 +231,7 @@ def plot(
         coordinate_mode=options.coordinate_mode,
         curve_dim=options.curve_dim,
         split_metabolites=options.split_metabolites,
+        echoes_as_spectrum=options.echoes_as_spectrum,
         scan=scan,
         state=options.state,
         settings_context=options.settings_context,

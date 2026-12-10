@@ -21,19 +21,19 @@ from hypermri.analysis.spatial_filtering import (
 )
 from hypermri.utils.mri.fourier import fid_is_recoverable
 from hypermri.visualization.curve_fit_tool import (
+    CurveFitRun,
     CurveFitState,
     CurveModel,
 )
 from hypermri.visualization.data_sources import DataSourceCatalog
+from hypermri.visualization.fit_history import FitHistory
 from hypermri.visualization.fit_tool import (
     FIT_COURSE_QUANTITIES,
     FitRun,
     FitToolState,
 )
-from hypermri.visualization.ideal_tool import (
-    IdealToolState,
-)
-from hypermri.visualization.kinetics_tool import KineticsToolState
+from hypermri.visualization.ideal_tool import IdealRun, IdealToolState
+from hypermri.visualization.kinetics_tool import KineticsRun, KineticsToolState
 from hypermri.visualization.layout import browser_layout, browser_script
 from hypermri.visualization.mask_editing import (
     MaskedMeanCurve,
@@ -210,6 +210,13 @@ class ScanView(
         one of which is ``data``. The browser then offers a "split
         metabolites" switch; :meth:`set_split_metabolites` changes it. None
         offers no switch.
+    echo_spectrum : tuple of two xarray.DataArray, optional
+        Multi-echo data with the echoes on ``echo_idx`` and the same data
+        with the echoes as spectrum on ``acquisition_idx``
+        (:func:`~hypermri.reconstruction.layout.echoes_to_acquisition`), one
+        of which is ``data``. The browser then offers an "echoes as
+        spectrum" switch; :meth:`set_echoes_as_spectrum` changes it. None
+        offers no switch.
     image_only : bool, optional
         Show only the image panel, without the curve and time panels, for
         example for a second view of the same scan over another anatomy
@@ -228,10 +235,20 @@ class ScanView(
         controls, synchronised with the browser's "tool" menu: ``""`` for
         none (the default) or a name of
         :data:`~hypermri.visualization.layout.TOOLS`, for example
-        ``"masks"`` or ``"fit"``. Setting another name raises
+        ``"masks"`` or ``"spectral_fit"``. Setting another name raises
         ``traitlets.TraitError``. Only the shown inputs change; masks stay
-        drawn on the map. The browser offers ``"fit"`` only for spectra
+        drawn on the map. The browser offers ``"spectral_fit"`` only for spectra
         (see :mod:`hypermri.visualization.fit_tool`).
+    hidden_panels : list of str
+        Panels the browser does not draw, synchronised with the "show"
+        checkboxes below the plots: names of the layout's panels
+        (``"image"``, ``"curve"``, ``"time"``). Default empty: every panel
+        the data offer is shown. Hiding a panel changes only what is drawn,
+        not the data, the selection or the state; the other panels take its
+        width. The checkboxes list only the panels the shown data offer
+        (for example no ``"time"`` for a single repetition) and are not
+        built when fewer than two are offered. Unknown or repeated names
+        raise ``traitlets.TraitError``.
     name : str
         Name shown in bold above the plots, synchronised with the browser,
         for example ``"E32 · CSI kidney"``;
@@ -270,6 +287,10 @@ class ScanView(
     # The map while the display processing reduces the curve dimension
     # (rows x columns, float32); empty when the map is a point of the curves.
     _map_plane = Bytes(b"").tag(sync=True)
+    # Spread of the averaged repetitions around each shown curve
+    # (repetition_spread: rows x columns x curve x width, float32); empty
+    # when no spread is drawn. view["spread"] describes it.
+    _spread_block = Bytes(b"").tag(sync=True)
     _anatomy = Bytes(b"").tag(sync=True)
     _anatomy_opacity = Float(0.6).tag(sync=True)
     # Anatomy colour limits in percent of the shown slice's value range;
@@ -286,9 +307,9 @@ class ScanView(
     _mask_planes = List().tag(sync=True)
     _roi_mean = Dict().tag(sync=True)
     _fit_curves = Dict().tag(sync=True)
-    # Fitted values of the selected voxel from the fit tool (voxel_fit_table).
+    # Fitted values of the selected voxel from the spectral fit tool (voxel_fit_table).
     _fit_table = Dict().tag(sync=True)
-    # Fitted values of the selected voxel from the curve-fit tool
+    # Fitted values of the selected voxel from the quantitative fit tool
     # (curve_fit_table); empty without a fit of the shown curve axis.
     _curve_fit_table = Dict().tag(sync=True)
     # Kinetics results of the selected voxel (kinetics_table); empty without
@@ -310,11 +331,11 @@ class ScanView(
     # False: the masks group of this linked view shows only the chosen mask
     # and its volume, because another view next to it holds the inputs.
     _mask_tool_shown = Bool(True).tag(sync=True)
-    # Peak table and settings of the "fit" tool (fit_tool_settings), with
+    # Peak table and settings of the "spectral_fit" tool (fit_tool_settings), with
     # "offered" False when the shown data cannot be fitted, "fitted" True
     # after a fit and "aligned" True while aligned spectra are shown.
     _fit_tool = Dict().tag(sync=True)
-    # Model and settings of the "curve_fit" tool (curve_fit_settings), with
+    # Model and settings of the "quantitative_fit" tool (curve_fit_settings), with
     # "offered" False when no model belongs to the curve axis and "fitted"
     # True when a result of the shown model exists.
     _curve_fit_tool = Dict().tag(sync=True)
@@ -322,7 +343,7 @@ class ScanView(
     # unless the curve axis is echo_idx and "fitted" True after a run.
     _ideal_tool = Dict().tag(sync=True)
     # Settings of the "kinetics" tool (kinetics_settings), with "offered"
-    # False unless the fit tool fitted pyruvate and lactate over repetitions,
+    # False unless the spectral fit tool fitted pyruvate and lactate over repetitions,
     # and "fitted" True while a kinetics result of that fit exists.
     _kinetics_tool = Dict().tag(sync=True)
     # Choices and decay curves of the "signal_decay" tool
@@ -332,6 +353,7 @@ class ScanView(
     # browser shows them when "show parameters" is checked.
     _parameters = List().tag(sync=True)
     tool = Unicode("").tag(sync=True)
+    hidden_panels = List(Unicode()).tag(sync=True)
     name = Unicode("").tag(sync=True)
     plot_height = Int(400).tag(sync=True)
     show_timings = Bool(False).tag(sync=True)
@@ -350,6 +372,7 @@ class ScanView(
         outline: OutlineSource | None = None,
         variables: dict[str, xr.DataArray] | None = None,
         metabolite_split: tuple[xr.DataArray, xr.DataArray] | None = None,
+        echo_spectrum: tuple[xr.DataArray, xr.DataArray] | None = None,
         image_only: bool = False,
     ) -> None:
         super().__init__()
@@ -376,6 +399,14 @@ class ScanView(
             raise ValueError(
                 "ScanView data must be the acquired or the split data given as "
                 "metabolite_split."
+            )
+        self._echo_spectrum = echo_spectrum
+        if echo_spectrum is not None and not any(
+            values is data for values in echo_spectrum
+        ):
+            raise ValueError(
+                "ScanView data must be the echoes or the echo spectrum given as "
+                "echo_spectrum."
             )
         self._model = model
         self.state = state
@@ -450,13 +481,17 @@ class ScanView(
         self._curve_test_fit: tuple[CurveModel, dict[str, int], xr.Dataset] | None = (
             None
         )
+        # Every fitting tool keeps each run in its fit history.
+        self._curve_fit_history: FitHistory[CurveFitRun] = FitHistory("Curve fit")
         self._ideal_state = IdealToolState()
         # Result of the last IDEAL run (fit_ideal), or None.
         self._ideal: xr.Dataset | None = None
+        self._ideal_history: FitHistory[IdealRun] = FitHistory("IDEAL")
         self._kinetics_state = KineticsToolState()
         # (spectral fit results, kinetics result, pyruvate line, lactate
         # line) of the last kinetics run; valid while that fit is current.
         self._kinetics: tuple[xr.Dataset, xr.Dataset, str, str] | None = None
+        self._kinetics_history: FitHistory[KineticsRun] = FitHistory("Kinetics")
         # (prepared CSI raw data, choices) of the signal-decay tool, set by
         # plot_signal_decay, and why the last filter failed (or None).
         self._signal_decay: tuple[Any, SignalDecayState] | None = None
@@ -475,7 +510,7 @@ class ScanView(
             tuple[xr.DataArray, SpatialFilterOptions | None, bool, xr.DataArray] | None
         ) = None
         self._kspace_error = ""
-        # (fit_params, fit_results) of the last fit tool run or alignment.
+        # (fit_params, fit_results) of the last spectral fit tool run or alignment.
         self._fit: tuple[xr.Dataset, xr.Dataset] | None = None
         # (data, fit_params, fit_results) before the first alignment, so that
         # "Undo align" shows the acquired spectra and their fit again.
@@ -485,17 +520,11 @@ class ScanView(
         # (name, fit_results) whose frequencies and T2* seed the next fit:
         # the fit stored on the scan, then the last fit of this view.
         self._earlier_fit: tuple[str, xr.Dataset] | None = None
-        # Fit history of the fit tool: every fit and voxel refit as
-        # (run, fitted data, _before_alignment at that time), so that any
-        # earlier fit can be shown again; the shown run's position or None.
-        self._fit_runs: list[
-            tuple[
-                FitRun,
-                xr.DataArray,
-                tuple[xr.DataArray, xr.Dataset, xr.Dataset] | None,
-            ]
-        ] = []
-        self._fit_run_shown: int | None = None
+        # Fit history of the spectral fit tool: every fit and voxel refit, with the
+        # fitted data and _before_alignment at that time as its view state,
+        # so that showing it again also brings back aligned or acquired
+        # spectra.
+        self._fit_history: FitHistory[FitRun] = FitHistory("Fit")
         self._load_stored_masks()
         self._load_stored_fit()
         self._load_saved_fits()
@@ -559,6 +588,24 @@ class ScanView(
             )
         return height
 
+    @validate("hidden_panels")
+    def _check_hidden_panels(self, proposal: dict[str, Any]) -> list[str]:
+        """Accept each panel of the browser layout at most once."""
+        names = list(proposal["value"])
+        panels = self._layout.get("panels", [])
+        unknown = [name for name in names if name not in panels]
+        if unknown:
+            raise TraitError(
+                f"ScanView.hidden_panels: unknown panels {unknown}; "
+                f"choose from {panels}."
+            )
+        if len(set(names)) != len(names):
+            raise TraitError(
+                f"ScanView.hidden_panels: {names} lists a panel more than once; "
+                "list each at most once."
+            )
+        return names
+
     @validate("tool")
     def _check_tool(self, proposal: dict[str, Any]) -> str:
         """Accept no tool or a tool listed in the browser layout."""
@@ -600,7 +647,11 @@ class ScanView(
                 # The time course follows the selected spectral point.
                 self._send_time_course()
         else:
+            moved = curve_index != indices.get(self._curve_dim)
             indices[self._curve_dim] = curve_index
+            if moved and self.state.spectral.time_course_range is None:
+                # The time course follows the selected curve point.
+                self._send_time_course()
         self._show_frame_in_partners()
 
     def _select_spectral_index(self, index: int, value: float | None) -> None:
@@ -640,6 +691,11 @@ class ScanView(
             # As for a new variable, the slider indices describe the old data.
             self.set_split_metabolites(bool(split))
             return
+        echoes = new.get("echoes_as_spectrum")
+        if echoes is not None and echoes != old.get("echoes_as_spectrum"):
+            # As for a new variable, the slider indices describe the old data.
+            self.set_echoes_as_spectrum(bool(echoes))
+            return
         plane = new.get("view_plane")
         if plane is not None and plane != old.get("view_plane"):
             # The slider indices sent with a new plane describe the old one.
@@ -664,16 +720,11 @@ class ScanView(
                 continue
             plane_moved |= dim in SPATIAL_DIMS and value != indices.get(dim)
             indices[dim] = value
-        if plane_moved and self._model._uses_xyz_coordinates(self.state):
-            # As in plot: in scanner coordinates the anatomy and overlay
-            # planes follow the shown map again once the map moves.
-            self._follow_map_with_layers()
-        spectral = self.state.spectral
-        shown_values = (
-            spectral.spec_part,
-            float(spectral.line_broadening_hz),
-            self._processing_settings(),
-        )
+        if plane_moved:
+            self._map_plane_moved()
+        couple = new.get("couple_slices")
+        if couple is not None and bool(couple) != self.state.spatial.couple_slices:
+            self._change_couple_slices(bool(couple))
         if new.get("processing") is not None:
             self._apply_processing(new["processing"], "ScanView controls")
         part = new.get("spec_part", self.state.spectral.spec_part)
@@ -716,20 +767,12 @@ class ScanView(
             sent_before = (old.get("anatomy") or {}).get("slice")
             if "slice" in anatomy and anatomy["slice"] != sent_before:
                 self._change_anatomy_slice(anatomy["slice"])
-        values_changed = shown_values != (
-            spectral.spec_part,
-            float(spectral.line_broadening_hz),
-            self._processing_settings(),
-        )
         # Settings Python completed, such as limits reset for a new overlay
         # layer, go back to the browser before the block that uses them.
         effective = self._current_controls()
         if new != effective:
             self._controls = effective
-        self._render(
-            reset_map_range=values_changed
-            and self.state.spatial.range_mode == "Min/Max"
-        )
+        self._render()
 
     def to_html(
         self,
@@ -749,7 +792,7 @@ class ScanView(
         metabolite are saved too, and so are every run and repetition while
         the page stays below about 16 MB of saved values (for example the
         repetitions of a single-voxel spectrum, not those of an image). The
-        anatomy slice slider, "follow map" and the ``metabolite_idx``,
+        anatomy slice slider and the ``metabolite_idx``,
         ``run_idx`` and ``repetition_idx`` sliders that were saved work; the
         view is rendered once per combination for this and then shows what
         it showed before. The time course follows the clicked spectral point
@@ -801,7 +844,7 @@ class ScanView(
         methods. A mask edit that fails is reported back to the browser as a
         ``mask_error`` message, and every save request is answered with a
         ``settings_saved`` message, instead of raising inside the comm
-        handler. A fit tool action that fails shows its error in the tool.
+        handler. A spectral fit tool action that fails shows its error in the tool.
         """
         kind = content.get("type")
         if kind == "request_plotly":
@@ -828,13 +871,13 @@ class ScanView(
                 self._apply_browser_time_course(content)
             except ValueError as error:
                 self.send({"type": "time_course_error", "message": str(error)})
-        elif kind == "fit":
+        elif kind == "spectral_fit":
             try:
                 self._apply_browser_fit_action(content)
             except ValueError as error:
                 self._fit_tool_state.message = str(error)
             self._send_fit_tool()
-        elif kind == "curve_fit":
+        elif kind == "quantitative_fit":
             try:
                 self._apply_browser_curve_fit_action(content)
             except ValueError as error:
@@ -864,7 +907,17 @@ class ScanView(
 
     @observe("tool")
     def _on_tool(self, change: dict[str, Any]) -> None:
-        """Open or close the mask tool in the linked views too."""
+        """Switch the echo display for the chosen tool; share the mask tool.
+
+        Choosing the spectral fit tool on multi-echo data with the echoes as curve
+        shows them as spectrum; choosing the curve-fit or IDEAL tool while
+        they are shown as spectrum shows them as curve again. The mask tool
+        opens or closes in the linked views too.
+        """
+        if change["new"] == "spectral_fit":
+            self._open_fit_tool_on_echoes()
+        elif change["new"] in ("quantitative_fit", "ideal"):
+            self._close_echo_spectrum()
         if "masks" not in (change["old"], change["new"]):
             return
         for partner in self._mask_partners:

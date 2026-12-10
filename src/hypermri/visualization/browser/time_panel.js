@@ -1,8 +1,9 @@
 // Time panel: how the selected voxel changes along repetitions (or another
 // dimension, `view.time.dim`), and optionally the mean inside a mask.
 //
-// Each point is the mean of the displayed spectrum over a spectral range
-// (dragged in the curve panel), or its value at the selected spectral point.
+// Each point is the mean of the displayed curve (a spectrum, or for example
+// the echoes) over a range of the curve axis (dragged in the curve panel), or
+// its value at the selected curve point.
 // Python computes these means for every voxel and sends them in
 // `_time_block` ([row][column][time], float32); the voxel curve therefore
 // changes without asking Python. A red line marks the shown repetition;
@@ -15,7 +16,7 @@
 // in the spectrum on the left axis, so data and fits share one scale.
 //
 // The panel is hidden when there is no time course (a single repetition, or
-// a curve panel that does not show spectra).
+// an image without curve panel).
 
 function timeTitle(v) {
   const course = v.timeCourse;
@@ -31,7 +32,7 @@ function drawTimePanel(v) {
   if (!panel) return;
   const time = v.view.time;
   const course = v.timeCourse;
-  const shown = Boolean(time && course.range);
+  const shown = panelShown(v, "time");
   panel.style.display = shown ? "" : "none";
   if (!shown) return;
   const view = v.view;
@@ -218,6 +219,6 @@ function attachTimePanelEvents(v) {
 // Python sent new time courses (new range, mask or mask edit).
 function onTimeCourse(v) {
   readTimeCourse(v);
-  buildGroups(v, ["time_course"]);
+  buildGroups(v, ["time_course", "panels"]);
   if (v.Plotly) draw(v, { image: false });
 }

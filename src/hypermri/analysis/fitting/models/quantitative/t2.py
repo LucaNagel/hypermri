@@ -293,7 +293,23 @@ def monoexponential_t2_model(
     )
 
 
-def _describe_params():
+def get_t2_params_info() -> dict[str, object]:
+    """Describe the options, results and equation of the T2 model.
+
+    Returns
+    -------
+    dict
+        ``required_fit_params`` and ``optional_fit_params`` map option names
+        to descriptions with units, ``output_parameters`` maps result
+        variables to descriptions with units, and ``model_equation`` is
+        :data:`MODEL_EQUATION` (echo time in s, T2 in ms). A new dictionary
+        is returned on every call; no data are read.
+
+    Examples
+    --------
+    >>> get_t2_params_info()["model_equation"]
+    's0 * exp(-echo_time_s / (t2 / 1000))'
+    """
     return {
         "required_fit_params": {},
         "optional_fit_params": {

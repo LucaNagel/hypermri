@@ -1,6 +1,6 @@
-"""State and steps of the "fit" tool of the browser view.
+"""State and steps of the "spectral_fit" tool of the browser view.
 
-The browser fit tool rebuilds the notebook peak selector: it finds spectral
+The browser spectral fit tool rebuilds the notebook peak selector: it finds spectral
 lines automatically or takes lines added at the spectral cursor, lets the
 user edit them in a table, and fits all voxels with the chosen lineshape.
 Advanced settings refine detection and the fit, couple the T2* of one line
@@ -27,10 +27,9 @@ Frequencies are in Hz and T2* values in ms, as the table shows them.
 
 from __future__ import annotations
 
-import copy
 import math
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -73,6 +72,7 @@ from hypermri.analysis.spectroscopy.refitting import (
     refit_spectroscopy_voxel,
 )
 from hypermri.analysis.spectroscopy.relevance import add_line_from_residual
+from hypermri.visualization.fit_history import kept_settings, restore_settings
 
 __all__ = [
     "FitRun",
@@ -268,7 +268,7 @@ class LineSeeding:
 
 @dataclass
 class FitToolState:
-    """Peak table and settings of the browser fit tool.
+    """Peak table and settings of the browser spectral fit tool.
 
     The object is changed in place by the functions of this module.
 
@@ -1116,7 +1116,7 @@ def fit_tool_settings(tool: FitToolState) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class FitRun:
-    """One fit of the fit tool, kept in the fit history of a view.
+    """One fit of the spectral fit tool, kept in the fit history of a view.
 
     Every fit of all voxels and every voxel refit becomes one run, so that
     a later fit with other lines or settings never replaces an earlier one:
@@ -1191,7 +1191,7 @@ def fit_run(
     FitRun
         The new history entry.
     """
-    settings = replace(copy.deepcopy(tool), message="") if keep_settings else None
+    settings = kept_settings(tool) if keep_settings else None
     return FitRun(number, kind, settings, fit_params, fit_results)
 
 
@@ -1208,9 +1208,11 @@ def restore_fit_run(tool: FitToolState, run: FitRun) -> None:
         History entry. Not modified.
     """
     if run.settings is not None:
-        for item in fields(FitToolState):
-            setattr(tool, item.name, copy.deepcopy(getattr(run.settings, item.name)))
-        tool.message = f"Showing fit {run.number}; its table and settings are back."
+        restore_settings(
+            tool,
+            run.settings,
+            f"Showing fit {run.number}; its table and settings are back.",
+        )
     else:
         tool.message = f"Showing fit {run.number} ({run.kind}); the table is unchanged."
 
@@ -1240,7 +1242,7 @@ def _fit_voxel(fit_results: xr.Dataset, indices: dict[str, int]) -> dict[str, in
 def voxel_fit_table(fit_results: xr.Dataset, indices: dict[str, int]) -> dict[str, Any]:
     """Return the fitted values of one voxel as rows of a small table.
 
-    The browser fit tool shows this table for the selected voxel. Each
+    The browser spectral fit tool shows this table for the selected voxel. Each
     fitted line gives one row; amplitude and phase come from the complex
     ``fit_amps``, frequency and T2* from ``fit_freqs`` and ``fit_t2s``
     together with their bound status. A Voigt fit adds its Gaussian width,

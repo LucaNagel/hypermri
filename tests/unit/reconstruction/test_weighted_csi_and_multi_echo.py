@@ -1,4 +1,4 @@
-"""Density-weighted CSI positions and multi-echo bSSFP echo loops.
+"""Density-weighted CSI positions and multi-echo bSSFP echo loops and times.
 
 All handlers and samples are invented: a 3 x 2 CSI matrix with signed steps
 ``[0, -1, 1]`` and ``[0, -1]`` (positions ``[1, 0, 2]`` and ``[1, 0]``), and a
@@ -16,6 +16,7 @@ import xarray as xr
 from hypermri.reconstruction.csi_raw import sort_csi_encoding_grid
 from hypermri.reconstruction.strategies.bruker.bssfp import (
     BrukerBssfpRawRecoStrategy,
+    movie_echo_times_s,
     multi_echo_times_s,
 )
 from hypermri.reconstruction.strategies.bruker.csi import BrukerCsiRecoStrategy
@@ -109,6 +110,41 @@ def test_echo_times_are_returned_in_seconds():
 def test_inconsistent_echo_times_are_rejected(delays):
     with pytest.raises(ValueError, match="DelayArrayForTE"):
         multi_echo_times_s({"DelayArrayForTE": delays}, 3)
+
+
+MOVIE_ECHO = "<User:fisp_me_backup>"
+
+
+def test_movie_frame_echo_times_follow_echo_time_and_spacing():
+    method = {
+        "Method": MOVIE_ECHO,
+        "PVM_NMovieFrames": 4,
+        "PVM_EchoTime": 1.7,
+        "EchoSpacing": 1.3,
+    }
+    np.testing.assert_allclose(
+        movie_echo_times_s(method), [0.0017, 0.003, 0.0043, 0.0056], atol=1e-15
+    )
+    assert method_name_to_sequence_id(MOVIE_ECHO) == "bssfp"
+
+
+def test_other_methods_have_no_movie_frame_echo_times():
+    method = {"Method": "<Bruker:FISP>", "PVM_NMovieFrames": 4, "EchoSpacing": 1.3}
+    assert movie_echo_times_s(method) is None
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {"PVM_NMovieFrames": 0, "PVM_EchoTime": 1.7, "EchoSpacing": 1.3},
+        {"PVM_NMovieFrames": 4, "EchoSpacing": 1.3},
+        {"PVM_NMovieFrames": 4, "PVM_EchoTime": 1.7, "EchoSpacing": 0.0},
+        {"PVM_NMovieFrames": 4, "PVM_EchoTime": np.nan, "EchoSpacing": 1.3},
+    ],
+)
+def test_incomplete_movie_frame_echo_parameters_are_rejected(parameters):
+    with pytest.raises(ValueError, match="PVM_NMovieFrames"):
+        movie_echo_times_s({"Method": MOVIE_ECHO, **parameters})
 
 
 def _multi_echo_handler(monkeypatch, *, n_slices=1):

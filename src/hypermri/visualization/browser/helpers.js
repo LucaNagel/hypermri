@@ -101,6 +101,15 @@ function labelled(text, control) {
   return wrapper;
 }
 
+// A control along a data dimension: the label shows the dimension's long
+// name (Python's dimension_label, for example "Slice") and hovering it
+// shows the dimension name itself, for example "slice_idx".
+function labelledDim(text, dim, control) {
+  const wrapper = labelled(text ?? dim, control);
+  wrapper.firstChild.title = dim;
+  return wrapper;
+}
+
 // Options are values, or [label, value] pairs when the shown text differs.
 function select(options, value) {
   const node = element("select");
@@ -164,12 +173,12 @@ function toggle(options, value) {
   return node;
 }
 
-// A slider for the slice of an anatomy or overlay layer. While the layer
-// follows the map, the slider shows the slice drawn now and the button
-// "follow map" is pressed; moving the slider fixes the slice. The slider
-// sits in control group `group` and is sent while it is dragged
-// (sendWhileDragged); update(slice) returns the `_controls` update for a
-// slice, or for null from the button, and null when Python already shows it.
+// A slider for the slice of an anatomy or overlay layer. It shows the
+// chosen slice, or the slice drawn now while the layer follows the map;
+// moving it chooses the slice ("couple slices" decides whether the map
+// follows). The slider sits in control group `group` and is sent while it
+// is dragged (sendWhileDragged); update(slice) returns the `_controls`
+// update for a slice, and null when Python already shows it.
 function layerSliceSlider(v, group, count, chosen, drawn, update) {
   const wrapper = element("span", "hm-csi-range-slider");
   const slider = element("input");
@@ -180,14 +189,7 @@ function layerSliceSlider(v, group, count, chosen, drawn, update) {
   const value = element("span", "hm-csi-value", slider.value);
   slider.addEventListener("input", () => (value.textContent = slider.value));
   sendWhileDragged(v, slider, group, update);
-  const follow = button("follow map", "Let the slice follow the shown map again");
-  follow.classList.toggle("hm-csi-primary", chosen == null);
-  follow.disabled = chosen == null;
-  follow.addEventListener("click", () => {
-    const followed = update(null);
-    if (followed) sendControls(v, followed);
-  });
-  wrapper.append(slider, value, follow);
+  wrapper.append(slider, value);
   return wrapper;
 }
 

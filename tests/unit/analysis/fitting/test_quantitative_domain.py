@@ -448,3 +448,18 @@ def test_b1_legacy_stacked_repetition_mean_retains_order_and_options():
     )
     for name, value in options.items():
         _assert_metadata_equal(result.attrs["fit_prepared_options"][name], value)
+
+
+@pytest.mark.parametrize("model", ["t1", "adc", "b1", "b1_region", "ideal"])
+def test_quantitative_results_record_their_model_equation(model):
+    from hypermri.analysis.quantitative.fitting import _QUANTITATIVE_MODELS
+
+    data, options = _invented_input(model, complex_storage=True)
+    canonical = "b1" if model == "b1_region" else model
+    with (
+        contextlib.redirect_stdout(io.StringIO()),
+        contextlib.redirect_stderr(io.StringIO()),
+    ):
+        result = api.fit(data, canonical, {**options, "use_multiprocessing": False})
+    module = _QUANTITATIVE_MODELS[canonical][0]
+    assert result.attrs["model_equation"] == module.MODEL_EQUATION

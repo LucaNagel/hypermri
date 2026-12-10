@@ -219,6 +219,8 @@ loading an older result does not add them retroactively.
 .. automodule:: hypermri.analysis.quantitative.options
    :members: T1FitOptions, ADCFitOptions, B1FitOptions, IDEALFitOptions, T2FitOptions
 
+.. autofunction:: hypermri.analysis.fitting.models.quantitative.t2.get_t2_params_info
+
 .. autofunction:: hypermri.analysis.fitting.models.quantitative.t2.prepare_t2_fit_params_dataset
 
 .. autofunction:: hypermri.analysis.fitting.models.quantitative.t2.monoexponential_t2_model

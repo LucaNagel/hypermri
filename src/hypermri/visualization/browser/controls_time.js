@@ -1,9 +1,9 @@
 // Control group "time_course": what the time panel shows. Empty when there
 // is no time course.
 //
-// The spectral range is chosen by dragging in the spectrum or with the two
-// inputs (in the displayed spectral unit); "follow point" shows the value at
-// the selected spectral point again. "mask mean" adds the mean inside the
+// The curve range is chosen by dragging in the curve panel or with the two
+// inputs (in the unit of the curve axis); "follow point" shows the value at
+// the selected curve point again. "mask mean" adds the mean inside the
 // chosen mask. All changes go to Python as a `{type: "time_course"}` message.
 // An HTML snapshot with the time curves saved answers the range and "follow
 // point" itself (snapshot.js); the other inputs need Python.
@@ -27,13 +27,13 @@ function timeCourseControls(v) {
   const lower = limitInput(v, first, (value) => {
     sendTimeCourse(v, { range: [value, upper.valueAsNumber] });
     return true;
-  }, "Enter a number in the spectral unit.");
+  }, "Enter a number in the unit of the curve axis.");
   const upper = limitInput(v, last, (value) => {
     sendTimeCourse(v, { range: [lower.valueAsNumber, value] });
     return true;
-  }, "Enter a number in the spectral unit.");
+  }, "Enter a number in the unit of the curve axis.");
   const unit = v.view.curve_label ? ` [${v.view.curve_label}]` : "";
-  const follow = button("Follow point", "Show the value at the selected spectral point (double-click in the spectrum)");
+  const follow = button("Follow point", "Show the value at the selected curve point (double-click in the curve panel)");
   follow.disabled = course.follows_point;
   follow.addEventListener("click", () => sendTimeCourse(v, { range: null }));
   const maskBox = element("input");

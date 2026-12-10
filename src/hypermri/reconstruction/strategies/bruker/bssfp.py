@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 from brukerapi.dataset import Dataset
 
+from hypermri.reconstruction.axes import echo_axis_attrs
 from hypermri.reconstruction.precision import parse_data_precision
 from hypermri.utils.system.logging import init_default_logger
 
@@ -17,6 +18,11 @@ logger = init_default_logger(
 # Multi-echo balanced-SSFP methods whose acquisition objects are echoes. The
 # method parameter DelayArrayForTE lists one echo time in ms per object.
 MULTI_ECHO_METHODS = frozenset({"<User:nmrsuFISP_H2_Fb>"})
+# Multi-echo balanced-SSFP methods that count their echoes with
+# PVM_NMovieFrames: every RF pulse is followed by PVM_NMovieFrames readouts
+# of the same k-space line, and ParaVision stores these echoes in the
+# FG_MOVIE frame group of 2dseq.
+MOVIE_ECHO_METHODS = frozenset({"<User:fisp_me_backup>"})
 
 
 def multi_echo_times_s(method, n_echoes):
@@ -55,6 +61,64 @@ def multi_echo_times_s(method, n_echoes):
             f"in ms (one per acquired echo); got {times_ms.tolist()}."
         )
     return times_ms / 1000.0
+
+
+def movie_echo_times_s(method):
+    """Return the echo times of a bSSFP method that stores echoes as movie frames.
+
+    The methods in ``MOVIE_ECHO_METHODS`` read every k-space line
+    ``PVM_NMovieFrames`` times after each RF pulse. The method file lists only
+    the first echo time ``PVM_EchoTime`` and the constant ``EchoSpacing``
+    (both in ms), so echo ``k`` (counted from 0) is taken to lie at
+    ``PVM_EchoTime + k * EchoSpacing``.
+
+    Parameters
+    ----------
+    method : mapping
+        Parsed Bruker ``method`` file. Not modified.
+
+    Returns
+    -------
+    numpy.ndarray or None
+        Float64 echo times in s, shape ``(PVM_NMovieFrames,)``, strictly
+        increasing; None if ``method["Method"]`` is not in
+        ``MOVIE_ECHO_METHODS``.
+
+    Raises
+    ------
+    ValueError
+        If ``PVM_NMovieFrames`` is not a positive integer or ``PVM_EchoTime``
+        or ``EchoSpacing`` is missing, not finite or not positive.
+
+    Examples
+    --------
+    >>> movie_echo_times_s({
+    ...     "Method": "<User:fisp_me_backup>", "PVM_NMovieFrames": 3,
+    ...     "PVM_EchoTime": 1.5, "EchoSpacing": 1.0,
+    ... }).tolist()
+    [0.0015, 0.0025, 0.0035]
+    """
+    if method.get("Method") not in MOVIE_ECHO_METHODS:
+        return None
+    try:
+        n_echoes = int(np.asarray(method.get("PVM_NMovieFrames")).reshape(-1)[0])
+        first_ms = float(np.asarray(method.get("PVM_EchoTime")).reshape(-1)[0])
+        spacing_ms = float(np.asarray(method.get("EchoSpacing")).reshape(-1)[0])
+    except (TypeError, ValueError, IndexError):
+        n_echoes, first_ms, spacing_ms = 0, np.nan, np.nan
+    if (
+        n_echoes < 1
+        or not (np.isfinite(first_ms) and np.isfinite(spacing_ms))
+        or min(first_ms, spacing_ms) <= 0
+    ):
+        raise ValueError(
+            f"Multi-echo bSSFP method {method.get('Method')!r} needs a positive "
+            "PVM_NMovieFrames (number of echoes) and positive PVM_EchoTime and "
+            "EchoSpacing in ms; got "
+            f"{method.get('PVM_NMovieFrames')!r}, {method.get('PVM_EchoTime')!r}, "
+            f"{method.get('EchoSpacing')!r}."
+        )
+    return (first_ms + spacing_ms * np.arange(n_echoes)) / 1000.0
 
 
 class BrukerBssfpRawRecoStrategy(BrukerCartesianRawRecoStrategy):
@@ -227,6 +291,10 @@ class BrukerBssfpRawRecoStrategy(BrukerCartesianRawRecoStrategy):
         )
         if echo_times_s is not None:
             image = image.assign_coords(
-                echo_idx=("echo_idx", echo_times_s, {"unit": "s"})
+                echo_idx=(
+                    "echo_idx",
+                    echo_times_s,
+                    echo_axis_attrs("s"),
+                )
             )
         return image

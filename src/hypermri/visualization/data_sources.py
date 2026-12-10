@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
@@ -160,4 +161,83 @@ class DataSourceCatalog:
         return value
 
 
-__all__ = ["DATA_SOURCE_LABELS", "DataSourceCatalog", "DataSourceEntry"]
+def plotted_scan_data(scan: Any, operation: str) -> xr.DataArray | None:
+    """Return the data a plot shows for a scan, using the scanner reconstruction after a raw failure.
+
+    The choice has three steps, in this order:
+
+    1. ``scan.primary_data``: the raw reconstruction, or the scanner
+       reconstruction when the scan has no raw one.
+    2. If step 1 raises, ``scan.scanner_data`` with a :class:`UserWarning`
+       that names the raw failure, so the substitution is never silent.
+    3. If step 1 raises and no scanner reconstruction is available, the
+       raw failure is raised again unchanged.
+
+    Only plots use this choice. ``scan.data`` and ``scan.primary_data``
+    keep raising the raw failure, so analysis never runs on the scanner
+    reconstruction by accident.
+
+    Parameters
+    ----------
+    scan : object
+        Scan with the properties ``primary_data`` and ``scanner_data``.
+        An object without ``primary_data`` gives None.
+    operation : str
+        Name of the calling plot function, for example ``"plot_scan"``,
+        used at the start of the warning.
+
+    Returns
+    -------
+    xarray.DataArray or None
+        The array itself, not a copy, with its dimensions, coordinates and
+        attributes unchanged; None when neither reconstruction exists.
+
+    Raises
+    ------
+    Exception
+        The raw reconstruction failure (usually
+        :class:`hypermri.exceptions.ReconstructionError`) when the scan
+        has no scanner reconstruction to show instead.
+
+    Warns
+    -----
+    UserWarning
+        On every call that shows the scanner reconstruction after a raw
+        failure.
+
+    Notes
+    -----
+    Reading the properties may start the lazy raw and scanner
+    reconstructions of the scan once; their results and the raw failure
+    are cached on the scan.
+
+    Examples
+    --------
+    >>> data = plotted_scan_data(scan, "plot_scan")  # doctest: +SKIP
+    """
+    try:
+        return getattr(scan, "primary_data", None)
+    except Exception as raw_error:
+        try:
+            scanner_data = getattr(scan, "scanner_data", None)
+        except Exception:
+            scanner_data = None
+        if not isinstance(scanner_data, xr.DataArray):
+            raise
+        warnings.warn(
+            f"{operation}: the raw reconstruction failed ({raw_error}); "
+            "showing the scanner reconstruction scan.scanner_data instead. "
+            "Pass scan.scanner_data explicitly to plot it without this "
+            "warning.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return scanner_data
+
+
+__all__ = [
+    "DATA_SOURCE_LABELS",
+    "DataSourceCatalog",
+    "DataSourceEntry",
+    "plotted_scan_data",
+]

@@ -241,6 +241,66 @@ class _DataChoice:
             self._show_data(data)
         self._controls = self._current_controls()
 
+    def set_echoes_as_spectrum(self, as_spectrum: bool) -> None:
+        """Show multi-echo data as spectra or with the echoes as curve.
+
+        Only available when :func:`plot_scan` was given data with an
+        ``echo_idx`` of at least two echo times in seconds, as in MGE scans.
+        As spectrum, the echo train of each voxel is an FID along
+        ``acquisition_idx``
+        (:func:`~hypermri.reconstruction.layout.echoes_to_acquisition`), and
+        the curve panel shows its spectrum; with the echoes as curve, the
+        curve panel shows the signal over the echo times, as the T2 and
+        IDEAL tools need. Choosing the spectral fit tool shows the echoes as
+        spectrum and choosing the curve-fit or IDEAL tool shows them as
+        curve; each switch closes an open tool of the other kind. The curve
+        dimension is chosen again; slider
+        indices are kept where the shown data have the dimension and
+        clipped to its size; masks, overlay and anatomy are kept. The scan's
+        data are not modified.
+
+        Parameters
+        ----------
+        as_spectrum : bool
+            True shows the echoes as spectrum, False along ``echo_idx``.
+
+        Returns
+        -------
+        None
+            ``state`` is updated in place and a new block is sent.
+
+        Raises
+        ------
+        ValueError
+            If the view offers no echo spectrum, or spectra were aligned by
+            the spectral fit tool (undo the alignment first).
+
+        Examples
+        --------
+        >>> view = plot_scan(mge_scan)  # echoes as curve  # doctest: +SKIP
+        >>> view.set_echoes_as_spectrum(True)  # doctest: +SKIP
+        """
+        if self._echo_spectrum is None:
+            raise ValueError(
+                "ScanView.set_echoes_as_spectrum: this view offers no echo "
+                "spectrum; it needs data with an echo_idx of at least two echo "
+                "times in seconds."
+            )
+        if self._before_alignment is not None:
+            raise ValueError(
+                "ScanView.set_echoes_as_spectrum: the spectra are aligned; "
+                "undo the alignment in the spectral fit tool first."
+            )
+        data = self._echo_spectrum[1 if as_spectrum else 0]
+        if data is not self._data:
+            self._show_data(data)
+        if not as_spectrum and self.tool == "spectral_fit":
+            self.tool = ""
+        if as_spectrum and self.tool in ("quantitative_fit", "ideal"):
+            self.tool = ""
+        self._send_fit_tool()
+        self._controls = self._current_controls()
+
     def set_view_plane(self, slicing_dim: str) -> None:
         """Show the image plane perpendicular to another spatial dimension.
 

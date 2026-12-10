@@ -1440,6 +1440,50 @@ def _target_plane_from_primary_xyz(
     return selectors, keep_dims
 
 
+def _nearest_primary_slice_rps(
+    primary_data: xr.DataArray,
+    target_data: xr.DataArray,
+    dim: str,
+    target_index: int,
+) -> int | None:
+    """Return the primary slice matching a secondary slice in ``"rps"`` mode.
+
+    The inverse of the ``"rps"`` branch of :func:`_secondary_plane_from_primary`:
+    the primary slice whose coordinate along ``dim`` is nearest to that of
+    the chosen secondary slice, or the same index (clipped to the primary
+    slices) when either data set has no 1-D coordinate along ``dim``.
+
+    Parameters
+    ----------
+    primary_data, target_data : xarray.DataArray
+        Shown map and anatomy or overlay samples. Not mutated.
+    dim : str
+        Dimension normal to the shown plane in both data sets, for example
+        ``"slice_idx"``.
+    target_index : int
+        Zero-based chosen slice of ``target_data`` along ``dim``.
+
+    Returns
+    -------
+    int or None
+        Zero-based primary slice, or None when ``dim`` is missing from
+        either data set or the primary data have a single slice.
+    """
+    if dim not in primary_data.dims or dim not in target_data.dims:
+        return None
+    count = int(primary_data.sizes[dim])
+    if count < 2:
+        return None
+    try:
+        primary_coords = extract_1d_coord(primary_data, dim)
+        target_coords = extract_1d_coord(target_data, dim)
+        return int(
+            np.argmin(np.abs(primary_coords - float(target_coords[target_index])))
+        )
+    except Exception:
+        return max(0, min(int(target_index), count - 1))
+
+
 def _nearest_slice_from_xyz(
     primary_data: xr.DataArray,
     target_data: xr.DataArray,

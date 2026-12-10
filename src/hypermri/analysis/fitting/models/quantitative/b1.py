@@ -994,6 +994,7 @@ def fit_b1_region_growing_dataset(
             output_param_names=OUTPUT_PARAM_NAMES,
             dynamic_dim=dynamic_dim,
             model_name=RESULT_MODEL_NAME,
+            model_equation=MODEL_EQUATION,
         )
 
     result = assemble(fit_results)

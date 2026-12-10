@@ -35,7 +35,8 @@ class SpatialState:
     vmax : float, optional
         Upper display control interpreted according to range_mode.
     range_mode : str, optional
-        Display-limit interpretation: Percentage, Min/Max or supported Absolute mode.
+        Colour limits in percent of the shown value range ("Percentage") or in
+        data units ("Values").
     interpolation : bool, optional
         Whether the image renderer interpolates displayed samples.
     show_image_space : bool, optional
@@ -58,6 +59,11 @@ class SpatialState:
         default; ``plot_scan`` switches it on for fitted maps.
     coordinate_mode : str, optional
         Spatial coordinate selection: rps or xyz.
+    couple_slices : bool, optional
+        Couple the slices of the map, the anatomy and the overlay (default
+        True): moving the map moves both layers to the matching slice, and
+        choosing a layer slice moves the map to its nearest slice. When
+        False, each layer keeps its slice while the map moves.
     scalebar_fixed_value : Optional[float], optional
         Optional fixed scalebar length in the displayed physical axis unit.
     scalebar_color : str, optional
@@ -88,7 +94,7 @@ class SpatialState:
     clim: Optional[tuple] = None
     vmin: float = 0.0
     vmax: float = 100.0
-    # Range Mode (e.g., "Percentage", "Min/Max", "Absolute")
+    # Range mode: "Percentage" or "Values"
     range_mode: str = "Percentage"
     # Interpolation for image display (True=bilinear/bicubic, False=nearest)
     interpolation: bool = False
@@ -110,6 +116,8 @@ class SpatialState:
     show_colorbar: bool = False
     # Coordinate system used for spatial extents: "rps" or "xyz"
     coordinate_mode: str = "rps"
+    # Map, anatomy and overlay slices move together
+    couple_slices: bool = True
     # Optional fixed scalebar length in the axis unit (typically mm)
     scalebar_fixed_value: Optional[float] = None
     # Scalebar appearance
@@ -203,6 +211,12 @@ class SpectralState:
         Inclusive first repetition index for averaging.
     rep_avg_end : Optional[int], optional
         Inclusive last repetition index; None selects the last repetition.
+    repetition_spread : str, optional
+        Spread of the averaged repetitions drawn around the mean curve:
+        ``"none"``, ``"std"`` (band of one standard deviation) or
+        ``"std + points"`` (band and every repetition as points). Drawn only
+        by ``plot_scan`` while repetitions are averaged and the curve does
+        not run along them.
     show_secondary_metabolite_curve : bool, optional
         Include the complementary split-acquisition metabolite curve.
 
@@ -268,6 +282,8 @@ class SpectralState:
     # Repetition range for averaging (inclusive indices; None = last rep)
     rep_avg_start: int = 0
     rep_avg_end: Optional[int] = None
+    # Spread of the averaged repetitions in the curve panel of plot_scan.
+    repetition_spread: str = "none"
     # For split two-metabolite acquisitions, show the other metabolite's curve.
     show_secondary_metabolite_curve: bool = True
 
@@ -334,7 +350,8 @@ class OverlayState(SecondarySliceState):
     vmax : float, optional
         Upper display control interpreted according to range_mode.
     range_mode : str, optional
-        Display-limit interpretation: Percentage, Min/Max or supported Absolute mode.
+        Colour limits in percent of the shown value range ("Percentage") or in
+        data units ("Values").
     mode : str, optional
         Overlay blend mode: normal, subtract or percent_difference.
     alpha : float, optional
@@ -405,7 +422,8 @@ class AnatomyState(SecondarySliceState):
     vmax : float, optional
         Upper display control interpreted according to range_mode.
     range_mode : str, optional
-        Display-limit interpretation: Percentage, Min/Max or supported Absolute mode.
+        Colour limits in percent of the shown value range ("Percentage") or in
+        data units ("Values").
     combine_channels : bool, optional
         Combine receive channels before display.
     average_repetitions : bool, optional
@@ -427,7 +445,7 @@ class AnatomyState(SecondarySliceState):
     data_source: Optional[str] = None
     vmin: float = 0.0
     vmax: float = 100.0
-    range_mode: str = "Percentage"  # "Percentage" or "Min/Max"
+    range_mode: str = "Percentage"  # "Percentage" or "Values"
     combine_channels: bool = True
     average_repetitions: bool = True
     interpolate_non_slice_views: bool = True

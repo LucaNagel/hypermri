@@ -170,7 +170,7 @@
   background: var(--hm-border);
 }
 
-.hm-csi-section-spectrum th { background: var(--hm-fit-freq); }
+.hm-csi-section-curve th { background: var(--hm-fit-freq); }
 .hm-csi-section-map th { background: var(--hm-fit-run); }
 .hm-csi-section-anatomy th { background: var(--hm-fit-new); }
 .hm-csi-section-overlay th { background: var(--hm-fit-options); }
@@ -677,6 +677,14 @@
 }
 
 .hm-csi-parameter-head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+/* "show" and one checkbox per panel (controls_panels.js). */
+.hm-csi-panel-head {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;

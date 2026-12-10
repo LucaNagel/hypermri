@@ -27,9 +27,10 @@ _import_optional("cmap")
 from hypermri.visualization.scan_view.options import (  # noqa: E402
     _DISPLAY_SWITCHES,
     CHANNEL_COMBINE_METHODS,
-    MAP_RANGE_MODES,
     MAP_SMOOTHING_OPTIONS,
+    RANGE_MODES,
     REPETITION_MODES,
+    REPETITION_SPREADS,
     SPECTRAL_DIM,
     _check_limits,
     _checked_curve_axes,
@@ -123,20 +124,19 @@ class _Display:
         The settings are stored in ``state.spatial`` and only redraw the map;
         nothing is recomputed. Choosing another range mode without limits
         starts from its full range: 0-100 % or the finite value range of the
-        shown plane. In the browser, the colour range menu also offers
-        percentages of the whole plane instead of the shown map and converts
-        the limits when the mode changes, so the colours stay the same as far
-        as percentages within 0-100 allow.
+        shown plane. In the browser, the colour range menu ("%" or
+        "values") converts the limits when the mode changes, so the colours
+        stay the same as far as percentages within 0-100 allow.
 
         Parameters
         ----------
-        range_mode : {"Percentage", "Min/Max", "Absolute"} or None, optional
+        range_mode : {"Percentage", "Values"} or None, optional
             ``"Percentage"``: vmin and vmax are percentages (0-100) of the
-            finite range of the shown map, as in ``plot``. ``"Min/Max"`` and
-            ``"Absolute"``: vmin and vmax are limits in signal units of the
-            shown complex part; ``"Min/Max"`` returns to the full plane range
-            when the complex part or the line broadening changes,
-            ``"Absolute"`` keeps the limits. None keeps the current mode.
+            finite range of the shown map. ``"Values"``: vmin and vmax are
+            limits in signal units of the shown complex part; they stay
+            until they are set again or other data are shown, also when the
+            complex part, line broadening or processing change. None keeps
+            the current mode.
         vmin, vmax : float or None, optional
             Lower and upper colour limit in the unit of ``range_mode``. None
             keeps the current limit, or the full range after a mode change.
@@ -149,7 +149,7 @@ class _Display:
 
         Examples
         --------
-        >>> view.set_map_range("Absolute", vmin=0.0, vmax=5e4)  # doctest: +SKIP
+        >>> view.set_map_range("Values", vmin=0.0, vmax=5e4)  # doctest: +SKIP
         >>> view.set_map_range("Percentage", vmin=10, vmax=90)  # doctest: +SKIP
         """
         spatial = self.state.spatial
@@ -172,9 +172,9 @@ class _Display:
     @staticmethod
     def _check_map_range_mode(range_mode: str) -> None:
         """Fail early on a map range mode this view cannot draw."""
-        if range_mode not in MAP_RANGE_MODES:
+        if range_mode not in RANGE_MODES:
             raise ValueError(
-                f"ScanView map range_mode must be one of {MAP_RANGE_MODES}; "
+                f"ScanView map range_mode must be one of {RANGE_MODES}; "
                 f"got {range_mode!r}."
             )
 
@@ -471,7 +471,7 @@ class _Display:
         """Show or hide the fitted spectrum and its residual in the curve panel.
 
         The fitted spectrum of the selected voxel comes from the fit overlays
-        (the fit tool's result, a stored fit or ``scan.fit_results``). The
+        (the spectral fit tool's result, a stored fit or ``scan.fit_results``). The
         residual is the shown signal minus the summed fit, drawn below the
         curves with a dashed zero line, as in ``plot``; it is not drawn for
         the phase. The choices are ``state.spectral.show_fit`` and
@@ -509,6 +509,7 @@ class _Display:
         denoise_components: int | None = None,
         repetitions: str | None = None,
         repetition_range: tuple[int, int] | None = None,
+        repetition_spread: str | None = None,
         combine_channels: bool | None = None,
         combine_method: str | None = None,
     ) -> None:
@@ -534,13 +535,28 @@ class _Display:
         denoise_components : int or None, optional
             Number of principal components kept by the PCA denoising of
             ``plot``; 0 switches denoising off.
-        repetitions : {"off", "average", "cumulative sum"} or None, optional
-            ``"average"`` shows the mean over ``repetition_range`` (the
-            repetition slider disappears); ``"cumulative sum"`` shows at each
-            repetition the sum from the first repetition of the range up to
-            it. Only for data with more than one repetition.
+        repetitions : {"individual", "average", "cumulative sum"} or None, optional
+            ``"individual"`` shows each repetition on its own (chosen with
+            the repetition slider); ``"average"`` shows the mean over
+            ``repetition_range`` (the repetition slider disappears);
+            ``"cumulative sum"`` shows at each repetition the sum from the
+            first repetition of the range up to it. Only for data with more
+            than one repetition.
         repetition_range : tuple of int or None, optional
             Inclusive first and last repetition index used by ``repetitions``.
+        repetition_spread : {"none", "std", "std + points"} or None, optional
+            Spread of the averaged repetitions drawn in the curve panel
+            around the shown mean curve: ``"std"`` a band of plus and minus
+            one sample standard deviation (``ddof=1``) of the shown quantity
+            (complex part and unit of the curve) over ``repetition_range``,
+            ``"std + points"`` the band and the value of every repetition as
+            points. Points are not drawn for spectra or FIDs, which have too
+            many points per curve; ``"std + points"`` then draws the band
+            only. Drawn while ``repetitions`` is ``"average"``, the range
+            holds at least two repetitions and the curve does not run along
+            ``repetition_idx``; stored otherwise. The mean curve is the shown
+            curve, the mean of the complex signal, so for the magnitude the
+            band centre can lie below the mean of the single magnitudes.
         combine_channels : bool or None, optional
             Combine the receive channels with ``combine_method`` (the channel
             slider disappears). Only for data with more than one channel.
@@ -559,6 +575,7 @@ class _Display:
         --------
         >>> view.set_processing(npoints=2048, repetitions="average")  # doctest: +SKIP
         >>> view.set_processing(repetition_range=(2, 10))  # doctest: +SKIP
+        >>> view.set_processing(repetition_spread="std")  # doctest: +SKIP
         >>> view.set_processing(show_fid=True)  # doctest: +SKIP
         """
         given = {
@@ -567,6 +584,7 @@ class _Display:
             "denoise_components": denoise_components,
             "repetitions": repetitions,
             "repetition_range": repetition_range,
+            "repetition_spread": repetition_spread,
             "combine_channels": combine_channels,
             "combine_method": combine_method,
         }
@@ -575,7 +593,7 @@ class _Display:
         self._apply_processing(settings, "ScanView.set_processing")
         if self._processing_settings() == before:
             return
-        self._render(reset_map_range=self.state.spatial.range_mode == "Min/Max")
+        self._render()
 
     def _processing_settings(self) -> dict[str, Any]:
         """Return the processing settings that apply to the shown data."""
@@ -593,7 +611,7 @@ class _Display:
             elif spectral.average_repetitions:
                 mode = "average"
             else:
-                mode = "off"
+                mode = "individual"
             last = sizes["repetition_idx"] - 1
             end = last if spectral.rep_avg_end is None else spectral.rep_avg_end
             settings["repetitions"] = mode
@@ -601,6 +619,7 @@ class _Display:
                 int(spectral.rep_avg_start),
                 int(min(end, last)),
             ]
+            settings["repetition_spread"] = spectral.repetition_spread
         if sizes.get("channel_idx", 1) > 1:
             settings["combine_channels"] = bool(spectral.combine_channels)
             settings["combine_method"] = spectral.combine_method
@@ -624,10 +643,16 @@ class _Display:
             raise ValueError(f"{operation}: npoints must be at least 2.")
         if int(merged["denoise_components"]) < 0:
             raise ValueError(f"{operation}: denoise_components must be 0 or more.")
-        if merged.get("repetitions", "off") not in REPETITION_MODES:
+        if merged.get("repetitions", "individual") not in REPETITION_MODES:
             raise ValueError(
                 f"{operation}: repetitions must be one of "
                 f"{', '.join(REPETITION_MODES)}; got {merged['repetitions']!r}."
+            )
+        if merged.get("repetition_spread", "none") not in REPETITION_SPREADS:
+            raise ValueError(
+                f"{operation}: repetition_spread must be one of "
+                f"{', '.join(REPETITION_SPREADS)}; "
+                f"got {merged['repetition_spread']!r}."
             )
         if merged.get("combine_method", "rss") not in CHANNEL_COMBINE_METHODS:
             raise ValueError(
@@ -661,6 +686,7 @@ class _Display:
         if "repetitions" in merged:
             spectral.average_repetitions = merged["repetitions"] == "average"
             spectral.cum_sum_repetitions = merged["repetitions"] == "cumulative sum"
+            spectral.repetition_spread = merged["repetition_spread"]
             first, end = merged["repetition_range"]
             # None (the last repetition) stays None, so the state and the
             # overlay layer cache do not change when the range is resent.
@@ -692,7 +718,7 @@ class _Display:
         Examples
         --------
         >>> view = plot_scan(scan)  # doctest: +SKIP
-        >>> view.set_map_range("Absolute", vmin=0.0, vmax=5e4)  # doctest: +SKIP
+        >>> view.set_map_range("Values", vmin=0.0, vmax=5e4)  # doctest: +SKIP
         >>> view.save_settings()  # doctest: +SKIP
         >>> plot_scan(scan)  # starts with the saved colour range  # doctest: +SKIP
         """

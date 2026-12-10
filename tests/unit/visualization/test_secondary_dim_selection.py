@@ -53,6 +53,35 @@ def test_spatial_orientation_does_not_depend_on_secondary_dim(secondary_dim):
 
 
 @pytest.mark.parametrize(
+    ("echo_attrs", "expected_label"),
+    [
+        ({"unit": "s", "long_name": "Echo time"}, "Echo time [s]"),
+        ({"unit": "s"}, "echo_idx [s]"),
+    ],
+)
+def test_curve_axis_label_uses_coordinate_long_name(echo_attrs, expected_label):
+    """The curve x-axis shows a coordinate's long_name, else the dimension name."""
+    data = xr.DataArray(
+        np.arange(4 * 4 * 3, dtype=float).reshape(4, 4, 3),
+        dims=("read_idx", "phase_idx", "echo_idx"),
+        coords={
+            "read_idx": np.arange(4),
+            "phase_idx": np.arange(4),
+            "echo_idx": ("echo_idx", [1e-3, 2e-3, 3e-3], echo_attrs),
+        },
+    )
+    state = PlotState()
+    state.spectral.secondary_dim = "echo_idx"
+
+    payload = PlotDataModel(SimpleNamespace(primary_data=data)).get_render_payload(
+        data, state
+    )
+
+    assert payload.spectral_label == expected_label
+    np.testing.assert_allclose(payload.spectral_x, [1e-3, 2e-3, 3e-3])
+
+
+@pytest.mark.parametrize(
     ("slicing_dim", "expected"),
     [
         ("slice_idx", ["phase_idx", "read_idx"]),

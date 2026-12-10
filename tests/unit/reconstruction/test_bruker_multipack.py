@@ -214,6 +214,39 @@ def test_fair_rare_interleaved2_preserves_alternating_mode_order(monkeypatch):
             )
 
 
+def test_fair_rare_nonselective_keeps_one_inversion_mode(monkeypatch):
+    handler = _rare_handler(nr=3, inversion_count=3, fair_mode="NONSELECTIVE")
+    raw = np.zeros((3, 2, 2, 1, 3), dtype=np.complex64)
+    for inversion_idx in range(3):
+        raw[inversion_idx, ...] = inversion_idx + 1
+
+    processed = _run_synthetic_rare_postprocess(monkeypatch, raw, handler)
+
+    assert processed.shape == (1, 1, 1, 4, 3, 1, 3)
+    for inversion_idx in range(3):
+        assert np.all(processed[0, 0, 0, :, inversion_idx, 0, :] == inversion_idx + 1)
+
+
+def test_fair_rare_nonselective_keeps_repetitions_outside_inversions():
+    handler = _rare_handler(nr=6, inversion_count=3, fair_mode="NONSELECTIVE")
+    data = np.arange(6).reshape(6, 1)
+
+    reshaped = BrukerRareRawRecoStrategy._reshape_fair_iterations(
+        data, handler, 1, 2, 3
+    )
+
+    assert reshaped.shape == (1, 2, 3, 1)
+    np.testing.assert_array_equal(reshaped[0, :, :, 0], [[0, 1, 2], [3, 4, 5]])
+
+
+def test_fair_rare_nonselective_rejects_extra_acquisition_loops():
+    handler = _rare_handler(nr=6, inversion_count=3, fair_mode="NONSELECTIVE")
+    data = np.zeros((6, 1), dtype=np.complex64)
+
+    with pytest.raises(ValueError, match="NONSELECTIVE"):
+        BrukerRareRawRecoStrategy._reshape_fair_iterations(data, handler, 2, 1, 3)
+
+
 @pytest.mark.parametrize("nr", [0, 2.5, "invalid", [3, 6]])
 def test_rare_rejects_invalid_acquisition_repetition_count(nr):
     handler = _rare_handler(nr=nr)

@@ -107,6 +107,65 @@ function drawRoiMean(v) {
 // Fitted curves of the selected voxel, and the residual below them; none
 // while Python still computes them for a newly selected voxel. A curve with
 // its own `x` (the residual zero line) is drawn on that axis.
+// Spread of the averaged repetitions in the shown part (for example the
+// magnitude of every repetition): their mean as dotted line, a band of plus
+// and minus one standard deviation around it and, for "std + points", every
+// repetition of the range as points. Drawn below the mean curve, which is the
+// shown part of the complex mean and can lie below the mean of magnitudes.
+function spreadTraces(v, row, column) {
+  const spread = spreadValues(v, row, column);
+  if (!spread) return [];
+  const view = v.view;
+  const { first, last } = view.spread;
+  const finite = (value) => (Number.isFinite(value) ? value : null);
+  const band = (sign) => spread.mean.map((value, k) => finite(value + sign * spread.std[k]));
+  const traces = [
+    {
+      type: "scatter",
+      mode: "lines",
+      x: view.curve_x,
+      y: band(-1),
+      line: { width: 0 },
+      showlegend: false,
+      hoverinfo: "skip",
+    },
+    {
+      type: "scatter",
+      mode: "lines",
+      x: view.curve_x,
+      y: band(1),
+      fill: "tonexty",
+      fillcolor: "rgba(31, 119, 180, 0.2)",
+      line: { width: 0 },
+      name: `± std (rep. ${first}–${last})`,
+      hoverinfo: "skip",
+    },
+    {
+      type: "scatter",
+      mode: "lines",
+      x: view.curve_x,
+      y: spread.mean.map(finite),
+      line: { width: 1, dash: "dot", color: "rgba(31, 119, 180, 0.8)" },
+      name: `mean of rep. ${first}–${last}`,
+      hovertemplate: `mean: %{y:.4g}<extra></extra>`,
+    },
+  ];
+  spread.repetitions.forEach((values, index) => {
+    traces.push({
+      type: "scatter",
+      mode: "markers",
+      x: view.curve_x,
+      y: values.map(finite),
+      marker: { size: 4, color: "rgba(31, 119, 180, 0.45)" },
+      name: "repetitions",
+      legendgroup: "repetitions",
+      showlegend: index === 0,
+      hovertemplate: `rep. ${first + index}: %{y:.4g}<extra></extra>`,
+    });
+  });
+  return traces;
+}
+
 function fitTraces(v, row, column) {
   const fit = v.fitCurves;
   if (!fit.curves || fit.row !== row || fit.column !== column) return [];
@@ -121,10 +180,10 @@ function fitTraces(v, row, column) {
   }));
 }
 
-// While the fit tool is open: the frequency search range of every table
+// While the spectral fit tool is open: the frequency search range of every table
 // line as a band in the line's colour (fitLineColour), in the shown unit.
 function searchBandShapes(v) {
-  if (v.model.get("tool") !== "fit" || !v.view.spectroscopic) return [];
+  if (v.model.get("tool") !== "spectral_fit" || !v.view.spectroscopic) return [];
   const controls = v.model.get("_controls");
   if (controls.processing?.show_fid) return [];
   const settings = v.model.get("_fit_tool") || {};
@@ -181,7 +240,7 @@ function onFitCurves(v) {
 function drawCurvePanel(v) {
   const panel = v.panels.curve;
   if (!panel) return;
-  const shown = v.view.curve_dim !== null;
+  const shown = panelShown(v, "curve");
   panel.style.display = shown ? "" : "none";
   if (!shown) return;
   if (v.roiMean.mask) {
@@ -223,12 +282,14 @@ function drawCurvePanel(v) {
           line: { color: "#d62728", width: 1.5 },
         },
       ];
+  const mean = curveValues(v, row, column);
   const traces = [
+    ...spreadTraces(v, row, column),
     {
       type: "scatter",
       mode: "lines",
       x: view.curve_x,
-      y: curveValues(v, row, column),
+      y: mean,
       // Next to the other metabolite, name the one the slider selects.
       name: v.otherMetabolite.y
         ? `metabolite_idx ${v.model.get("_controls").indices?.metabolite_idx ?? 0}`
@@ -239,9 +300,9 @@ function drawCurvePanel(v) {
     ...fitTraces(v, row, column),
     ...otherMetaboliteTraces(v, row, column),
   ];
-  // Hover labels follow the display switch "tooltips"; the fit tool reads values
+  // Hover labels follow the display switch "tooltips"; the spectral fit tool reads values
   // from its table instead.
-  if (!v.model.get("_display").show_tooltips || v.model.get("tool") === "fit") {
+  if (!v.model.get("_display").show_tooltips || v.model.get("tool") === "spectral_fit") {
     hideHoverLabels(traces);
   }
   const axes = curveAxes(v, traces);
@@ -265,7 +326,10 @@ function drawCurvePanel(v) {
       plot_bgcolor: "rgba(0,0,0,0)",
       font: { color: textColour(v), size: 11 },
       hovermode: "x",
-      showlegend: v.fitCurves.curves !== undefined || v.otherMetabolite.y !== undefined,
+      showlegend:
+        v.fitCurves.curves !== undefined ||
+        v.otherMetabolite.y !== undefined ||
+        Boolean(v.view.spread?.width),
       legend: { orientation: "h", y: 1.0, yanchor: "bottom", x: 1, xanchor: "right" },
       xaxis: { title: { text: view.curve_label }, showgrid: showGrid(v), ...axes.xaxis },
       yaxis: {

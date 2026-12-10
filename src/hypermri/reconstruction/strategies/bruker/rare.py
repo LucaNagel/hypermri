@@ -25,12 +25,27 @@ def _reshape_fair_loop(
     """Separate FAIR mode/TI loops, retaining tail dimensions and dtype.
 
     Input begins with acquisition*repetition*inversion iterations. Output
-    begins with acquisition/repetition/inversion; method selects the verified
-    INTERLEAVED or INTERLEAVED2 storage order. Invalid mode raises ValueError.
+    begins with acquisition/repetition/inversion; ``PVM_FairMode`` selects the
+    storage order. INTERLEAVED and INTERLEAVED2 store the selective and the
+    non-selective inversion on ``acquisition_idx``. NONSELECTIVE stores one
+    inversion mode only, repetitions outside inversion times, so its
+    acquisition loop count must be 1. Invalid modes raise ValueError.
     """
     tail_shape = data.shape[1:]
-    method = method
     fair_mode = str(method.get("PVM_FairMode", "")).strip(" <>\t\r\n").upper()
+    if fair_mode == "NONSELECTIVE":
+        if n_acquisition_loops != 1:
+            raise ValueError(
+                "Cannot map Bruker FAIR loops: PVM_FairMode NONSELECTIVE "
+                "acquires one inversion mode, but ACQ NR leaves "
+                f"{n_acquisition_loops} acquisition loops per repetition "
+                "and inversion time."
+            )
+        return np.reshape(
+            data,
+            (1, n_repetitions, n_inversion_time, *tail_shape),
+        )
+
     if fair_mode == "INTERLEAVED2":
         reshaped = np.reshape(
             data,
@@ -59,8 +74,8 @@ def _reshape_fair_loop(
 
     raise ValueError(
         "Cannot determine Bruker FAIR loop order: PVM_FairMode must be "
-        "INTERLEAVED or INTERLEAVED2 when acquisition and inversion axes "
-        "are both present."
+        "INTERLEAVED, INTERLEAVED2 or NONSELECTIVE, not "
+        f"{fair_mode or 'missing'!r}."
     )
 
 

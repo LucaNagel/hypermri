@@ -15,11 +15,13 @@ import pytest
 import xarray as xr
 from traitlets import TraitError
 
+from hypermri.analysis.repetitions import average_repetitions
 from hypermri.analysis.spectroscopy.peak_fit_setup import frequency_axis_hz
 from hypermri.visualization.render_data import (
     PlotDataModel,
     apply_display_defaults,
     curve_range_mean,
+    repetition_spread,
 )
 from hypermri.visualization.state import OverlayState, PlotState
 from hypermri.visualization.state_persistence import (
@@ -186,7 +188,7 @@ def test_display_defaults_start_spectroscopic_view():
     state = PlotState()
     apply_display_defaults(state, data, _model(data))
     assert state.spatial.cmap == "turbo"
-    assert state.spatial.range_mode == "Min/Max"
+    assert state.spatial.range_mode == "Values"
     assert state.spatial.interpolation is False
     assert state.spatial.slicing_dim == "slice_idx"
     assert state.spatial.slice_indices["read_idx"] == 2
@@ -337,6 +339,7 @@ def test_image_shows_a_curve_along_echoes_or_repetitions(extra):
         assert block[row, column, k] == pytest.approx(
             _source_value(view, row, column, k)
         )
+    # The slices are spatial: no course over them for a curve of an image.
     assert view._time_dim is None
 
     view.selection = {"row": 1, "column": 2, "curve_index": 3}
@@ -455,6 +458,128 @@ def test_split_metabolites_switch_changes_the_shown_data():
     assert "split_metabolites" not in plain._controls
     with pytest.raises(ValueError, match="offers no metabolite split"):
         plain.set_split_metabolites(True)
+
+
+def _multi_echo_image(echo_unit="s"):
+    """Invented MGE-like image: value encodes read, phase, echo and repetition.
+
+    Four echoes 1 to 4 ms apart (in ``echo_unit``) and three repetitions.
+    """
+    sizes = {"read_idx": 8, "phase_idx": 6, "echo_idx": 4, "repetition_idx": 3}
+    grids = np.meshgrid(*(np.arange(n) for n in sizes.values()), indexing="ij")
+    values = 1 + sum(
+        w * g for w, g in zip((1, 10, 100, 1000), grids, strict=True)
+    ).astype(np.complex64)
+    echo_times = 1e-3 * np.arange(1, 5)
+    image = xr.DataArray(
+        values,
+        dims=tuple(sizes),
+        coords={"echo_idx": ("echo_idx", echo_times, {"unit": echo_unit})},
+    )
+    return SimpleNamespace(primary_data=image, is_spectroscopic=False)
+
+
+def test_echo_curve_has_a_time_course_over_repetitions():
+    scan = _multi_echo_image()
+    view = plot_scan(scan)
+
+    assert view._curve_dim == "echo_idx"
+    assert view.time_course_dim == "repetition_idx"
+    view.selection = {"row": 2, "column": 3, "curve_index": 1}
+    assert view._time_course["range"] == [1, 1]
+    assert view._time_course["follows_point"] is True
+    shown = np.frombuffer(view._time_block, dtype=np.float32).reshape(
+        view._time_curves.shape[:2] + (3,)
+    )
+    indices = {
+        view._view["row_dim"]: view._view["row_indices"][2],
+        view._view["column_dim"]: view._view["column_indices"][3],
+    }
+    expected = np.abs(scan.primary_data.isel({**indices, "echo_idx": 1}).values)
+    np.testing.assert_allclose(shown[2, 3], expected, rtol=1e-6)
+
+
+def test_echoes_as_spectrum_switch_shows_the_echoes_as_fid():
+    scan = _multi_echo_image()
+    view = plot_scan(scan)
+    assert view._controls["echoes_as_spectrum"] is False
+
+    # The browser checkbox sends the switch with the other controls.
+    view._controls = {**view._controls, "echoes_as_spectrum": True}
+    assert view._controls["echoes_as_spectrum"] is True
+    assert view._curve_dim == "acquisition_idx"
+    assert "echo_idx" not in view._data.dims
+    assert view._data.sizes["acquisition_idx"] == 4
+    assert view.time_course_dim == "repetition_idx"
+    np.testing.assert_array_equal(
+        view._data.transpose(
+            "read_idx", "phase_idx", "acquisition_idx", "repetition_idx"
+        ).values,
+        scan.primary_data.values,
+    )
+
+    view.set_echoes_as_spectrum(False)
+    assert view._curve_dim == "echo_idx"
+    assert view._data is scan.primary_data
+    assert view._controls["echoes_as_spectrum"] is False
+
+    assert plot_scan(scan, echoes_as_spectrum=True)._curve_dim == "acquisition_idx"
+
+
+def test_fit_tool_is_listed_for_echoes_and_shows_them_as_spectrum():
+    view = plot_scan(_multi_echo_image())
+    assert view._curve_dim == "echo_idx"
+    assert view._fit_tool["offered"] is True
+
+    view.tool = "spectral_fit"
+    assert view._curve_dim == "acquisition_idx"
+    assert view._controls["echoes_as_spectrum"] is True
+    assert view._fit_tool["offered"] is True
+
+    # Back to the echoes as curve closes the fit tool but keeps it listed.
+    view.set_echoes_as_spectrum(False)
+    assert view.tool == ""
+    assert view._curve_dim == "echo_idx"
+    assert view._fit_tool["offered"] is True
+
+    # Other tools leave the echoes as curve.
+    view.tool = "ideal"
+    assert view._curve_dim == "echo_idx"
+
+
+def test_echo_tools_stay_listed_while_echoes_are_shown_as_spectrum():
+    view = plot_scan(_multi_echo_image())
+    view.tool = "spectral_fit"
+    assert view._curve_dim == "acquisition_idx"
+    # The curve-fit and IDEAL tools describe the echoes as curve.
+    assert view._curve_fit_tool["offered"] is True
+    assert view._curve_fit_tool["model"] == "t2"
+    assert view._ideal_tool["offered"] is True
+
+    # Choosing one shows the echoes as curve again.
+    view.tool = "quantitative_fit"
+    assert view._curve_dim == "echo_idx"
+    assert view._controls["echoes_as_spectrum"] is False
+    assert view._fit_tool["offered"] is True
+
+    view.tool = "spectral_fit"
+    view.tool = "ideal"
+    assert view._curve_dim == "echo_idx"
+
+    # Back to the spectrum closes an open echo tool.
+    view.set_echoes_as_spectrum(True)
+    assert view.tool == ""
+    assert view._ideal_tool["offered"] is True
+
+
+def test_echoes_as_spectrum_needs_echo_times_in_seconds():
+    plain = plot_scan(_image("echo_idx"))
+    assert "echoes_as_spectrum" not in plain._controls
+    assert plain._fit_tool["offered"] is False
+    with pytest.raises(ValueError, match="offers no echo spectrum"):
+        plain.set_echoes_as_spectrum(True)
+    with pytest.raises(ValueError, match="echoes_as_spectrum=True needs an echo_idx"):
+        plot_scan(_multi_echo_image(echo_unit=None), echoes_as_spectrum=True)
 
 
 def test_view_plane_control_shows_the_chosen_plane():
@@ -619,7 +744,7 @@ def test_image_block_keeps_values_below_the_colour_minimum():
     view = plot_scan(_image())
     view.set_display(min_to_nan=True)
     plane_min = float(_block(view).min())
-    view.set_map_range("Absolute", vmin=plane_min + 30.0, vmax=plane_min + 60.0)
+    view.set_map_range("Values", vmin=plane_min + 30.0, vmax=plane_min + 60.0)
     view.set_rotation(90)
     block = _block(view)
     assert np.isfinite(block).all()
@@ -716,13 +841,30 @@ def test_tool_menu_chooses_no_tool_or_a_listed_tool():
     assert view.tool == ""
     view.tool = "masks"
     assert view.tool == "masks"
-    view.tool = "fit"
-    assert view.tool == "fit"
+    view.tool = "spectral_fit"
+    assert view.tool == "spectral_fit"
     with pytest.raises(TraitError, match="unknown tool 'peaks'"):
         view.tool = "peaks"
-    assert view.tool == "fit"
+    assert view.tool == "spectral_fit"
     view.tool = ""
     assert view.tool == ""
+
+
+def test_hidden_panels_accept_each_layout_panel_once():
+    view, _ = _view()
+
+    assert view.hidden_panels == []
+    view.hidden_panels = ["time", "curve"]
+    assert view.hidden_panels == ["time", "curve"]
+    with pytest.raises(TraitError, match="unknown panels \\['plot'\\]"):
+        view.hidden_panels = ["plot"]
+    with pytest.raises(TraitError, match="more than once"):
+        view.hidden_panels = ["time", "time"]
+    assert view.hidden_panels == ["time", "curve"]
+    # Hiding changes only what the browser draws, not the data or the state.
+    shown = dict(view._view)
+    view.hidden_panels = []
+    assert view._view == shown
 
 
 # ── masks ──────────────────────────────────────────────────────────────
@@ -1234,7 +1376,7 @@ def test_time_panel_sums_the_fitted_amplitudes_with_the_cumulative_sum():
     np.testing.assert_allclose(summed[:, 1], plain[:, 1])
     np.testing.assert_allclose(summed[:, 2], plain[:, 1] + plain[:, 2])
 
-    view.set_processing(repetitions="off")
+    view.set_processing(repetitions="individual")
     np.testing.assert_allclose(
         [line["y"] for line in view._fit_time_course["lines"]], plain
     )
@@ -1637,7 +1779,7 @@ def test_overlay_controls_change_layer_metabolite_range_and_visibility():
     )
 
     # Another range mode starts from the whole layer, here in overlay units.
-    view.set_overlay(range_mode="Min/Max")
+    view.set_overlay(range_mode="Values")
     assert (view.state.overlay.vmin, view.state.overlay.vmax) == pytest.approx(
         (low, high)
     )
@@ -1657,7 +1799,7 @@ def test_overlay_controls_change_layer_metabolite_range_and_visibility():
     assert view._controls["overlay"]["vmin"] == 0.0
     assert view._controls["overlay"]["vmax"] == 100.0
 
-    view.set_overlay("overlay_fit_freqs", range_mode="Min/Max")
+    view.set_overlay("overlay_fit_freqs", range_mode="Values")
     assert (view.state.overlay.vmin, view.state.overlay.vmax) == (0.0, 0.0)
     np.testing.assert_array_equal(_overlay_plane(view), 0.0)
 
@@ -1682,7 +1824,7 @@ def test_overlay_settings_are_validated():
     with pytest.raises(ValueError, match="no metabolite 'alanine'"):
         view.set_overlay(metabolite="alanine")
     with pytest.raises(ValueError, match="range_mode must be one of"):
-        view.set_overlay(range_mode="Absolute")
+        view.set_overlay(range_mode="Min/Max")
     with pytest.raises(ValueError, match="vmax must be a finite number"):
         view.set_overlay(vmax=float("nan"))
     with pytest.raises(ValueError, match="set_overlay_opacity"):
@@ -1763,16 +1905,16 @@ def _block_range(view):
     return float(finite.min()), float(finite.max())
 
 
-def test_map_range_starts_full_and_follows_the_range_modes_of_plot(monkeypatch):
+def test_map_range_starts_full_and_values_keep_their_limits(monkeypatch):
     data = _csi()
     view = plot_scan(data, state=_state())
-    # Spectroscopic data start in Min/Max over the finite range of the plane.
+    # Spectroscopic data start in Values over the finite range of the plane.
     spatial = view.state.spatial
-    assert spatial.range_mode == "Min/Max"
+    assert spatial.range_mode == "Values"
     assert (spatial.vmin, spatial.vmax) == pytest.approx(_block_range(view))
     assert view._view["plane_range"] == pytest.approx(list(_block_range(view)))
     assert view._map_range == {
-        "range_mode": "Min/Max",
+        "range_mode": "Values",
         "vmin": spatial.vmin,
         "vmax": spatial.vmax,
     }
@@ -1789,38 +1931,32 @@ def test_map_range_starts_full_and_follows_the_range_modes_of_plot(monkeypatch):
     assert spatial.vmax == pytest.approx(_block_range(view)[1])
     view._map_range = {"range_mode": "Percentage", "vmin": 10.0, "vmax": 90.0}
     assert (spatial.range_mode, spatial.vmin, spatial.vmax) == ("Percentage", 10, 90)
-    view.set_map_range("Min/Max")
+    view.set_map_range("Values")
     assert (spatial.vmin, spatial.vmax) == pytest.approx(_block_range(view))
     monkeypatch.setattr(view._model, "get_render_payload", payload)
 
-    # Min/Max returns to the full range when the shown values change ...
+    # Values keep their limits when the shown values change: complex part,
+    # line broadening and another repetition.
     view.set_map_range(vmin=1.0, vmax=2.0)
     view._controls = {**view._controls, "spec_part": "Real"}
-    real_range = _block_range(view)
-    assert real_range[0] < 0
-    assert (spatial.vmin, spatial.vmax) == pytest.approx(real_range)
-    assert view._map_range["vmin"] == pytest.approx(real_range[0])
-    # ... but not for another repetition, whose values share the scale.
-    view.set_map_range(vmin=1.0, vmax=2.0)
+    assert (spatial.range_mode, spatial.vmin, spatial.vmax) == ("Values", 1.0, 2.0)
+    view._controls = {**view._controls, "line_broadening_hz": 5.0}
+    assert (spatial.vmin, spatial.vmax) == (1.0, 2.0)
     controls = view._controls
     view._controls = {
         **controls,
         "indices": {**controls["indices"], "repetition_idx": 2},
     }
     assert (spatial.vmin, spatial.vmax) == (1.0, 2.0)
-    # Absolute keeps its limits when the shown values change.
-    view.set_map_range("Absolute", vmin=1.0, vmax=2.0)
-    view._controls = {**view._controls, "line_broadening_hz": 5.0}
-    assert (spatial.range_mode, spatial.vmin, spatial.vmax) == ("Absolute", 1.0, 2.0)
 
 
 def test_map_range_is_validated_and_a_supplied_range_is_kept():
     data = _csi()
     state = _state()
-    state.spatial.range_mode = "Absolute"
+    state.spatial.range_mode = "Values"
     state.spatial.vmin, state.spatial.vmax = 5.0, 50.0
     view = plot_scan(data, state=state)
-    assert state.spatial.range_mode == "Absolute"
+    assert state.spatial.range_mode == "Values"
     assert (state.spatial.vmin, state.spatial.vmax) == (5.0, 50.0)
 
     with pytest.raises(ValueError, match="range_mode must be one of"):
@@ -1830,7 +1966,7 @@ def test_map_range_is_validated_and_a_supplied_range_is_kept():
     with pytest.raises(ValueError, match="vmax must be a finite number"):
         view.set_map_range(vmax=float("inf"))
     with pytest.raises(ValueError, match="must be below vmax"):
-        view._map_range = {"range_mode": "Absolute", "vmin": 3.0, "vmax": 3.0}
+        view._map_range = {"range_mode": "Values", "vmin": 3.0, "vmax": 3.0}
     assert (state.spatial.vmin, state.spatial.vmax) == (5.0, 50.0)
     view.set_map_range("Percentage")
     assert (state.spatial.range_mode, state.spatial.vmin, state.spatial.vmax) == (
@@ -1881,7 +2017,7 @@ def test_saved_view_settings_are_restored_by_the_next_plot_scan(monkeypatch):
     fit = _fit_results(data, with_coordinates=False)
     view = plot_scan(scan, overlay=fit)
     assert view._view["can_save_settings"] is True
-    view.set_map_range("Absolute", vmin=1.0, vmax=2.0)
+    view.set_map_range("Values", vmin=1.0, vmax=2.0)
     view._controls = {**view._controls, "spec_part": "Real"}
     view.selection = {"row": 0, "column": 1, "curve_index": 20}
     view.set_overlay("overlay_fit_freqs", cmap="viridis")
@@ -1895,7 +2031,7 @@ def test_saved_view_settings_are_restored_by_the_next_plot_scan(monkeypatch):
 
     reopened = plot_scan(scan, overlay=fit)
     spatial = reopened.state.spatial
-    assert (spatial.range_mode, spatial.vmin, spatial.vmax) == ("Absolute", 1.0, 2.0)
+    assert (spatial.range_mode, spatial.vmin, spatial.vmax) == ("Values", 1.0, 2.0)
     assert reopened.state.spectral.spec_part == "Real"
     assert reopened.selection == view.selection
     assert reopened.state.overlay.active_variable == "overlay_fit_freqs"
@@ -1910,7 +2046,7 @@ def test_saved_view_settings_are_restored_by_the_next_plot_scan(monkeypatch):
     assert explicit.state.spectral.spec_part == "Magnitude"
     single = plot_scan(scan, overlay=fit["fit_amps"])
     assert single.state.overlay.active_variable == "overlay"
-    assert single.state.spatial.range_mode == "Absolute"
+    assert single.state.spatial.range_mode == "Values"
 
     plain = plot_scan(data, state=_state())
     assert plain._view["can_save_settings"] is False
@@ -1968,6 +2104,7 @@ def test_overlay_slice_choice_moves_the_map_in_scanner_coordinates():
     assert view.state.spatial.coordinate_mode == "xyz"
     options = view._view["overlay_options"]
     assert (options["slice_dim"], options["slice_count"]) == ("slice_idx", 6)
+    assert options["slice_label"] == "Slice"
     # Following the map at z = 0 mm draws overlay slice 0.
     assert view._controls["overlay"]["slice"] is None
     assert view._view["overlay"]["slice_index"] == 0
@@ -1999,7 +2136,7 @@ def test_overlay_slice_choice_moves_the_map_in_scanner_coordinates():
     assert _drawn_overlay_slice(view) == 1
 
 
-def test_overlay_slice_choice_stays_in_rps_and_is_validated():
+def test_overlay_slice_is_coupled_to_the_map_in_rps_and_is_validated():
     data = _stacked_csi()
     scan = SimpleNamespace(primary_data=data, is_spectroscopic=True)
     view = plot_scan(
@@ -2008,13 +2145,37 @@ def test_overlay_slice_choice_stays_in_rps_and_is_validated():
         state=_state(),
         coordinate_mode="rps",
     )
+    assert view._controls["couple_slices"] is True
+    # Coupled: without slice coordinates the map moves to the same index,
+    # clipped to its three slices, and the overlay keeps the chosen slice.
     view.set_overlay_slice(4)
-    assert view.state.spatial.slice_indices["slice_idx"] == 0
+    assert view.state.spatial.slice_indices["slice_idx"] == 2
     assert _drawn_overlay_slice(view) == 4
+    # Moving the map lets the overlay follow it at the same index.
     controls = view._controls
-    view._controls = {**controls, "indices": {**controls["indices"], "slice_idx": 2}}
-    assert view._controls["overlay"]["slice"] == 4
-    assert _drawn_overlay_slice(view) == 4
+    view._controls = {**controls, "indices": {**controls["indices"], "slice_idx": 1}}
+    assert view._controls["overlay"]["slice"] is None
+    assert _drawn_overlay_slice(view) == 1
+
+    # Uncoupled: the overlay keeps the slice it shows while the map moves,
+    # and a chosen overlay slice leaves the map where it is.
+    view._controls = {**view._controls, "couple_slices": False}
+    assert view.state.spatial.couple_slices is False
+    assert view._controls["overlay"]["slice"] == 1
+    controls = view._controls
+    view._controls = {**controls, "indices": {**controls["indices"], "slice_idx": 0}}
+    assert _drawn_overlay_slice(view) == 1
+    view.set_overlay_slice(5)
+    assert view.state.spatial.slice_indices["slice_idx"] == 0
+    assert _drawn_overlay_slice(view) == 5
+    # Coupling again lets the overlay follow the map.
+    view.set_couple_slices(True)
+    assert view._controls["overlay"]["slice"] is None
+    assert _drawn_overlay_slice(view) == 0
+    with pytest.raises(TypeError, match="couple must be True or False"):
+        view.set_couple_slices(1)
+
+    view.set_overlay_slice(4)
     view.set_overlay_slice(None)
     assert view._controls["overlay"]["slice"] is None
     assert view.state.overlay.slice_indices == {}
@@ -2042,6 +2203,7 @@ def test_anatomy_slice_choice_keeps_a_single_slice_map_and_warns_outside_it():
     view = plot_scan(scan, anatomy=_stacked_anatomy_scan(), state=_state())
     anatomy = view._view["anatomy"]
     assert (anatomy["slice_dim"], anatomy["slice_count"]) == ("slice_idx", 5)
+    assert anatomy["slice_label"] == "Slice"
     # Following the map draws the anatomy slice at z = 0 mm.
     assert view._controls["anatomy"] == {"slice": None}
     assert anatomy["slice_index"] == 2
@@ -2158,7 +2320,7 @@ def test_overlay_source_switch_reads_dicom_lazily_and_resets_range():
     assert overlay_scan.dicom_load_count == 0
     assert float(np.nanmin(_overlay_plane(view))) == 0.0
 
-    view.set_overlay("overlay", range_mode="Min/Max", vmin=1.0, vmax=2.0)
+    view.set_overlay("overlay", range_mode="Values", vmin=1.0, vmax=2.0)
     view.set_overlay_source("scanner_data")
     assert view.state.overlay.data_source == "scanner_data"
     assert float(np.nanmin(_overlay_plane(view))) == 100.0
@@ -2320,7 +2482,7 @@ def test_averaging_the_curve_dimension_keeps_the_curve():
         for k in range(n_rep)
     )
 
-    view.set_processing(repetitions="off")
+    view.set_processing(repetitions="individual")
     assert view._view["map_fixed"] is False
     assert view._view["average_range"] is None
     assert view._map_plane == b""
@@ -2594,6 +2756,32 @@ def test_curve_range_mean_sorts_and_clips_the_range():
     assert curve_range_mean(curves, 0, 1).dtype == np.float32
 
 
+def test_repetition_spread_gives_mean_sample_std_and_the_repetitions():
+    curves = np.arange(2 * 1 * 4 * 3, dtype=np.float32).reshape(2, 1, 4, 3) ** 2
+    spread = repetition_spread(curves, 2, 0, points=True)
+    assert spread.shape == (2, 1, 4, 5) and spread.dtype == np.float32
+    np.testing.assert_allclose(spread[..., 0], curves.mean(axis=3), rtol=1e-6)
+    np.testing.assert_allclose(spread[..., 1], curves.std(axis=3, ddof=1), rtol=1e-6)
+    np.testing.assert_array_equal(spread[..., 2:], curves)
+    only_std = repetition_spread(curves, 1, 99, points=False)
+    assert only_std.shape == (2, 1, 4, 2)
+    np.testing.assert_allclose(
+        only_std[..., 1], curves[..., 1:].std(axis=3, ddof=1), rtol=1e-6
+    )
+    # A missing sample is left out; fewer than two samples give NaN.
+    gaps = curves.astype(float)
+    gaps[0, 0, 0, 0] = np.nan
+    gaps[0, 0, 1, :2] = np.nan
+    mean, std = repetition_spread(gaps, 0, 2, points=False)[0, 0, :2].T
+    assert mean[0] == pytest.approx(np.mean(curves[0, 0, 0, 1:]))
+    assert std[0] == pytest.approx(np.std(curves[0, 0, 0, 1:], ddof=1))
+    assert np.isnan(mean[1]) and np.isnan(std[1])
+    with pytest.raises(ValueError, match="at least two repetitions"):
+        repetition_spread(curves, 1, 1, points=False)
+    with pytest.raises(ValueError, match="got 3 dimensions"):
+        repetition_spread(curves[0], 0, 1, points=False)
+
+
 def _single_voxel():
     """Invented single-voxel FIDs whose amplitude encodes the repetition."""
     return _csi(n_read=1, n_phase=1).isel(
@@ -2691,6 +2879,7 @@ def test_single_voxel_outline_marks_the_voxel_on_the_nearest_anatomy_slice():
     assert view._view["single_voxel"] is True
     assert outline["kind"] == "voxel"
     assert (outline["slice_dim"], outline["slice_index"]) == ("slice_idx", 3)
+    assert outline["slice_label"] == "Slice"
     assert outline["n_slices"] == 5
     assert outline["x"][0] == outline["x"][-1] and outline["y"][0] == outline["y"][-1]
     # Pixel centres of the box x 4..8 mm, y 4..6 mm lie inside; the next
@@ -2884,6 +3073,17 @@ def test_plain_data_offer_no_variable_menu():
     assert "variable" not in view._controls
     assert view._view["variable_options"] == []
     assert view._view["other_values"] == {}
+    # Without a long_name the sliders keep the dimension name.
+    assert view._view["dim_labels"]["repetition_idx"] == "repetition_idx"
+
+
+def test_sliders_are_labelled_with_the_long_name_of_their_dimension():
+    data = _csi(n_rep=3).assign_coords(
+        repetition_idx=("repetition_idx", [0, 1, 2], {"long_name": "Repetition"})
+    )
+    view = plot_scan(data, state=_state())
+
+    assert view._view["dim_labels"]["repetition_idx"] == "Repetition"
     with pytest.raises(ValueError, match="set_variable"):
         view.set_variable("fit_amps")
 
@@ -3133,6 +3333,25 @@ def test_side_by_side_curve_asks_for_width_in_proportion_to_plot_height():
     )
 
     assert _side_by_side_width(csi) == round(csi.plot_height * span + curve)
+    # A hidden panel asks for no width.
+    csi.hidden_panels = ["curve"]
+    assert _side_by_side_width(csi) == round(csi.plot_height * span)
+    csi.hidden_panels = ["image"]
+    assert _side_by_side_width(csi) == round(curve)
+
+
+def test_side_by_side_shares_the_width_again_when_a_panel_is_hidden():
+    box = plot_side_by_side(
+        [[plot_scan(_csi()), _coronal_scan()]], show_slices=False, share_masks=False
+    )
+    (row,) = box._grids
+    csi, coronal = row.children
+    csi.hidden_panels = ["curve"]
+
+    assert _column_shares(row) == [
+        _side_by_side_width(csi),
+        _side_by_side_width(coronal),
+    ]
 
 
 def test_side_by_side_puts_views_with_curves_in_rows_of_their_own():
@@ -3816,6 +4035,59 @@ def test_channel_combination_hides_the_channel_slider():
     np.testing.assert_allclose(_block(view), 3 * first_channel, rtol=1e-5)
 
 
+def test_repetition_spread_is_the_std_of_the_shown_repetitions():
+    single = [_block_at_repetition(rep) for rep in range(3)]
+    view, _ = _view()
+    assert view._view["repetition_spreads"] == [] and view._spread_block == b""
+
+    view.set_processing(repetitions="average", repetition_range=(0, 2))
+    # Spectra have too many points for single repetitions as points.
+    assert view._view["repetition_spreads"] == ["none", "std"]
+    assert view._view["spread"] == {} and view._spread_block == b""
+
+    view.set_processing(repetition_spread="std")
+    assert view.state.spectral.repetition_spread == "std"
+    assert view._controls["processing"]["repetition_spread"] == "std"
+    assert view._view["spread"] == {"mode": "std", "first": 0, "last": 2, "width": 2}
+    spread = np.frombuffer(view._spread_block, dtype=np.float32).reshape(
+        *view._view["shape"], 2
+    )
+    # Mean and spread of the shown values (the magnitude of every
+    # repetition), not of the complex signal.
+    np.testing.assert_allclose(spread[..., 0], np.mean(single, axis=0), rtol=1e-4)
+    np.testing.assert_allclose(
+        spread[..., 1], np.std(single, axis=0, ddof=1), rtol=1e-4
+    )
+    # "std + points" draws only the band for spectra.
+    view.set_processing(repetition_spread="std + points")
+    assert view._view["spread"]["width"] == 2
+    # No spread without averaging; the choice is kept.
+    view.set_processing(repetitions="individual")
+    assert view._view["spread"] == {} and view._spread_block == b""
+    assert view.state.spectral.repetition_spread == "std + points"
+    with pytest.raises(ValueError, match="repetition_spread must be one of"):
+        view.set_processing(repetition_spread="violin")
+
+
+def test_repetition_spread_of_magnitudes_is_not_the_complex_spread():
+    # Two repetitions of opposite phase: the magnitude of their complex mean
+    # vanishes, while every repetition has the same magnitude. The band shows
+    # the mean and spread of the magnitudes: the magnitude without spread.
+    data = _csi(n_read=2, n_phase=2, n_rep=2, n_spec=32)
+    data[{"repetition_idx": 1}] = -data.isel(repetition_idx=0)
+    view = plot_scan(SimpleNamespace(primary_data=data, is_spectroscopic=True))
+    assert view.state.spectral.spec_part == "Magnitude"
+    magnitude = _block(view).astype(float)
+    view.set_processing(repetitions="average", repetition_spread="std")
+    spread = np.frombuffer(view._spread_block, dtype=np.float32).reshape(
+        *view._view["shape"], 2
+    )
+    scale = magnitude.max()
+    np.testing.assert_allclose(_block(view), 0.0, atol=1e-5 * scale)
+    np.testing.assert_allclose(spread[..., 0], magnitude, rtol=1e-5, atol=1e-5 * scale)
+    np.testing.assert_allclose(spread[..., 1], 0.0, atol=1e-5 * scale)
+
+
 def test_processing_is_validated_without_partial_changes():
     view, _ = _view()
     before = copy.deepcopy(view.state.spectral)
@@ -4161,7 +4433,9 @@ def _fitted_csi():
 
 
 def _fit_message(view, action, **content):
-    view._handle_custom_message(view, {"type": "fit", "action": action, **content}, [])
+    view._handle_custom_message(
+        view, {"type": "spectral_fit", "action": action, **content}, []
+    )
     return view._fit_tool
 
 
@@ -4189,7 +4463,7 @@ def _diffusion_image(adc_mm2_s=1.5e-3):
 
 
 def _curve_fit_message(view, action, **content):
-    message = {"type": "curve_fit", "action": action, **content}
+    message = {"type": "quantitative_fit", "action": action, **content}
     view._handle_custom_message(view, message, [])
     return view._curve_fit_tool
 
@@ -4205,6 +4479,7 @@ def test_curve_fit_tool_follows_the_curve_axis():
         "message": "",
         "offered": False,
         "fitted": False,
+        "history": [],
     }
     spectra, _ = _view(_fitted_csi())
     assert spectra._curve_fit_tool["offered"] is False
@@ -4218,15 +4493,17 @@ def test_curve_fit_tool_run_shows_adc_map_fit_curve_and_residual():
 
     assert settings["fitted"] is True
     assert "48 of 48 voxels" in settings["message"]
-    assert view.state.overlay.active_variable == "curve_fit_adc"
+    assert view.state.overlay.active_variable == "quantitative_fit_adc"
     assert view.state.overlay.visible is True
     # Noise-free data: the log-linear fit recovers the ADC to rounding.
-    np.testing.assert_allclose(view.curve_fit_result["adc"].values, 1.5e-3, rtol=1e-6)
+    np.testing.assert_allclose(
+        view.quantitative_fit_result["adc"].values, 1.5e-3, rtol=1e-6
+    )
     names = [curve["name"] for curve in view._fit_curves["curves"]]
     assert names[0].startswith("Fit ADC")
     assert any(name.startswith("Residual") for name in names)
     # The spectral fit candidates leave the curve-fit maps out.
-    assert "curve_fit" not in view._fit_datasets()
+    assert "quantitative_fit" not in view._fit_datasets()
 
     view.show_fit_curves(fit=False)
     assert view._fit_curves == {}
@@ -4271,13 +4548,52 @@ def test_curve_fit_run_shows_the_full_map_range_on_top():
     view.state.anatomy.opacity = 0.8
     _curve_fit_message(view, "test")
     _curve_fit_message(view, "run")
-    t2 = view.curve_fit_result["t2"].values
+    t2 = view.quantitative_fit_result["t2"].values
     np.testing.assert_allclose(t2[:, 0, 0], [20.0, 30.0, 40.0, 50.0], rtol=1e-3)
     overlay = view.state.overlay
-    assert (overlay.alpha, overlay.range_mode) == (1.0, "Min/Max")
+    assert (overlay.alpha, overlay.range_mode) == (1.0, "Values")
     assert (overlay.vmin, overlay.vmax) == (float(t2.min()), float(t2.max()))
     assert view.state.anatomy.opacity == 0.0
     assert view._curve_fit_table["row"]["label"] == "map"
+
+
+def test_curve_fit_history_keeps_every_fit_and_shows_an_earlier_one_again():
+    view = plot_scan(_t2_image())
+    assert (
+        _curve_fit_message(view, "option", name="maximum_t2_ms", value=25)["history"]
+        == []
+    )
+    # A test fit of one voxel is no run of the history.
+    _curve_fit_message(view, "test")
+    settings = _curve_fit_message(view, "run")
+    first = view.quantitative_fit_result
+    assert [run["label"] for run in settings["history"]] == ["1 T2 · max 25 ms"]
+    assert [run["shown"] for run in settings["history"]] == [True]
+    assert settings["history"][0]["title"].startswith("Fit 1: T2 (echo decay)")
+
+    # A second fit with another bound does not replace the first.
+    _curve_fit_message(view, "option", name="maximum_t2_ms", value=5000)
+    settings = _curve_fit_message(view, "run")
+    second = view.quantitative_fit_result
+    assert second is not first
+    assert [run["shown"] for run in settings["history"]] == [False, True]
+    assert settings["history"][1]["label"] == "2 T2 · max 5000 ms"
+
+    # The first fit comes back with its bound and its map.
+    view.state.overlay.alpha = 0.5
+    settings = _curve_fit_message(view, "show_run", index=0)
+    assert [run["shown"] for run in settings["history"]] == [True, False]
+    assert settings["maximum_t2_ms"] == 25.0
+    assert "Showing fit 1" in settings["message"]
+    assert view.quantitative_fit_result is first
+    np.testing.assert_array_equal(
+        view._overlays["quantitative_fit"]["t2"].values, first["t2"].values
+    )
+    assert view.state.overlay.alpha == 0.5
+    assert view._curve_fit_table["row"]["label"] == "map"
+
+    settings = _curve_fit_message(view, "show_run", index=5)
+    assert "there is no fit 6" in settings["message"]
 
 
 def _echo_image(offset_hz=15.0):
@@ -4334,6 +4650,33 @@ def test_ideal_tool_separates_components_into_overlay_maps():
     assert "unknown setting" in settings["message"]
 
 
+def test_ideal_history_keeps_every_run_and_shows_an_earlier_one_again():
+    view = plot_scan(_echo_image())
+    assert view._ideal_tool["history"] == []
+    _ideal_message(view, "option", name="component_names", value="pyr, lac")
+    _ideal_message(view, "option", name="frequencies_hz", value="0, 390")
+    settings = _ideal_message(view, "run")
+    first = view.ideal_result
+    assert [run["label"] for run in settings["history"]] == ["1 IDEAL · pyr, lac"]
+    assert settings["history"][0]["title"].startswith("Fit 1: IDEAL: pyr, lac")
+
+    # A second run with other settings does not replace the first.
+    _ideal_message(view, "option", name="fit_field_offset", value=False)
+    settings = _ideal_message(view, "run")
+    assert view.ideal_result is not first
+    assert [run["shown"] for run in settings["history"]] == [False, True]
+
+    settings = _ideal_message(view, "show_run", index=0)
+    assert [run["shown"] for run in settings["history"]] == [True, False]
+    assert settings["fit_field_offset"] is True
+    assert "Showing fit 1" in settings["message"]
+    assert view.ideal_result is first
+    np.testing.assert_array_equal(
+        view._overlays["ideal"]["field_offset"].values, first["field_offset"].values
+    )
+    assert "there is no fit 3" in _ideal_message(view, "show_run", index=2)["message"]
+
+
 def test_curve_fit_is_saved_on_the_scan_and_shown_when_plotted_again():
     scan = _diffusion_image(adc_mm2_s=1.5e-3)
     view = plot_scan(scan)
@@ -4345,8 +4688,8 @@ def test_curve_fit_is_saved_on_the_scan_and_shown_when_plotted_again():
     assert "'kidney' in scan.saved_fits" in settings["message"]
     saved = scan.saved_fits["kidney"]
     assert saved.kind == "adc" and saved.params is None
-    xr.testing.assert_equal(saved.results, view.curve_fit_result)
-    assert saved.results is not view.curve_fit_result
+    xr.testing.assert_equal(saved.results, view.quantitative_fit_result)
+    assert saved.results is not view.quantitative_fit_result
     assert view.saved_fits is scan.saved_fits
     # The saved overlay stays when the tool runs again.
     _curve_fit_message(view, "run")
@@ -4364,11 +4707,11 @@ def test_save_fit_checks_name_and_tool_and_numbers_unnamed_fits():
     for name, error in (
         ("2nd", "not valid"),
         ("a b", "not valid"),
-        ("curve_fit", "already exists"),
+        ("quantitative_fit", "already exists"),
     ):
         assert error in _curve_fit_message(view, "save", name=name)["message"]
     assert view.save_fit() == "adc_1"
-    assert view.save_fit("", tool="curve") == "adc_2"
+    assert view.save_fit("", tool="quantitative") == "adc_2"
     assert view.save_fit("adc_1") == "adc_1"
     assert sorted(view.saved_fits) == ["adc_1", "adc_2"]
     with pytest.raises(ValueError, match="no fit yet"):
@@ -4424,7 +4767,7 @@ def test_fit_tool_run_shows_maps_and_fit_curve_and_stores_the_fit():
     settings = _fit_message(view, "run")
 
     assert "Fit done." in settings["message"]
-    assert view.state.overlay.active_variable.startswith("fit_")
+    assert view.state.overlay.active_variable.startswith("spectral_fit_")
     assert view.state.overlay.visible is True
     assert view._fit_curves
     assert scan.fit_results_review is scan.interactive_fit_results
@@ -4496,7 +4839,7 @@ def test_fit_tool_aligns_the_shown_spectra_and_undoes_it():
     assert "frequency_alignment_offset_hz" in view._data.coords
     assert scan.primary_data is data
     assert scan.data_review.identical(view._data)
-    assert view._overlays["fit"] is scan.fit_results_review
+    assert view._overlays["spectral_fit"] is scan.fit_results_review
 
     settings = _fit_message(view, "undo_align")
     assert settings["message"] == "Alignment undone." and settings["aligned"] is False
@@ -4530,13 +4873,13 @@ def test_fit_history_keeps_every_fit_and_shows_an_earlier_one_again():
     assert [peak["name"] for peak in settings["peaks"]] == first_names
     assert "Showing fit 1" in settings["message"]
     assert view._fit[1] is first and scan.fit_results_review is first
-    assert view._overlays["fit"].sizes["metabolite"] == 3
+    assert view._overlays["spectral_fit"].sizes["metabolite"] == 3
 
     # A voxel refit is a new run; the full fit it started from stays.
     settings = _fit_message(view, "refit_voxel")
     assert len(settings["history"]) == 3
     assert settings["history"][2]["title"].startswith("Fit 3 (refit voxel)")
-    assert view._fit_runs[0][0].fit_results is first
+    assert view._fit_history.runs[0].fit_results is first
 
     # Aligning shows another fit; going back restores the acquired spectra.
     settings = _fit_message(view, "align")
@@ -4582,10 +4925,10 @@ def test_stored_fit_is_a_hidden_overlay_and_gives_lines_and_start_values():
     view = ScanView(data, PlotDataModel(scan), _state())
     settings = view._fit_tool
     assert settings["earlier_fit"] == "fit_results_review"
-    assert "shown as overlay 'fit'" in settings["message"]
-    assert view._overlays["fit"] is scan.fit_results_review
+    assert "shown as overlay 'spectral_fit'" in settings["message"]
+    assert view._overlays["spectral_fit"] is scan.fit_results_review
     assert view.state.overlay.visible is False
-    assert view.state.overlay.active_variable.startswith("fit_")
+    assert view.state.overlay.active_variable.startswith("spectral_fit_")
 
     _fit_message(view, "option", name="n_jobs", value=1)
     settings = _fit_message(view, "lines_from_fit")
@@ -4614,7 +4957,7 @@ def test_stored_fit_of_other_voxels_is_not_used():
     other_view = ScanView(other, PlotDataModel(scan), _state())
     assert other_view._fit_tool["earlier_fit"] == ""
     assert "Stored fit fit_results not used" in other_view._fit_tool["message"]
-    assert "fit" not in other_view._overlays
+    assert "spectral_fit" not in other_view._overlays
 
 
 def test_fit_review_buttons_refit_and_step_through_problem_voxels():
@@ -4697,13 +5040,13 @@ def test_a_new_view_starts_at_the_strongest_voxel_in_percent_of_the_map():
     row, column = view.selection["row"], view.selection["column"]
     assert strongest[row, column] == strongest.max()
     # Spectroscopic data start in percent of the shown map, not in the
-    # Min/Max plane range that plot uses.
+    # "Values" plane range of the sequence default.
     spatial = view.state.spatial
     assert (spatial.range_mode, spatial.vmin, spatial.vmax) == ("Percentage", 0, 80)
 
     # A given state keeps its voxel and colour range.
     given = plot_scan(data, state=_state()).state.spatial
-    assert given.range_mode == "Min/Max"
+    assert given.range_mode == "Values"
     assert (given.slice_indices["read_idx"], given.slice_indices["phase_idx"]) == (1, 2)
 
 
@@ -4735,13 +5078,10 @@ def _kinetics_message(view, action, **content):
     return view._kinetics_tool
 
 
-def test_kinetics_tool_fits_kpl_from_the_spectral_fit():
-    """kPL of invented noise-free amplitude curves (frames 2 s apart)."""
+def _kinetics_fit(data):
+    """Invented spectral fit: noise-free pyr and lac amplitudes, frames 2 s apart."""
     from hypermri.analysis.spectroscopy import simulate_pyruvate_lactate_signals
 
-    data = _csi(n_rep=20)
-    view = plot_scan(data, state=_state())
-    assert view._kinetics_tool["offered"] is False
     pyruvate, lactate = simulate_pyruvate_lactate_signals(
         np.arange(20) * 2.0,
         k_pl_per_s=0.03,
@@ -4766,6 +5106,15 @@ def test_kinetics_tool_fits_kpl_from_the_spectral_fit():
         coords={"metabolite": ["pyr", "lac"]},
         attrs={"invented_fixture": True},
     )
+    return fit
+
+
+def test_kinetics_tool_fits_kpl_from_the_spectral_fit():
+    """kPL of invented noise-free amplitude curves (frames 2 s apart)."""
+    data = _csi(n_rep=20)
+    view = plot_scan(data, state=_state())
+    assert view._kinetics_tool["offered"] is False
+    fit = _kinetics_fit(data)
     view._fit = (None, fit)
     view._render()
     settings = view._kinetics_tool
@@ -4799,3 +5148,119 @@ def test_kinetics_tool_fits_kpl_from_the_spectral_fit():
     assert view._fit_time_course["models"] == []
     settings = _kinetics_message(view, "option", name="t1_pyruvate_s", value=30)
     assert "unknown setting" in settings["message"]
+
+
+def test_kinetics_history_shows_an_earlier_run_with_its_spectral_fit():
+    from hypermri.visualization.fit_tool import fit_run
+
+    data = _csi(n_rep=20)
+    view = plot_scan(data, state=_state())
+    fit = _kinetics_fit(data)
+    # The spectral fit as the fit tool keeps it in its history.
+    view._fit = (None, fit)
+    view._fit_history.record(
+        fit_run(view._fit_tool_state, 1, "fit", None, fit), (view._data, None)
+    )
+    view._render()
+    for name, value in (
+        ("pyruvate_flip_angle_deg", "10"),
+        ("lactate_flip_angle_deg", "10"),
+        ("frame_interval_s", "2"),
+    ):
+        _kinetics_message(view, "option", name=name, value=value)
+    settings = _kinetics_message(view, "run")
+    first = view.kinetics_result
+    assert [run["label"] for run in settings["history"]] == [
+        "1 measured pyruvate · pyr → lac"
+    ]
+    assert settings["history"][0]["title"].startswith("Fit 1: Kinetics: 35 of 35")
+    _kinetics_message(view, "option", name="t1_lactate_s", value="25")
+    settings = _kinetics_message(view, "run")
+    assert [run["shown"] for run in settings["history"]] == [False, True]
+
+    # A new spectral fit: no kinetics run is shown, all stay in the history.
+    view._fit = (None, fit.copy())
+    view._render()
+    assert [run["shown"] for run in view._kinetics_tool["history"]] == [False, False]
+
+    # Showing kinetics fit 1 brings back its spectral fit and its settings.
+    settings = _kinetics_message(view, "show_run", index=0)
+    assert view._fit[1] is fit
+    assert view.kinetics_result is first
+    assert settings["t1_lactate_s"] is None
+    assert "Showing fit 1" in settings["message"]
+    assert [run["shown"] for run in settings["history"]] == [True, False]
+    assert view._kinetics_table["fit_status"] == "success"
+
+    # A spectral fit that left the history cannot come back.
+    view._fit_history.runs.clear()
+    view._fit_history.views.clear()
+    view._fit = (None, fit.copy())
+    settings = _kinetics_message(view, "show_run", index=1)
+    assert "no longer in the fit history" in settings["message"]
+
+
+def test_time_course_is_not_shown_over_slices_by_default():
+    # Regression: spectra of a multi-slice scan without repetitions showed a
+    # time course over slice_idx. Slices are offered, never chosen by default.
+    data = xr.concat([_csi(n_rep=1)] * 4, dim="slice_idx").transpose(*DIMS)
+    view, _ = _view(data)
+
+    assert view.time_course_dim is None
+    view.set_time_course_dim("slice_idx")
+    assert view.time_course_dim == "slice_idx"
+
+
+def test_fit_tool_fits_the_averaged_repetitions_and_keeps_their_fit():
+    data = _csi(n_read=3, n_phase=2, n_rep=3, n_spec=128)
+    time_s = np.arange(data.sizes["acquisition_idx"]) * 2e-4
+    data = data.assign_coords(
+        sampling_time_axis_s=("acquisition_idx", time_s)
+    ).assign_attrs(dwell_time_s=2e-4)
+    scan = SimpleNamespace(primary_data=data, is_spectroscopic=True)
+    view = ScanView(data, PlotDataModel(scan), _state())
+    view.state.spectral.show_fit_residual = True
+    _fit_message(view, "option", name="n_jobs", value=1)
+    view.set_processing(repetitions="average", repetition_range=(1, 2))
+    _fit_message(view, "detect")
+    assert "Fit done." in _fit_message(view, "run")["message"]
+
+    # The mean of repetitions 1 and 2 was fitted and is stored as such.
+    results = scan.fit_results_review
+    assert "repetition_idx" not in results.dims
+    assert results.attrs["averaged_repetitions"] == [1, 2]
+    assert scan.data_review.identical(average_repetitions(data, 1, 2))
+    found = np.sort(results.fit_freqs.values[0, 0, 0, 0])
+    np.testing.assert_allclose(found, [-800.0, 300.0, 1200.0], atol=1.0)
+    names = [curve["name"] for curve in view._fit_curves["curves"]]
+    assert names[0] == "Fit" and any(name.startswith("Residual") for name in names)
+    assert view._kinetics_tool["offered"] is False
+    assert "cannot align" in _fit_message(view, "align")["message"]
+
+    # Single repetitions shown: the fit of the mean stays, dashed, no residual.
+    view.set_processing(repetitions="individual")
+    assert view.state.overlay.active_variable.startswith("spectral_fit_")
+    curves = view._fit_curves["curves"]
+    assert [(curve["name"], curve["dash"]) for curve in curves] == [
+        ("Fit (mean rep. 1–2)", "dash")
+    ]
+    assert "Refitted voxel" in _fit_message(view, "refit_voxel")["message"]
+    assert "repetition_idx" not in scan.fit_results_review.dims
+
+
+def test_curve_fit_of_averaged_repetitions_is_drawn_dashed_for_single_ones():
+    scan = _diffusion_image(adc_mm2_s=1.5e-3)
+    repeated = xr.concat([scan.primary_data, 3 * scan.primary_data], "repetition_idx")
+    view = plot_scan(SimpleNamespace(primary_data=repeated, is_spectroscopic=False))
+    view.set_processing(repetitions="average", repetition_range=(0, 1))
+    _curve_fit_message(view, "run")
+
+    result = view.quantitative_fit_result
+    assert "repetition_idx" not in result.dims
+    assert result.attrs["averaged_repetitions"] == [0, 1]
+    np.testing.assert_allclose(result["adc"].values, 1.5e-3, rtol=1e-6)
+    view.set_processing(repetitions="individual")
+    curves = view._fit_curves["curves"]
+    assert len(curves) == 1
+    assert curves[0]["name"].endswith("(mean rep. 0–1)")
+    assert curves[0]["dash"] == "dash"
