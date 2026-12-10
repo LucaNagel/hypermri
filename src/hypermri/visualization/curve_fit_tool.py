@@ -154,12 +154,16 @@ class CurveFitState:
         T2 only: upper bound of the fitted T2 in ms
         (:class:`~hypermri.analysis.quantitative.T2FitOptions`), finite and
         positive. A voxel at the bound decays more slowly than it allows.
+    solver : str
+        T2 only: ``"least_squares"`` or ``"golden_section"``
+        (:class:`~hypermri.analysis.quantitative.T2FitOptions`).
     message : str
         Last note or error shown below the tool.
     """
 
     fit_baseline: bool = False
     maximum_t2_ms: float = _DEFAULT_MAXIMUM_T2_MS
+    solver: str = "least_squares"
     message: str = ""
 
 
@@ -346,16 +350,16 @@ def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
     state : CurveFitState
         Tool state; the attribute ``name`` is replaced.
     name : str
-        ``"fit_baseline"`` or ``"maximum_t2_ms"``.
+        ``"fit_baseline"``, ``"maximum_t2_ms"`` or ``"solver"``.
     value : Any
         New value: converted to bool for ``fit_baseline``, to a float in ms
-        for ``maximum_t2_ms``.
+        for ``maximum_t2_ms``, used as-is for ``solver``.
 
     Raises
     ------
     ValueError
-        If the setting does not exist, or ``maximum_t2_ms`` is not a finite
-        positive number.
+        If the setting does not exist, ``maximum_t2_ms`` is not a finite
+        positive number, or ``solver`` is not a known solver.
     """
     if name == "fit_baseline":
         state.fit_baseline = bool(value)
@@ -369,10 +373,17 @@ def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
                 f"Curve fit: max T2 must be a positive number of ms; got {value!r}."
             )
         state.maximum_t2_ms = maximum
+    elif name == "solver":
+        if value not in ("least_squares", "golden_section"):
+            raise ValueError(
+                f"Curve fit: solver must be 'least_squares' or 'golden_section'; "
+                f"got {value!r}."
+            )
+        state.solver = value
     else:
         raise ValueError(
-            f"Curve fit: unknown setting {name!r}; choose 'fit_baseline' or "
-            "'maximum_t2_ms'."
+            f"Curve fit: unknown setting {name!r}; choose 'fit_baseline', "
+            "'maximum_t2_ms' or 'solver'."
         )
 
 
@@ -393,8 +404,8 @@ def run_curve_fit(
     model : CurveModel
         Model to fit.
     state : CurveFitState
-        Tool settings: ``fit_baseline`` for T1, ``maximum_t2_ms`` for T2.
-        Not modified.
+        Tool settings: ``fit_baseline`` for T1, ``maximum_t2_ms`` and
+        ``solver`` for T2. Not modified.
     execution : ExecutionConfig or None, optional
         Parallel execution of the fit; None uses the default of the fit
         options (all CPU cores).
@@ -419,7 +430,11 @@ def run_curve_fit(
     if model.key == "t2":
         return fit_t2(
             data,
-            T2FitOptions(maximum_t2_ms=state.maximum_t2_ms, execution=execution),
+            T2FitOptions(
+                maximum_t2_ms=state.maximum_t2_ms,
+                execution=execution,
+                solver=state.solver,
+            ),
         )
     return fit_t1(
         data, T1FitOptions(fit_baseline=state.fit_baseline, execution=execution)
