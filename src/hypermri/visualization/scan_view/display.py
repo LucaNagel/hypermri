@@ -468,10 +468,13 @@ class _Display:
     def show_fit_curves(
         self, fit: bool | None = None, residual: bool | None = None
     ) -> None:
-        """Show or hide the fitted spectrum and its residual in the curve panel.
+        """Show or hide the fitted curve and its residual in the curve panel.
 
         The fitted spectrum of the selected voxel comes from the fit overlays
-        (the spectral fit tool's result, a stored fit or ``scan.fit_results``). The
+        (the spectral fit tool's result, a stored fit or ``scan.fit_results``);
+        a curve fit along another axis (for example T2 over echo time) comes
+        from the curve fit tool. The browser offers both switches for every
+        curve panel. The
         residual is the shown signal minus the summed fit, drawn below the
         curves with a dashed zero line, as in ``plot``; it is not drawn for
         the phase. The choices are ``state.spectral.show_fit`` and
@@ -481,7 +484,7 @@ class _Display:
         Parameters
         ----------
         fit : bool or None, optional
-            Draw the fitted spectrum and, with a fit along the time axis,
+            Draw the fitted spectrum or curve and, with a fit along the time axis,
             the fitted amplitudes in the time panel; None keeps the current
             choice.
         residual : bool or None, optional

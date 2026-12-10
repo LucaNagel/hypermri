@@ -523,7 +523,7 @@ def test_spectrum_numbers_line_up_at_the_end_of_the_section():
     script = browser_script()
     for label in ("line broadening [Hz]", "points", "denoise"):
         assert f'numberEntry(labelled("{label}"' in script
-    assert "items.push(numberEntry(group));" in _function_body(
+    assert "items.push(numberEntry(group), ...fitSwitches);" in _function_body(
         script, "curveScaleControls"
     )
     css = (
@@ -533,6 +533,42 @@ def test_spectrum_numbers_line_up_at_the_end_of_the_section():
     )
     assert re.search(r"\.hm-csi-number-entry \{\s*order: 1;", css)
     assert 'labelled("y-axis range"' in script
+
+
+def test_every_curve_panel_offers_the_fit_and_residual_switches():
+    # Curve fits along echo time or inversion time draw a residual, too, so
+    # the switches must not depend on a spectroscopic view.
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = browser_script()
+    functions = re.search(
+        r"function curveScaleControls\(v\) \{.*?\n\}\n", script, re.S
+    ).group(0)
+    body = """
+    const CURVE_SCALES = [];
+    const element = (tag) => ({ tag, addEventListener() {}, append() {} });
+    const select = () => element("select");
+    const labelled = (label, input) => ({ label, input });
+    const needsPython = (v, input) => input;
+    const v = {
+      view: { curve_dim: "echo_time", spectroscopic: false, time: null },
+      model: { get: () => ({ scale: "auto", fit: true, residual: false }) },
+    };
+    const items = curveScaleControls(v);
+    const residual = items.find((item) => item.label === "residual").input;
+    console.log(JSON.stringify([items.map((item) => item.label), residual.checked]));
+    """
+    # The script goes to stdin: Windows limits a command line to 32767 characters.
+    result = subprocess.run(
+        [node],
+        input=functions + body,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert json.loads(result.stdout) == [["y-axis range", "fit", "residual"], False]
 
 
 def test_anatomy_colour_range_is_a_double_slider_redrawn_in_the_browser():
