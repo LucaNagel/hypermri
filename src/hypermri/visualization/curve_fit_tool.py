@@ -154,12 +154,23 @@ class CurveFitState:
         T2 only: upper bound of the fitted T2 in ms
         (:class:`~hypermri.analysis.quantitative.T2FitOptions`), finite and
         positive. A voxel at the bound decays more slowly than it allows.
+    solver : str
+        T2 only: ``"least_squares"`` or ``"golden_section"``
+        (:class:`~hypermri.analysis.quantitative.T2FitOptions`).
+    signal_threshold : float or None
+        T2 only: minimum included echo magnitude, in input signal units
+        (:class:`~hypermri.analysis.quantitative.T2FitOptions`). None means
+        no exclusion at all (passed to the fit as 0), unlike leaving
+        ``T2FitOptions.signal_threshold`` at its own None, which keeps the
+        model's default of 1e-5.
     message : str
         Last note or error shown below the tool.
     """
 
     fit_baseline: bool = False
     maximum_t2_ms: float = _DEFAULT_MAXIMUM_T2_MS
+    solver: str = "least_squares"
+    signal_threshold: float | None = None
     message: str = ""
 
 
@@ -346,16 +357,20 @@ def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
     state : CurveFitState
         Tool state; the attribute ``name`` is replaced.
     name : str
-        ``"fit_baseline"`` or ``"maximum_t2_ms"``.
+        ``"fit_baseline"``, ``"maximum_t2_ms"``, ``"solver"`` or
+        ``"signal_threshold"``.
     value : Any
         New value: converted to bool for ``fit_baseline``, to a float in ms
-        for ``maximum_t2_ms``.
+        for ``maximum_t2_ms``, used as-is for ``solver``, to a float or None
+        for ``signal_threshold`` (None, or an empty string, means no
+        exclusion).
 
     Raises
     ------
     ValueError
-        If the setting does not exist, or ``maximum_t2_ms`` is not a finite
-        positive number.
+        If the setting does not exist, ``maximum_t2_ms`` is not a finite
+        positive number, ``solver`` is not a known solver, or
+        ``signal_threshold`` is not None/empty or a finite nonnegative number.
     """
     if name == "fit_baseline":
         state.fit_baseline = bool(value)
@@ -369,10 +384,31 @@ def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
                 f"Curve fit: max T2 must be a positive number of ms; got {value!r}."
             )
         state.maximum_t2_ms = maximum
+    elif name == "solver":
+        if value not in ("least_squares", "golden_section"):
+            raise ValueError(
+                f"Curve fit: solver must be 'least_squares' or 'golden_section'; "
+                f"got {value!r}."
+            )
+        state.solver = value
+    elif name == "signal_threshold":
+        if value is None or value == "":
+            state.signal_threshold = None
+        else:
+            try:
+                threshold = float(value)
+            except (TypeError, ValueError):
+                threshold = float("nan")
+            if not (np.isfinite(threshold) and threshold >= 0):
+                raise ValueError(
+                    "Curve fit: min signal must be empty (no exclusion) or a "
+                    f"finite nonnegative number; got {value!r}."
+                )
+            state.signal_threshold = threshold
     else:
         raise ValueError(
-            f"Curve fit: unknown setting {name!r}; choose 'fit_baseline' or "
-            "'maximum_t2_ms'."
+            f"Curve fit: unknown setting {name!r}; choose 'fit_baseline', "
+            "'maximum_t2_ms', 'solver' or 'signal_threshold'."
         )
 
 
@@ -393,8 +429,8 @@ def run_curve_fit(
     model : CurveModel
         Model to fit.
     state : CurveFitState
-        Tool settings: ``fit_baseline`` for T1, ``maximum_t2_ms`` for T2.
-        Not modified.
+        Tool settings: ``fit_baseline`` for T1, ``maximum_t2_ms``, ``solver``
+        and ``signal_threshold`` for T2. Not modified.
     execution : ExecutionConfig or None, optional
         Parallel execution of the fit; None uses the default of the fit
         options (all CPU cores).
@@ -419,7 +455,16 @@ def run_curve_fit(
     if model.key == "t2":
         return fit_t2(
             data,
-            T2FitOptions(maximum_t2_ms=state.maximum_t2_ms, execution=execution),
+            T2FitOptions(
+                maximum_t2_ms=state.maximum_t2_ms,
+                execution=execution,
+                solver=state.solver,
+                # None means "no exclusion" in the tool, unlike the option's
+                # own None, which keeps the model's default threshold 1e-5.
+                signal_threshold=(
+                    0.0 if state.signal_threshold is None else state.signal_threshold
+                ),
+            ),
         )
     return fit_t1(
         data, T1FitOptions(fit_baseline=state.fit_baseline, execution=execution)

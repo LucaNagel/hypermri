@@ -85,6 +85,29 @@ function curveFitControls(v) {
       (value) => sendCurveFit(v, "option", { name: "maximum_t2_ms", value }),
     );
     items.push(labelled("max T2 ms", maximum));
+    const solver = select(
+      [
+        ["Least squares", "least_squares"],
+        ["Golden section", "golden_section"],
+      ],
+      settings.solver,
+    );
+    solver.title = "Per-voxel solver; golden section fits every voxel at once "
+      + "but does not bound S0 during optimization";
+    solver.addEventListener("change", () => sendCurveFit(v, "option", { name: "solver", value: solver.value }));
+    items.push(labelled("solver", solver));
+    const threshold = element("input");
+    threshold.type = "number";
+    threshold.step = "any";
+    threshold.min = "0";
+    threshold.style.width = "5em";
+    threshold.value = Number.isFinite(settings.signal_threshold) ? String(settings.signal_threshold) : "";
+    threshold.title = "Minimum included echo magnitude, in signal units; empty or 0 excludes nothing";
+    threshold.addEventListener("change", () => {
+      const value = threshold.value === "" ? null : Number(threshold.value);
+      sendCurveFit(v, "option", { name: "signal_threshold", value });
+    });
+    items.push(labelled("min signal", threshold));
   }
   const test = button("Test fit", "Fit only the selected voxel with these settings");
   const run = button(
