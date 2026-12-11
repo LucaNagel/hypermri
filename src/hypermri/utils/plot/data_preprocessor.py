@@ -11,6 +11,7 @@ import numpy as np
 import xarray as xr
 
 from hypermri.analysis.denoising.algorithms import pca_denoise
+from hypermri.analysis.repetitions import average_repetitions
 from hypermri.analysis.spectroscopy.processing import multi_dim_linebroadening
 from hypermri.reconstruction.centred_dft import centered_fft
 from hypermri.utils.mathematics.calculations import part_func
@@ -790,6 +791,10 @@ class DataPreprocessor:
     ) -> xr.DataArray:
         """Average data along repetition_idx over an inclusive index range [start, end].
 
+        The range is clamped to the repetitions of ``data``; the mean is that of
+        :func:`~hypermri.analysis.repetitions.average_repetitions` and records
+        the range in its attributes.
+
         Parameters
         ----------
         data : xr.DataArray
@@ -805,14 +810,7 @@ class DataPreprocessor:
         s = max(0, int(start))
         e = (n - 1) if end is None else min(int(end), n - 1)
         e = max(e, s)  # ensure at least one repetition
-        sliced = data.isel(repetition_idx=slice(s, e + 1))
-        averaged = sliced.mean(dim="repetition_idx", keep_attrs=True)
-        if averaged.attrs is data.attrs:
-            averaged.attrs = dict(data.attrs)
-        elif data.attrs:
-            for key, value in data.attrs.items():
-                averaged.attrs.setdefault(key, value)
-        return averaged
+        return average_repetitions(data, s, e)
 
     def cumulative_sum_repetitions_range(
         self, data: xr.DataArray, start: int = 0, end: Optional[int] = None

@@ -27,6 +27,7 @@ loading
 reconstruction
 spectroscopy_fitting
 viewer
+viewer_fitting
 ```
 
 ::::{grid} 1 2 2 3
@@ -109,5 +110,13 @@ Runs without any downloaded data.
 
 Spectroscopy on an anatomy, masks, several scans side by side and the fit
 tool.
+:::
+
+:::{grid-item-card} {octicon}`graph` Fitting in the viewer
+:link: viewer_fitting
+:link-type: doc
+
+ADC, T2, T1, IDEAL, spectral lines and kPL: the model equation, its
+parameters and a fit of simulated data for every fit tool of the viewer.
 :::
 ::::

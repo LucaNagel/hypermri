@@ -15,6 +15,7 @@ from hypermri.visualization.state import PlotState
 from hypermri.visualization.view_dimensions import (
     curve_dim_choices,
     default_curve_dim,
+    dimension_label,
     displayed_spatial_dims,
     view_plane_choices,
 )
@@ -106,3 +107,15 @@ def test_single_entry_curve_falls_back_to_the_remaining_dim():
         )
         == "repetition_idx"
     )
+
+
+def test_dimension_label_prefers_the_long_name_of_the_coordinate():
+    data = _zeros(slice_idx=3, echo_idx=2).assign_coords(
+        echo_idx=("echo_idx", [0.001, 0.002], {"long_name": "Echo time"}),
+    )
+
+    assert dimension_label(data, "echo_idx") == "Echo time"
+    # Without long_name: the established spatial label, else the name.
+    assert dimension_label(data, "slice_idx") == "Slice"
+    assert dimension_label(None, "bvalue_idx") == "bvalue_idx"
+    assert dimension_label(data, None) is None

@@ -36,11 +36,20 @@ def test_default_layout_lists_every_group_once():
     assert sorted(_placed(layout) + layout["tools"]) == sorted(CONTROL_GROUPS)
     # Slices stay visible; the tool menu sits below the plots.
     assert layout["top_bar"] == list(TOP_BAR) == ["slices", "layers"]
-    assert layout["below_plots"] == list(BELOW_PLOTS) == ["tool", "parameters"]
+    assert (
+        layout["below_plots"] == list(BELOW_PLOTS) == ["panels", "tool", "parameters"]
+    )
     assert (
         layout["tools"]
         == list(TOOLS)
-        == ["masks", "fit", "curve_fit", "ideal", "kinetics", "signal_decay"]
+        == [
+            "masks",
+            "spectral_fit",
+            "quantitative_fit",
+            "ideal",
+            "kinetics",
+            "signal_decay",
+        ]
     )
     # Everything else is in titled sections of the collapsible plot options.
     titles = [title for title, _ in layout["option_sections"]]
@@ -188,7 +197,7 @@ def test_tooltips_switch_also_hides_curve_and_time_hover_labels():
             r"if \((.*?)\)\s*\{?\s*hideHoverLabels\(traces\)", body, re.S
         )
         assert hidden and "show_tooltips" in hidden.group(1)
-    assert 'v.model.get("tool") === "fit"' in curve.group(1)
+    assert 'v.model.get("tool") === "spectral_fit"' in curve.group(1)
     helper = re.search(r"function hideHoverLabels\(traces\) \{(.*?)\n\}", script, re.S)
     # "none" keeps the click events; a hovertemplate would still show a label.
     assert 'trace.hoverinfo = "none";' in helper.group(1)
@@ -453,11 +462,15 @@ def _function_body(script, name):
 
 
 def test_anatomy_and_overlay_share_one_slice_slider():
-    # One helper builds the slider with "follow map" for both layers; the
-    # anatomy slider sends {"anatomy": {"slice": ...}}, which ScanView reads.
+    # One helper builds the slider for both layers; the anatomy slider sends
+    # {"anatomy": {"slice": ...}}, which ScanView reads. "couple slices"
+    # replaces the former "follow map" button.
     script = browser_script()
     assert script.count("function layerSliceSlider(") == 1
     assert "function layerSliceSelect(" not in script
+    assert "follow map" not in script
+    assert "couple_slices: box.checked" in _function_body(script, "coupleSlicesBox")
+    assert "coupleSlicesBox(v)" in _function_body(script, "layerControls")
     layers = _function_body(script, "layerControls")
     overlay = _function_body(script, "overlayControls")
     assert "layerSliceSlider(" in layers
@@ -510,7 +523,7 @@ def test_spectrum_numbers_line_up_at_the_end_of_the_section():
     script = browser_script()
     for label in ("line broadening [Hz]", "points", "denoise"):
         assert f'numberEntry(labelled("{label}"' in script
-    assert "items.push(numberEntry(group));" in _function_body(
+    assert "items.push(numberEntry(group), ...fitSwitches);" in _function_body(
         script, "curveScaleControls"
     )
     css = (
@@ -520,6 +533,42 @@ def test_spectrum_numbers_line_up_at_the_end_of_the_section():
     )
     assert re.search(r"\.hm-csi-number-entry \{\s*order: 1;", css)
     assert 'labelled("y-axis range"' in script
+
+
+def test_every_curve_panel_offers_the_fit_and_residual_switches():
+    # Curve fits along echo time or inversion time draw a residual, too, so
+    # the switches must not depend on a spectroscopic view.
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = browser_script()
+    functions = re.search(
+        r"function curveScaleControls\(v\) \{.*?\n\}\n", script, re.S
+    ).group(0)
+    body = """
+    const CURVE_SCALES = [];
+    const element = (tag) => ({ tag, addEventListener() {}, append() {} });
+    const select = () => element("select");
+    const labelled = (label, input) => ({ label, input });
+    const needsPython = (v, input) => input;
+    const v = {
+      view: { curve_dim: "echo_time", spectroscopic: false, time: null },
+      model: { get: () => ({ scale: "auto", fit: true, residual: false }) },
+    };
+    const items = curveScaleControls(v);
+    const residual = items.find((item) => item.label === "residual").input;
+    console.log(JSON.stringify([items.map((item) => item.label), residual.checked]));
+    """
+    # The script goes to stdin: Windows limits a command line to 32767 characters.
+    result = subprocess.run(
+        [node],
+        input=functions + body,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert json.loads(result.stdout) == [["y-axis range", "fit", "residual"], False]
 
 
 def test_anatomy_colour_range_is_a_double_slider_redrawn_in_the_browser():
@@ -681,7 +730,7 @@ def test_tool_tutorial_checkbox_shows_steps_for_masks_fit_and_kinetics():
     assert 'labelled("Tutorial", box)' in tools
     assert 'classList.add("hm-csi-tutorial-toggle")' in tools
     assert "tutorial.hidden = !box.checked;" in tools
-    for tool in ("masks", "fit", "kinetics"):
+    for tool in ("masks", "spectral_fit", "kinetics"):
         assert re.search(rf"\n  {tool}: \[\n", script), tool
     # The kinetics tutorial explains both models.
     steps = script[script.index("\n  kinetics: [") :]
@@ -692,6 +741,41 @@ def test_tool_tutorial_checkbox_shows_steps_for_masks_fit_and_kinetics():
     assert "--hm-tutorial: #c2189b;" in css
     hidden = re.search(r"\.hm-csi-tutorial\[hidden\] \{(.*?)\}", css, re.S)
     assert "display: none" in hidden.group(1)
+
+
+def test_tool_menu_names_the_spectral_fit_and_the_curve_fit_model():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = browser_script()
+    labels = re.search(r"const TOOL_LABELS = \{.*?\n\};\n", script, re.S)
+    label = re.search(r"function toolLabel\(v, name\) \{.*?\n\}\n", script, re.S)
+    body = """
+    const settings = {};
+    const v = { model: { get: (key) => key === "_curve_fit_tool" ? settings : {} } };
+    const names = ["masks", "spectral_fit", "quantitative_fit"].map((name) => toolLabel(v, name));
+    settings.model = "t2";
+    names.push(toolLabel(v, "quantitative_fit"));
+    console.log(JSON.stringify(names));
+    """
+    result = subprocess.run(
+        [node],
+        input=labels.group(0) + label.group(0) + body,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    # Without a model of the curve axis the menu names every curve model.
+    assert json.loads(result.stdout) == [
+        "masks",
+        "spectral fit",
+        "T1 / T2 / ADC fit",
+        "T2 fit",
+    ]
+    # The menu keeps the tool names as values: ScanView.tool is unchanged.
+    tools = _function_body(script, "toolControls")
+    assert "tools.map((name) => [toolLabel(v, name), name])" in tools
 
 
 def test_show_parameters_starts_a_line_below_an_open_tool():
@@ -721,6 +805,7 @@ def _run_curve_position_script(view, actions):
       append(...nodes) { this.children = [...(this.children ?? []), ...nodes]; },
     });
     const labelled = (label, input) => { const g = element("label"); g.append(input); return g; };
+    const labelledDim = (label, dim, input) => labelled(label ?? dim, input);
     const nCurve = (v) => v.view.shape[2];
     const formatPosition = (x) => (Number.isInteger(x) ? String(x) : x.toPrecision(4));
     const chosen = [];
@@ -884,6 +969,14 @@ def test_fit_history_buttons_show_an_earlier_fit_and_mark_the_shown_one():
     assert '["History", "run", fitHistoryItems(v, settings)]' in _function_body(
         browser_script(), "fitControls"
     )
+    for function, send in (
+        ("curveFitControls", "sendCurveFit"),
+        ("idealControls", "sendIdeal"),
+        ("kineticsControls", "sendKinetics"),
+    ):
+        assert f'["History", "run", fitHistoryItems(v, settings, {send})]' in (
+            _function_body(browser_script(), function)
+        )
 
 
 def test_kinetics_result_table_follows_the_selected_voxel():
@@ -894,3 +987,165 @@ def test_kinetics_result_table_follows_the_selected_voxel():
     assert 'v.model.get("_kinetics_table")' in table
     assert "resultCell(kineticsValue(column), column.status)" in table
     assert '"change:_kinetics_table": onKineticsTable' in script
+
+
+def _run_panel_script(view, hidden, actions=""):
+    """Build the panel checkboxes with stand-ins for the page and the model."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = browser_script()
+    start = script.index("const PANEL_LABELS")
+    functions = script[start : script.index("function onHiddenPanels", start)]
+    stand_ins = """
+    const element = (tag, cls = "", text = "") => ({
+      tag, cls, text, children: [],
+      listeners: {}, addEventListener(type, f) { this.listeners[type] = f; },
+      append(...nodes) { this.children.push(...nodes); },
+    });
+    const labelled = (label, input) => {
+      const g = element("label", "", label); g.append(input); return g;
+    };
+    """
+    body = f"""
+    const values = {{ hidden_panels: {json.dumps(hidden)} }};
+    const model = {{
+      get: (name) => values[name],
+      set: (name, value) => {{ values[name] = value; }},
+      save_changes() {{}},
+    }};
+    const v = {{
+      model, view: {json.dumps(view)}, timeCourse: {{ range: [0, 1] }},
+      layout: {{ panels: ["image", "curve", "time"] }},
+      panels: {{ image: {{}}, curve: {{}}, time: {{}} }},
+    }};
+    const items = panelControls(v);
+    const boxes = items.length ? items[0].children.slice(1) : [];
+    {actions}
+    console.log(JSON.stringify({{
+      labels: boxes.map((box) => box.text),
+      checked: boxes.map((box) => box.children[0].checked),
+      hidden: values.hidden_panels,
+      shown: ["image", "curve", "time"].filter((name) => panelShown(v, name)),
+    }}));
+    """
+    # The script goes to stdin: Windows limits a command line to 32767 characters.
+    result = subprocess.run(
+        [node],
+        input=stand_ins + functions + body,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=60,
+    )
+    return json.loads(result.stdout)
+
+
+_CSI_VIEW = {"single_voxel": False, "curve_dim": "acquisition_idx", "time": {"x": []}}
+
+
+def test_panel_checkboxes_show_and_hide_the_offered_panels():
+    shown = _run_panel_script(_CSI_VIEW, ["time"])
+    assert shown["labels"] == ["image", "curve", "time course"]
+    assert shown["checked"] == [True, True, False]
+    assert shown["shown"] == ["image", "curve"]
+
+    # Unticking the curve and ticking the time course change hidden_panels.
+    clicked = _run_panel_script(
+        _CSI_VIEW,
+        ["time"],
+        "boxes[1].children[0].checked = false; boxes[1].children[0].listeners.change();"
+        " boxes[2].children[0].checked = true; boxes[2].children[0].listeners.change();",
+    )
+    assert clicked["hidden"] == ["curve"]
+
+
+def test_panel_checkboxes_list_only_offered_panels_and_need_two():
+    # An image without curve and time panels offers one panel: no checkboxes.
+    image = {"single_voxel": False, "curve_dim": None, "time": None}
+    assert _run_panel_script(image, []) == {
+        "labels": [],
+        "checked": [],
+        "hidden": [],
+        "shown": ["image"],
+    }
+    # A single voxel without anatomy has no image panel to offer.
+    voxel = {**_CSI_VIEW, "single_voxel": True, "outline": None}
+    assert _run_panel_script(voxel, [])["labels"] == ["curve", "time course"]
+
+
+def test_every_panel_asks_whether_it_is_shown():
+    script = browser_script()
+    for function, name in [
+        ("drawImagePanel", "image"),
+        ("drawCurvePanel", "curve"),
+        ("drawTimePanel", "time"),
+    ]:
+        assert f'panelShown(v, "{name}")' in _function_body(script, function)
+    assert '"change:hidden_panels": onHiddenPanels' in script
+    assert 'buildGroups(v, ["time_course", "panels"])' in script
+
+
+def test_curve_section_is_named_after_the_shown_curve():
+    # "Curve" in the layout, "Spectrum" in the browser while the curve is a
+    # spectrum; the colour class follows the layout title.
+    assert ("Curve", ("spectrum", "curve_scale")) in OPTION_SECTIONS
+    script = browser_script()
+    assert 'const SPECTRUM_SECTION_TITLES = { Curve: "Spectrum" };' in script
+    body = _function_body(script, "hideEmptySections")
+    assert "v.view?.curve_is_spectrum" in body
+    style = (
+        resource_files("hypermri.visualization")
+        .joinpath("browser/viewer.css")
+        .read_text(encoding="utf-8")
+    )
+    assert ".hm-csi-section-curve th" in style
+
+
+def test_curve_panel_draws_the_repetition_spread_below_the_mean():
+    script = browser_script()
+    curve = _function_body(script, "drawCurvePanel")
+    assert "...spreadTraces(v, row, column)," in curve
+    assert '"_spread_block"' in _function_body(script, "readBlock")
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    parts = [
+        re.search(rf"function {name}\(.*?\n\}}", script, re.S).group(0)
+        for name in ("spreadValues", "spreadTraces")
+    ]
+    body = """
+    const nRows = () => 1, nColumns = () => 2, nCurve = () => 2;
+    const view = { curve_x: [0, 1], spread: { first: 1, last: 2, width: 4 } };
+    // [row][column][curve][mean, std, repetition 1, repetition 2]
+    const spread = new Float32Array([
+      0, 0, 0, 0, 0, 0, 0, 0, 5, 1, 4, 6, 9, 2, NaN, 8,
+    ]);
+    const v = { view, spread };
+    const traces = spreadTraces(v, 0, 1);
+    const empty = spreadTraces({ view, spread: new Float32Array(3) }, 0, 1);
+    console.log(JSON.stringify([traces.map((t) => [t.mode, t.y, t.showlegend ?? true]),
+      traces[1].fill, empty]));
+    """
+    result = subprocess.run(
+        [node],
+        input="\n".join(parts) + body,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    # Band of the mean of the shown values +- std, that mean dotted; every
+    # repetition as points, one legend entry.
+    assert json.loads(result.stdout) == [
+        [
+            ["lines", [4, 7], False],
+            ["lines", [6, 11], True],
+            ["lines", [5, 9], True],
+            ["markers", [4, None], True],
+            ["markers", [6, 8], False],
+        ],
+        "tonexty",
+        [],
+    ]

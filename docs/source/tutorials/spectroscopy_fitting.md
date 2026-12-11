@@ -207,5 +207,5 @@ takes longer.
 
 ## Next
 
-- {doc}`viewer`: fit spectra interactively with the fit tool.
+- {doc}`viewer`: fit spectra interactively with the spectral fit tool.
 - {doc}`../concepts/data_model`: names and dimensions of fit results.

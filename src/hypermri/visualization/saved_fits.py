@@ -1,6 +1,6 @@
 """Fits of the browser viewer saved on the plotted object.
 
-A fit run in the browser viewer (spectral fit tool, curve-fit tool or IDEAL
+A fit run in the browser viewer (spectral fit tool, quantitative fit tool or IDEAL
 tool) is kept by the view until the next run. Saving it stores a copy under a
 chosen name in ``saved_fits`` of the plotted object: the attribute
 ``scan.saved_fits`` of a scan, or ``data.attrs["saved_fits"]`` of a plotted
@@ -44,8 +44,8 @@ class SavedFit:
     Attributes
     ----------
     kind : str
-        One of :data:`FIT_KINDS`: ``"spectral"`` (fit tool), ``"adc"``,
-        ``"t2"``, ``"t1"`` (curve-fit tool) or ``"ideal"`` (IDEAL tool).
+        One of :data:`FIT_KINDS`: ``"spectral"`` (spectral fit tool), ``"adc"``,
+        ``"t2"``, ``"t1"`` (quantitative fit tool) or ``"ideal"`` (IDEAL tool).
     results : xarray.Dataset
         Fit result with the voxel dimensions of the fitted data. Spectral
         fits hold ``fit_freqs`` (Hz), ``fit_t2s`` (s) and ``fit_amps`` over

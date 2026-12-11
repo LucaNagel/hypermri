@@ -205,8 +205,7 @@ def _compact(value: Any) -> Any:
 def _saved_choices(view: ScanView, shown: dict[str, Any]) -> dict[str, Any] | None:
     """Return the traits of every slider choice the snapshot can show.
 
-    The choices are the anatomy slice under the map (each slice and "follow
-    map") and every index of the dimensions :func:`_saved_dims` takes from
+    The choices are the anatomy slice under the map (each slice) and every index of the dimensions :func:`_saved_dims` takes from
     :data:`SAVED_INDEX_DIMS`, in all combinations. For each combination the view
     starts from the shown state, gets the same ``_controls`` the browser
     sliders send (anatomy first, as it may move the map slice) and is
@@ -227,8 +226,7 @@ def _saved_choices(view: ScanView, shown: dict[str, Any]) -> dict[str, Any] | No
         [...]}``. ``anatomy`` tells whether the anatomy slider is saved,
         ``dims`` names the saved index dimensions. Each entry of
         ``choices`` has ``"indices"`` (dimension to index), ``"anatomy"``
-        (slice index or None for "follow map", only when ``anatomy`` is
-        true) and ``"traits"``: every trait that differs between choices,
+        (slice index, only when ``anatomy`` is true) and ``"traits"``: every trait that differs between choices,
         mapped to its value as a position in ``values``, or for a
         dictionary trait to one position per key. Equal values are stored
         once, so a map plane shared by several anatomy slices, an anatomy
@@ -241,7 +239,7 @@ def _saved_choices(view: ScanView, shown: dict[str, Any]) -> dict[str, Any] | No
     if view._anatomy_data() is not None and view._outline is None:
         _, count = view._anatomy_slice_axis()
         if count > 1:
-            anatomy_choices = [None, *range(count)]
+            anatomy_choices = list(range(count))
     dims = _saved_dims(view, shown, max(len(anatomy_choices), 1))
     sizes = view._view.get("other_dims", {})
     if not anatomy_choices and not dims:

@@ -57,12 +57,12 @@ from hypermri.visualization.scan_view.layers import (  # noqa: E402
 from hypermri.visualization.scan_view.options import (  # noqa: E402
     _SAVE_FIT_TOOLS,
     _TOOL_OVERLAY_NAMES,
-    CURVE_FIT_OVERLAY_NAME,
-    FIT_OVERLAY_NAME,
     IDEAL_OVERLAY_NAME,
     KINETICS_OVERLAY_NAME,
     OVERLAY_SPECTRUM_COLOURS,
+    QUANTITATIVE_FIT_OVERLAY_NAME,
     SPECTRAL_DIM,
+    SPECTRAL_FIT_OVERLAY_NAME,
     _json_values,
 )
 
@@ -107,7 +107,7 @@ class _FitResults:
     def save_fit(self, name: str = "", tool: str | None = None) -> str:
         """Save the last fit of a fit tool on the plotted object.
 
-        The result of the last run of the spectral fit tool, the curve-fit
+        The result of the last run of the spectral fit tool, the quantitative
         tool or the IDEAL tool is copied into ``saved_fits`` of the plotted
         object (``scan.saved_fits``, or ``data.attrs["saved_fits"]`` of a
         plotted DataArray) under ``name``. The view also keeps its maps as
@@ -121,7 +121,7 @@ class _FitResults:
             Name of the fit: a letter, then letters, digits, ``_`` or ``-``.
             Empty chooses ``"<kind>_<n>"``, for example ``"spectral_1"`` or
             ``"t2_1"``. A fit saved before under the same name is replaced.
-        tool : {"spectral", "curve", "ideal"} or None, optional
+        tool : {"spectral", "quantitative", "ideal"} or None, optional
             Tool whose fit is saved. None takes the only tool with a fit.
 
         Returns
@@ -139,7 +139,7 @@ class _FitResults:
         Examples
         --------
         >>> view = plot_scan(scan)  # doctest: +SKIP
-        >>> # run the fit tool in the browser, then
+        >>> # run the spectral fit tool in the browser, then
         >>> view.save_fit("pyruvate_lactate")  # doctest: +SKIP
         'pyruvate_lactate'
         >>> scan.saved_fits["pyruvate_lactate"].results  # doctest: +SKIP
@@ -186,15 +186,21 @@ class _FitResults:
     def _tool_fits(self) -> dict[str, tuple[SavedFit, str]]:
         """Return the last fit of each tool that has one, with its overlay name."""
         fits: dict[str, tuple[SavedFit, str]] = {}
-        if self._fit is not None and FIT_OVERLAY_NAME in self._overlays:
+        if self._fit is not None and SPECTRAL_FIT_OVERLAY_NAME in self._overlays:
             fit_params, fit_results = self._fit
             fits["spectral"] = (
                 SavedFit("spectral", fit_results, fit_params),
-                FIT_OVERLAY_NAME,
+                SPECTRAL_FIT_OVERLAY_NAME,
             )
-        if self._curve_fit is not None and CURVE_FIT_OVERLAY_NAME in self._overlays:
+        if (
+            self._curve_fit is not None
+            and QUANTITATIVE_FIT_OVERLAY_NAME in self._overlays
+        ):
             model, result = self._curve_fit
-            fits["curve"] = (SavedFit(model.key, result), CURVE_FIT_OVERLAY_NAME)
+            fits["quantitative"] = (
+                SavedFit(model.key, result),
+                QUANTITATIVE_FIT_OVERLAY_NAME,
+            )
         if self._ideal is not None and IDEAL_OVERLAY_NAME in self._overlays:
             fits["ideal"] = (SavedFit("ideal", self._ideal), IDEAL_OVERLAY_NAME)
         return fits
@@ -316,11 +322,11 @@ class _FitResults:
             if isinstance(value, xr.Dataset)
         }
         own = getattr(self._model.data_obj, "fit_results", None)
-        # The overlay "fit" already shows the fit of this view or the stored one.
-        fits.pop(CURVE_FIT_OVERLAY_NAME, None)
+        # The overlay "spectral_fit" already shows the fit of this view or the stored one.
+        fits.pop(QUANTITATIVE_FIT_OVERLAY_NAME, None)
         fits.pop(IDEAL_OVERLAY_NAME, None)
         fits.pop(KINETICS_OVERLAY_NAME, None)
-        if isinstance(own, xr.Dataset) and FIT_OVERLAY_NAME not in fits:
+        if isinstance(own, xr.Dataset) and SPECTRAL_FIT_OVERLAY_NAME not in fits:
             fits["fit_results"] = own
         return fits
 
@@ -372,8 +378,22 @@ class _FitResults:
         if voxel == self._fit_voxel and not force:
             return
         self._fit_voxel = voxel
-        x, curves = self._fit_curves_at({}, fits, residual=True)
+        # A fit of other averaged repetitions is drawn dashed, without residual.
+        note = next(
+            (
+                note
+                for fit in fits.values()
+                if isinstance(fit, xr.Dataset)
+                and (note := self._other_average_note(fit)) is not None
+            ),
+            None,
+        )
+        x, curves = self._fit_curves_at({}, fits, residual=note is None)
+        spectra = {name for name, fit in fits.items() if isinstance(fit, xr.DataArray)}
         for curve in curves:
+            if note is not None and curve["name"] not in spectra:
+                curve["name"] = f"{curve['name']} {note}"
+                curve["dash"] = "dash"
             curve["y"] = _json_values(curve["y"])
             if "x" in curve:
                 curve["x"] = _json_values(curve["x"])
@@ -390,9 +410,9 @@ class _FitResults:
         )
 
     def _update_fit_table(self) -> None:
-        """Send the fit tool's fitted values of the selected voxel to the browser.
+        """Send the spectral fit tool's fitted values of the selected voxel to the browser.
 
-        Empty without a fit of the fit tool. The values come from
+        Empty without a fit of the spectral fit tool. The values come from
         :func:`~hypermri.visualization.fit_tool.voxel_fit_table`.
         """
         if self._fit is None:
@@ -405,7 +425,7 @@ class _FitResults:
     def _update_mask_statistics(self) -> None:
         """Send mean and spread of the fitted values inside each mask.
 
-        The fit is the fit tool's, else ``scan.fit_results``; the values come
+        The fit is the spectral fit tool's, else ``scan.fit_results``; the values come
         from :func:`~hypermri.visualization.fit_tool.mask_fit_table` at the
         selected position of the dimensions the masks do not cover. Empty
         without masks or without a fit.
@@ -425,7 +445,7 @@ class _FitResults:
     def _value_fit(self) -> xr.Dataset | None:
         """Return the fit whose values the table, statistics and time panel show.
 
-        The fit of the fit tool, else ``scan.fit_results``; None without one.
+        The fit of the spectral fit tool, else ``scan.fit_results``; None without one.
         """
         if self._fit is not None and self._fit[1] is not None:
             return self._fit[1]
@@ -437,7 +457,7 @@ class _FitResults:
 
         The courses come from
         :func:`~hypermri.visualization.fit_tool.voxel_amplitude_course` for
-        the time panel's dimension. The fit is the fit tool's, else the
+        the time panel's dimension. The fit is the spectral fit tool's, else the
         first of the fit Datasets of the curve panel (:meth:`_fit_datasets`)
         that runs along that dimension with as many entries as the data.
         Empty without a time panel, without such a fit, or while fitted
@@ -499,7 +519,7 @@ class _FitResults:
         """Return the kinetics model curves of the selected voxel.
 
         The curves of :func:`~hypermri.visualization.kinetics_tool.kinetics_model_courses`
-        are fitted to the FID amplitudes of the fit tool's fit, so they are
+        are fitted to the FID amplitudes of the spectral fit tool's fit, so they are
         only shown next to those amplitudes along the repetitions, without
         the cumulative sum. Each curve carries ``index``, the position of
         its line in ``courses``, so the browser draws it in that line's

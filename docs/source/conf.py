@@ -7,6 +7,15 @@
 import os
 import sys
 
+# Read the Docs may give a build fewer CPUs than its host has cores. BLAS then
+# starts one thread per host core and the threads slow each other down, as on
+# Binder (binder/start). The notebook kernels and the fits of the example
+# views therefore use one thread per BLAS library. Set before NumPy loads.
+ON_READTHEDOCS = os.environ.get("READTHEDOCS") == "True"
+if ON_READTHEDOCS:
+    for _variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ.setdefault(_variable, "1")
+
 sys.path.insert(0, os.path.abspath("../../src"))  # for the source code
 sys.path.insert(0, os.path.abspath("external_docs"))  # for git submodule docs
 
@@ -158,8 +167,12 @@ EXAMPLE_VIEW_TAGS = {
 # Read the Docs stops a build after 15 minutes. There the build leaves out the
 # saved view that fits the four PHIP shots again, and the page omits it; every
 # other build writes it and sets the tag ``phip_fit_view``, which shows it.
-ON_READTHEDOCS = os.environ.get("READTHEDOCS") == "True"
 PHIP_FIT_VIEW = ("phip_stacked_fit", "phip_fit_view")
+
+# Builders of the website. Only they write the example views, the tutorial
+# notebooks and the card images; the epub builder also has the format "html"
+# but cannot show them, so ``app.builder.format`` is not a sufficient check.
+WEBSITE_BUILDERS = ("html", "dirhtml")
 
 templates_path = ["_templates"]
 exclude_patterns = [
@@ -284,7 +297,7 @@ def _show_example_views(app):
                 dataset,
                 dataset,
             )
-        elif app.builder.name in ("html", "dirhtml"):
+        elif app.builder.name in WEBSITE_BUILDERS:
             app.tags.add(tag)
             if dataset == PHIP_DATASET and not ON_READTHEDOCS:
                 app.tags.add(PHIP_FIT_VIEW[1])
@@ -309,7 +322,7 @@ def _write_tutorial_notebooks(app, exception):
     """
     from pathlib import Path
 
-    if exception is None and app.builder.format == "html":
+    if exception is None and app.builder.name in WEBSITE_BUILDERS:
         _load_script("build_docs_notebooks").build_notebooks(Path(app.outdir))
 
 
@@ -322,7 +335,7 @@ def _write_example_views(app, exception):
     """
     from pathlib import Path
 
-    if exception is not None:
+    if exception is not None or app.builder.name not in WEBSITE_BUILDERS:
         return
     view, view_tag = PHIP_FIT_VIEW
     for dataset, (tag, _cached) in EXAMPLE_VIEW_TAGS.items():
@@ -346,7 +359,7 @@ def _write_tutorial_thumbnails(app, exception):
 
     from sphinx.util import logging
 
-    if exception is not None or app.builder.format != "html":
+    if exception is not None or app.builder.name not in WEBSITE_BUILDERS:
         return
     logger = logging.getLogger(__name__)
     try:

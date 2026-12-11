@@ -1,6 +1,6 @@
 """State and steps of the "curve fit" tool of the browser viewer.
 
-The curve-fit tool fits a relaxation or diffusion model along the curve axis
+The quantitative fit tool fits a relaxation or diffusion model along the curve axis
 of the viewer, for every voxel at once:
 
 ======================  ==========  ===================  ==================
@@ -16,7 +16,10 @@ The fits themselves are :func:`~hypermri.analysis.quantitative.fit_adc`,
 :func:`~hypermri.analysis.quantitative.fit_t1`; the fitted curves come from
 the model equations of those fits. A test fit (:func:`run_curve_test_fit`)
 fits only the selected voxel, for example to choose the upper T2 bound
-before fitting all voxels. This module only chooses the model, checks the
+before fitting all voxels. Every fit of all voxels is kept as a
+:class:`CurveFitRun` in the fit history of the view
+(:class:`~hypermri.visualization.fit_history.FitHistory`);
+:func:`restore_curve_fit_run` brings back its settings. This module only chooses the model, checks the
 axis and prepares what the browser shows. It builds no widgets.
 """
 
@@ -45,6 +48,7 @@ from hypermri.analysis.quantitative import (
     fit_t2,
 )
 from hypermri.visualization.contracts import RenderPayload
+from hypermri.visualization.fit_history import kept_settings, restore_settings
 from hypermri.visualization.render_data import (
     FIT_RESIDUAL_OVERLAY,
     FIT_RESIDUAL_ZERO_OVERLAY,
@@ -54,16 +58,19 @@ from hypermri.visualization.render_data import (
 
 __all__ = [
     "CURVE_MODELS",
+    "CurveFitRun",
     "CurveFitState",
     "CurveModel",
     "check_curve_axis",
     "curve_fit_curves",
+    "curve_fit_run",
     "curve_fit_settings",
     "curve_fit_summary",
     "curve_fit_table",
     "curve_model",
     "curve_test_fit_summary",
     "model_signal",
+    "restore_curve_fit_run",
     "run_curve_fit",
     "run_curve_test_fit",
     "set_curve_fit_option",
@@ -88,7 +95,7 @@ _TABLE_COLUMNS = {
 
 @dataclass(frozen=True)
 class CurveModel:
-    """One model of the curve-fit tool.
+    """One model of the quantitative fit tool.
 
     Attributes
     ----------
@@ -134,7 +141,7 @@ CURVE_MODELS: dict[str, CurveModel] = {
 
 @dataclass
 class CurveFitState:
-    """Settings and last note of the curve-fit tool.
+    """Settings and last note of the quantitative fit tool.
 
     The object is changed in place by the functions of this module.
 
@@ -154,6 +161,95 @@ class CurveFitState:
     fit_baseline: bool = False
     maximum_t2_ms: float = _DEFAULT_MAXIMUM_T2_MS
     message: str = ""
+
+
+@dataclass(frozen=True)
+class CurveFitRun:
+    """One fit of all voxels by the quantitative fit tool, kept in the history of a view.
+
+    Every "Run fit" becomes one run, so that a later fit with other settings
+    or along another curve axis never replaces an earlier one:
+    :func:`restore_curve_fit_run` brings back its settings, and the view
+    shows its map again. Test fits of one voxel are not kept. The history
+    lives only as long as the view; nothing is written to the scan or to
+    disk.
+
+    Attributes
+    ----------
+    number : int
+        Position in the history, counted from 1.
+    model : CurveModel
+        Fitted model.
+    settings : CurveFitState
+        Copy of the tool settings the run used, with an empty ``message``.
+    result : xarray.Dataset
+        Fit result of :func:`run_curve_fit`. Kept, not copied; every fit
+        returns a new Dataset.
+    """
+
+    number: int
+    model: CurveModel
+    settings: CurveFitState
+    result: xr.Dataset
+
+    @property
+    def label(self) -> str:
+        """Short button text: number, model and the setting that bounds it."""
+        detail = ""
+        if self.model.key == "t2":
+            detail = f" · max {self.settings.maximum_t2_ms:g} ms"
+        elif self.model.key == "t1" and self.settings.fit_baseline:
+            detail = " · baseline"
+        return f"{self.number} {self.model.key.upper()}{detail}"
+
+    @property
+    def description(self) -> str:
+        """Longer text for a tooltip: number and summary of the fit."""
+        return f"Fit {self.number}: {curve_fit_summary(self.model, self.result)}"
+
+
+def curve_fit_run(
+    state: CurveFitState, number: int, model: CurveModel, result: xr.Dataset
+) -> CurveFitRun:
+    """Return a history entry of a curve fit with a copy of the tool settings.
+
+    Parameters
+    ----------
+    state : CurveFitState
+        Tool settings the fit used. Not modified; a copy without
+        ``message`` is kept, so later changes of the settings do not
+        change the entry.
+    number : int
+        Position of the run in the history, counted from 1.
+    model : CurveModel
+        Fitted model.
+    result : xarray.Dataset
+        Fit result of :func:`run_curve_fit`. Kept, not copied.
+
+    Returns
+    -------
+    CurveFitRun
+        The new history entry.
+    """
+    return CurveFitRun(number, model, kept_settings(state), result)
+
+
+def restore_curve_fit_run(state: CurveFitState, run: CurveFitRun) -> None:
+    """Give the tool the settings of an earlier curve-fit run.
+
+    Parameters
+    ----------
+    state : CurveFitState
+        Tool state; every field is replaced by the run's setting, and
+        ``message`` names the run.
+    run : CurveFitRun
+        History entry. Not modified.
+    """
+    restore_settings(
+        state,
+        run.settings,
+        f"Showing fit {run.number} ({run.model.label}); its settings are back.",
+    )
 
 
 def curve_model(data: xr.DataArray, curve_dim: str | None) -> CurveModel | None:
@@ -192,14 +288,18 @@ def check_curve_axis(data: xr.DataArray, model: CurveModel) -> np.ndarray:
     Returns
     -------
     numpy.ndarray
-        Float axis values in ``model.axis_unit``, in data order.
+        Float axis values in ``model.axis_unit``, in data order, with the
+        dimensions of the coordinate. A coordinate may depend on voxel
+        dimensions besides ``model.dim``, such as the slice-dependent
+        inversion times ``(slice_idx, inversion_idx)`` of a multi-slice FAIR
+        scan; the fit then uses the axis of each voxel's slice.
 
     Raises
     ------
     ValueError
-        If the coordinate of ``model.dim`` is missing, not one-dimensional,
-        has another ``unit`` attribute, has non-finite or negative values or
-        fewer than ``model.min_points`` distinct values.
+        If the coordinate of ``model.dim`` is missing, does not run along
+        ``model.dim``, has another ``unit`` attribute, has non-finite or negative values or fewer than
+        ``model.min_points`` distinct values in some curve.
     """
     dim = model.dim
     what = f"Curve fit {model.label}"
@@ -210,10 +310,10 @@ def check_curve_axis(data: xr.DataArray, model: CurveModel) -> np.ndarray:
         )
     coord = data.coords[dim]
     unit = coord.attrs.get("unit", coord.attrs.get("units"))
-    if coord.dims != (dim,):
+    if dim not in coord.dims:
         raise ValueError(
-            f"{what}: coordinate {dim!r} must be one-dimensional; it has dims "
-            f"{coord.dims}. Select one slice first."
+            f"{what}: coordinate {dim!r} must run along {dim!r}; it has dims "
+            f"{coord.dims}."
         )
     if unit != model.axis_unit:
         raise ValueError(
@@ -226,16 +326,20 @@ def check_curve_axis(data: xr.DataArray, model: CurveModel) -> np.ndarray:
         raise ValueError(
             f"{what}: the values of {dim!r} must be finite and not negative."
         )
-    if np.unique(values).size < model.min_points:
+    curves = np.moveaxis(values, coord.dims.index(dim), -1).reshape(
+        -1, coord.sizes[dim]
+    )
+    distinct = min(np.unique(curve).size for curve in curves)
+    if distinct < model.min_points:
         raise ValueError(
             f"{what}: {dim!r} needs at least {model.min_points} distinct values; "
-            f"it has {np.unique(values).size}."
+            f"it has {distinct}."
         )
     return values
 
 
 def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
-    """Change one setting of the curve-fit tool.
+    """Change one setting of the quantitative fit tool.
 
     Parameters
     ----------
@@ -565,7 +669,7 @@ def curve_fit_table(
 ) -> dict[str, Any]:
     """Return the fitted values of one voxel as a small table.
 
-    The browser shows this table in the curve-fit tool for the selected
+    The browser shows this table in the quantitative fit tool for the selected
     voxel, like the result table of the spectral fit tool.
 
     Parameters

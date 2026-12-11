@@ -27,6 +27,7 @@ from hypermri.visualization.spatial_overlay import (
     overlay_value_range,
     split_overlay_variable,
 )
+from hypermri.visualization.view_dimensions import dimension_label
 
 _import_optional("anywidget")
 _import_optional("cmap")
@@ -39,7 +40,7 @@ from hypermri.visualization.scan_view.layers import (  # noqa: E402
     _spectral_overlay_names,
 )
 from hypermri.visualization.scan_view.options import (  # noqa: E402
-    OVERLAY_RANGE_MODES,
+    RANGE_MODES,
     _check_limits,
 )
 from hypermri.visualization.scan_view.secondary_slices import (  # noqa: E402
@@ -83,9 +84,9 @@ class _Overlay:
             Metabolite of a layer with a ``metabolite`` dimension.
         visible : bool or None, optional
             Whether the overlay is drawn.
-        range_mode : {"Percentage", "Min/Max"} or None, optional
+        range_mode : {"Percentage", "Values"} or None, optional
             ``"Percentage"``: vmin and vmax are percentages (0-100) of the
-            layer's finite value range. ``"Min/Max"``: vmin and vmax are
+            layer's finite value range. ``"Values"``: vmin and vmax are
             colour limits in overlay units.
         vmin, vmax : float or None, optional
             Lower and upper colour limit in the unit of ``range_mode``.
@@ -145,12 +146,13 @@ class _Overlay:
         By default the overlay plane matches the shown map: the same plane in
         ``"rps"`` coordinates, the nearest one at the same scanner position in
         ``"xyz"`` coordinates. A chosen slice is kept in ``state.overlay``
-        (``slicing_dim`` and ``slice_indices``). In ``"xyz"`` coordinates the
-        map then moves to its slice nearest to the chosen overlay slice, as in
-        ``plot``; a warning is shown when the overlay slice lies outside the
-        map's slices. Moving the map afterwards makes the overlay follow it
-        again. In ``"rps"`` coordinates the choice stays until ``None`` is
-        set. The plane is recomputed once.
+        (``slicing_dim`` and ``slice_indices``). While the slices are coupled
+        (:meth:`set_couple_slices`, the default) the map then moves to its
+        slice nearest to the chosen overlay slice, as in ``plot``, the
+        anatomy follows the map, and moving the map afterwards makes the
+        overlay follow it again. In ``"xyz"`` coordinates a warning is shown
+        when the overlay slice lies outside the map's slices. Uncoupled, only
+        the overlay changes. The plane is recomputed once.
 
         Parameters
         ----------
@@ -311,16 +313,20 @@ class _Overlay:
         if not self._overlays:
             return {}
         slice_dim, slice_count = self._overlay_slice_axis()
+        layer = self._overlay_layer(require_visible=False)
         _, catalog = self._active_overlay_sources()
         return {
             "variables": _layer_labels(self._overlays, self._overlay_names()),
             "metabolites": self._overlay_metabolites(
                 self.state.overlay.active_variable
             ),
-            "range_modes": list(OVERLAY_RANGE_MODES),
+            "range_modes": list(RANGE_MODES),
             "value_range": list(self._full_overlay_range()),
             "cmaps": self._cmap_choices(self.state.overlay.cmap),
             "slice_dim": slice_dim,
+            "slice_label": dimension_label(
+                None if layer is None else layer.data, slice_dim
+            ),
             "slice_count": slice_count,
             "data_sources": (
                 [[label, key] for label, key in catalog.options()]
@@ -388,9 +394,9 @@ class _Overlay:
                 f"plot_scan draws overlays in mode 'normal' only; state.overlay.mode "
                 f"is {overlay.mode!r}. Use hypermri.plot for difference overlays."
             )
-        if overlay.range_mode not in OVERLAY_RANGE_MODES:
+        if overlay.range_mode not in RANGE_MODES:
             raise ValueError(
-                f"plot_scan overlay range_mode must be one of {OVERLAY_RANGE_MODES}; "
+                f"plot_scan overlay range_mode must be one of {RANGE_MODES}; "
                 f"got {overlay.range_mode!r}."
             )
         if overlay.active_variable not in self._overlay_names():
@@ -474,10 +480,10 @@ class _Overlay:
                 )
             overlay.cmap = cmap
         if range_mode is not None and range_mode != overlay.range_mode:
-            if range_mode not in OVERLAY_RANGE_MODES:
+            if range_mode not in RANGE_MODES:
                 raise ValueError(
                     f"ScanView overlay range_mode must be one of "
-                    f"{OVERLAY_RANGE_MODES}; got {range_mode!r}."
+                    f"{RANGE_MODES}; got {range_mode!r}."
                 )
             overlay.range_mode = range_mode
             layer_changed = True

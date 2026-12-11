@@ -8,7 +8,9 @@ from typing import Any
 import xarray as xr
 
 from hypermri._optional import _import_optional
+from hypermri.reconstruction.layout import echoes_to_acquisition
 from hypermri.utils.coordinates.excited_volume import excited_volume
+from hypermri.visualization.data_sources import plotted_scan_data
 from hypermri.visualization.metabolite_split import (
     resolve_metabolite_split,
     split_interleaved_metabolites,
@@ -70,6 +72,7 @@ def plot_scan(
     coordinate_mode: str | None = None,
     curve_dim: str | None = None,
     split_metabolites: bool | None = None,
+    echoes_as_spectrum: bool = False,
     scan: Any | None = None,
     state: PlotState | None = None,
     settings_context: str | None = None,
@@ -101,7 +104,10 @@ def plot_scan(
         Samples with at least two of ``read_idx``, ``phase_idx`` and
         ``slice_idx``, with dimension ``acquisition_idx`` (FID or spectrum)
         for spectroscopy or without it for images, or a scan whose
-        ``primary_data`` supplies them. Spectra with fewer spatial
+        ``primary_data`` supplies them. If the raw reconstruction of the
+        scan fails, its ``scanner_data`` is shown with a warning that names
+        the failure; the failure is raised when there is no scanner
+        reconstruction. The same holds for a scan given as ``anatomy``. Spectra with fewer spatial
         dimensions (single voxel) get dimensions of size one. A Dataset
         such as ``scan.fit_results`` is shown as maps: every variable with
         two spatial dimensions and without ``acquisition_idx`` (fitted
@@ -180,6 +186,15 @@ def plot_scan(
         automatically and nothing else; True splits any data with at least
         two repetitions; False never splits. The scan's data are not
         modified, and masks keep the scan's spatial grid.
+    echoes_as_spectrum : bool, optional
+        Show multi-echo data (an ``echo_idx`` labelled with echo times in
+        seconds, as in MGE scans) as spectra: the echo train of each voxel
+        becomes an FID along ``acquisition_idx``, see
+        :func:`~hypermri.reconstruction.layout.echoes_to_acquisition`.
+        Default False shows the echoes as the curve, as needed by the T2
+        and IDEAL tools. Data with such echoes always offer an "echoes as
+        spectrum" switch; :meth:`ScanView.set_echoes_as_spectrum` changes
+        it. The scan's data are not modified.
     scan : object or None, optional
         Acquisition context (frequency axis, geometry) for an explicit
         DataArray. None uses the array itself. Do not combine with a scan
@@ -283,7 +298,7 @@ def plot_scan(
                 "supply the scan once."
             )
         source = data
-        data = getattr(source, "primary_data", None)
+        data = plotted_scan_data(source, "plot_scan")
         if data is None:
             raise ValueError(
                 "plot_scan requires a DataArray or a scan with primary_data."
@@ -296,8 +311,22 @@ def plot_scan(
             "plot_scan split_metabolites=True needs at least two entries along "
             f"repetition_idx; the data have dimensions {dict(data.sizes)}."
         )
+    if echoes_as_spectrum and split_available:
+        raise ValueError(
+            "plot_scan echoes_as_spectrum=True cannot be combined with a "
+            "metabolite split; pass split_metabolites=False."
+        )
+    echo_spectrum = None if split_available else _echo_spectrum_pair(data)
+    if echoes_as_spectrum and echo_spectrum is None:
+        raise ValueError(
+            "plot_scan echoes_as_spectrum=True needs an echo_idx with at "
+            "least two echo times in seconds and no acquisition_idx with "
+            f"several entries; the data have dimensions {dict(data.sizes)}."
+        )
     metabolite_split = None
-    if split_available:
+    if echo_spectrum is not None:
+        data = echo_spectrum[1 if echoes_as_spectrum else 0]
+    elif split_available:
         acquired = _with_single_voxel_plane(data)
         metabolite_split = (
             acquired,
@@ -367,8 +396,8 @@ def plot_scan(
     if not state_given and not getattr(state, "_loaded_from_persistence", False):
         # The map and the anatomy under it start at 0-80 % of their own
         # values, so that weaker signal is visible next to the strongest
-        # voxel, also for spectroscopic data whose sequence default (Min/Max
-        # over the plane) suits plot.
+        # voxel, also for spectroscopic data whose sequence default is the
+        # range mode "Values" over the plane.
         for layer in (state.spatial, state.anatomy):
             layer.range_mode = "Percentage"
             layer.vmin, layer.vmax = 0.0, 80.0
@@ -399,6 +428,7 @@ def plot_scan(
         outline=outline,
         variables=variables,
         metabolite_split=metabolite_split,
+        echo_spectrum=echo_spectrum,
         image_only=image_only,
     )
     if (
@@ -410,6 +440,27 @@ def plot_scan(
     view.name = name
     view.show_timings = show_timings
     return view
+
+
+def _echo_spectrum_pair(
+    data: xr.DataArray,
+) -> tuple[xr.DataArray, xr.DataArray] | None:
+    """Return multi-echo data with the echoes as curve and as spectrum, or None.
+
+    The second array holds the echoes on ``acquisition_idx``
+    (:func:`~hypermri.reconstruction.layout.echoes_to_acquisition`). None
+    when the data have fewer than two echoes or the echoes cannot be read
+    as an FID (no echo times in seconds, or an ``acquisition_idx`` with
+    several entries). Single-voxel echo data get a plane of one voxel, as
+    in :func:`plot_scan`. The samples are not copied or modified.
+    """
+    if data.sizes.get("echo_idx", 0) < 2:
+        return None
+    try:
+        spectrum = echoes_to_acquisition(data)
+    except ValueError:
+        return None
+    return data, _with_single_voxel_plane(spectrum)
 
 
 def _checked_slice_indices(

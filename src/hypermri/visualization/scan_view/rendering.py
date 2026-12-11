@@ -7,6 +7,7 @@ class is only meant as a base of ``ScanView``.
 
 from __future__ import annotations
 
+import copy
 import time
 from typing import Any
 
@@ -14,6 +15,7 @@ import numpy as np
 import xarray as xr
 
 from hypermri._optional import _import_optional
+from hypermri.analysis.repetitions import averaged_range
 from hypermri.utils.mri.fourier import fid_is_recoverable
 from hypermri.visualization.geometry import (
     display_voxel_centres,
@@ -22,7 +24,9 @@ from hypermri.visualization.geometry import (
 from hypermri.visualization.mask_editing import (
     mask_dims,
 )
+from hypermri.visualization.render_data import repetition_spread
 from hypermri.visualization.view_dimensions import (
+    dimension_label,
     view_plane_choices,
 )
 
@@ -47,9 +51,10 @@ from hypermri.visualization.scan_view.layers import (  # noqa: E402
 )
 from hypermri.visualization.scan_view.options import (  # noqa: E402
     CHANNEL_COMBINE_METHODS,
-    MAP_RANGE_MODES,
     MAP_SMOOTHING_OPTIONS,
+    RANGE_MODES,
     REPETITION_MODES,
+    REPETITION_SPREADS,
     SPEC_PART_OPTIONS,
     SPEC_UNIT_OPTIONS,
     SPECTRAL_DIM,
@@ -69,6 +74,7 @@ class _Rendering:
             "overlay": self._overlay_controls(),
             "rotation": int(self.state.spatial.rotation),
             "processing": self._processing_settings(),
+            "couple_slices": bool(self.state.spatial.couple_slices),
         }
         if len(self._view_plane_choices()) > 1:
             controls["view_plane"] = self._view_plane()
@@ -79,6 +85,9 @@ class _Rendering:
             controls["other_metabolite"] = bool(
                 self.state.spectral.show_secondary_metabolite_curve
             )
+        if self._echo_spectrum is not None:
+            # Spectra aligned by the spectral fit tool are still the echo spectrum.
+            controls["echoes_as_spectrum"] = self._data is not self._echo_spectrum[0]
         if self._outline is not None:
             controls["anatomy_slice"] = self._outline_slice()
         anatomy = self._anatomy_controls()
@@ -173,7 +182,7 @@ class _Rendering:
     def _render(self, *, reset_map_range: bool = False) -> None:
         """Prepare a new curve block and send it with its view description.
 
-        With ``reset_map_range`` and an absolute map range mode, the map
+        With ``reset_map_range`` and the map range mode ``"Values"``, the map
         colour limits become the finite value range of the new plane.
         """
         t0 = time.perf_counter()
@@ -247,6 +256,7 @@ class _Rendering:
         else:
             self._time_dim = time_dim
             self._time_curves = np.asarray(payload.curve_time_block, dtype=np.float32)
+        spread, spread_view = self._repetition_spread(block.shape)
         if reset_map_range and self.state.spatial.range_mode != "Percentage":
             self.state.spatial.vmin, self.state.spatial.vmax = self._plane_range
         n_rows, n_columns, _ = block.shape
@@ -274,12 +284,17 @@ class _Rendering:
             anatomy, anatomy_view, outline_view = _outline_layer(
                 self._outline.render(), self._outline.volume.kind
             )
+            outline_view["slice_label"] = dimension_label(
+                self._outline.data, outline_view["slice_dim"]
+            )
         self._overlay_plane = dict(
             payload.metadata.get("overlay_plane_selection") or {}
         )
         overlay, overlay_view = _overlay_layer_view(payload, overlay_layer)
         if overlay_view and self._overlay_plane:
             overlay_view["slice_index"] = next(iter(self._overlay_plane.values()))
+        if not self.state.spatial.couple_slices:
+            self._hold_layer_slices()
         compute_ms = (time.perf_counter() - t0) * 1e3
 
         row_dim, column_dim = self._spatial_dims
@@ -311,7 +326,7 @@ class _Rendering:
             "value_label": payload.labels.get("spectral_y", "Intensity"),
             "colorscale": Colormap(payload.spatial_cmap).to_plotly(),
             "plane_range": list(self._plane_range),
-            "range_modes": list(MAP_RANGE_MODES),
+            "range_modes": list(RANGE_MODES),
             "can_save_settings": self._scan is not None,
             "title": payload.title,
             "scalebar": _scalebar_view(payload.spatial_scalebar),
@@ -326,11 +341,18 @@ class _Rendering:
                 dim: int(self._data.sizes[dim]) for dim in self._other_dims()
             },
             "other_values": self._other_value_names(),
+            "dim_labels": {
+                dim: dimension_label(self._data, dim)
+                for dim in [*self._other_dims(), self._curve_dim]
+                if dim is not None
+            },
             "variable_options": list(self._variables),
             "spec_part_options": list(SPEC_PART_OPTIONS),
             "spec_unit_options": list(SPEC_UNIT_OPTIONS),
             "combine_methods": list(CHANNEL_COMBINE_METHODS),
             "repetition_modes": list(REPETITION_MODES),
+            "repetition_spreads": self._repetition_spread_choices(),
+            "spread": spread_view,
             "time": self._time_view(time_choices),
             "compute_ms": round(compute_ms, 1),
             "block_megabytes": round(block.nbytes / 1e6, 2),
@@ -345,6 +367,7 @@ class _Rendering:
         selection = self._selection_from_state(n_curve=block.shape[2])
         with self.hold_sync():
             self._block = block.tobytes()
+            self._spread_block = b"" if spread is None else spread.tobytes()
             self._map_plane = (
                 b""
                 if map_plane is None
@@ -382,6 +405,107 @@ class _Rendering:
         for viewer in self._slice_viewers:
             viewer._slice_lines = viewer._current_slice_lines()
         self._show_frame_in_partners()
+
+    def _averaged_repetitions(self) -> tuple[int, int] | None:
+        """Return the first and last averaged repetition of the view, or None.
+
+        None unless the shown data have repetitions and the display averages
+        them (not a cumulative sum). The range of the state is clamped to
+        the repetitions as in the averaged display.
+        """
+        spectral = self.state.spectral
+        if (
+            not spectral.average_repetitions
+            or spectral.cum_sum_repetitions
+            or "repetition_idx" not in self._data.dims
+        ):
+            return None
+        last = self._data.sizes["repetition_idx"] - 1
+        first = min(max(int(spectral.rep_avg_start), 0), last)
+        end = (
+            last
+            if spectral.rep_avg_end is None
+            else min(int(spectral.rep_avg_end), last)
+        )
+        return first, max(first, end)
+
+    def _other_average_note(self, fit: Any) -> str | None:
+        """Return the legend note of a fit of other averaged repetitions, or None.
+
+        A fit of averaged repetitions (see
+        :func:`~hypermri.analysis.repetitions.averaged_range`) is drawn
+        dashed with this note, such as ``"(mean rep. 2–10)"``, and without a
+        residual while the view does not show the mean of the same
+        repetitions: the shown curve is then not the curve that was fitted.
+        """
+        averaged = averaged_range(fit)
+        if averaged is None or averaged == self._averaged_repetitions():
+            return None
+        return f"(mean rep. {averaged[0]}–{averaged[1]})"
+
+    def _repetition_spread_choices(self) -> list[str]:
+        """Return the spread choices for the shown curve, or none.
+
+        A spread needs averaged repetitions (not a cumulative sum) and a
+        curve that does not run along ``repetition_idx``; spectra and FIDs
+        have too many points per curve for single points.
+        """
+        spectral = self.state.spectral
+        if (
+            not spectral.average_repetitions
+            or spectral.cum_sum_repetitions
+            or self._curve_dim in (None, "repetition_idx")
+            or self._data.sizes.get("repetition_idx", 1) < 2
+        ):
+            return []
+        if self._curve_dim == SPECTRAL_DIM:
+            return [mode for mode in REPETITION_SPREADS if mode != "std + points"]
+        return list(REPETITION_SPREADS)
+
+    def _repetition_spread(
+        self, shape: tuple[int, ...]
+    ) -> tuple[np.ndarray | None, dict[str, Any]]:
+        """Return the spread of the averaged repetitions and its description.
+
+        The curves of every repetition come from the same render payload as
+        the shown curves, with the repetitions not averaged and kept as time
+        dimension, so complex part, unit and processing match the shown
+        mean curve. The block of :func:`~hypermri.visualization.render_data.repetition_spread`
+        has the rows, columns and curve points of the shown block (``shape``).
+        None and an empty description when no spread is drawn.
+        """
+        spectral = self.state.spectral
+        mode = spectral.repetition_spread
+        choices = self._repetition_spread_choices()
+        if mode == "none" or not choices:
+            return None, {}
+        first, end = self._averaged_repetitions()
+        if end - first < 1:
+            return None, {}
+        # get_render_payload does not mutate the state; shallow copies of
+        # the two changed parts leave the shown state alone.
+        individual = copy.copy(self.state)
+        individual.spectral = copy.copy(spectral)
+        individual.spectral.average_repetitions = False
+        individual.spatial = copy.copy(self.state.spatial)
+        individual.spatial.min_to_nan = False
+        payload = self._model.get_render_payload(
+            self._shown_data(),
+            individual,
+            include_curve_block=True,
+            time_dim="repetition_idx",
+        )
+        curves = payload.curve_time_block
+        if curves is None or tuple(np.shape(curves)[:3]) != tuple(shape):
+            return None, {}
+        points = mode == "std + points" and mode in choices
+        spread = repetition_spread(curves, first, end, points=points)
+        return spread, {
+            "mode": mode if points else "std",
+            "first": first,
+            "last": int(end),
+            "width": int(spread.shape[3]),
+        }
 
     def _plane_context(self, payload: Any, shape: tuple[int, int]) -> dict[str, Any]:
         """Describe the shown plane for drawing, or why masks are unavailable.

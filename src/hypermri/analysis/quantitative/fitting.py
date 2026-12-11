@@ -99,7 +99,8 @@ def _fit_prepared_quantitative_maps(data, model_id, fit_params):
     executor = VoxelwiseExecutor()
     module = _QUANTITATIVE_MODELS[model_id][0]
     if model_id == "ideal":
-        fitted = ideal.fit_ideal_dataset(data, params)[0]
+        fitted, _, model_equation, _ = ideal.fit_ideal_dataset(data, params)
+        fitted.attrs["model_equation"] = model_equation
     elif model_id == "b1" and params.get("use_region_growing", False):
         fitted = b1.fit_b1_region_growing_dataset(data, params, executor)
     else:
@@ -119,7 +120,7 @@ def _fit_prepared_quantitative_maps(data, model_id, fit_params):
                 }[model_id],
             ),
             model_name=module.RESULT_MODEL_NAME,
-            model_equation=t2.MODEL_EQUATION if model_id == "t2" else None,
+            model_equation=module.MODEL_EQUATION,
         )
     if model_id == "t2":
         t2._attach_metadata(fitted, data, params)

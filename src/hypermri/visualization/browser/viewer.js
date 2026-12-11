@@ -21,13 +21,14 @@ const CONTROL_GROUP_BUILDERS = {
   overlay: overlayControls,
   tool: toolControls,
   masks: maskControls,
-  fit: fitControls,
-  curve_fit: curveFitControls,
+  spectral_fit: fitControls,
+  quantitative_fit: curveFitControls,
   ideal: idealControls,
   kinetics: kineticsControls,
   signal_decay: signalDecayControls,
   time_course: timeCourseControls,
   parameters: parameterControls,
+  panels: panelControls,
 };
 
 // Panel name (as in layout.py) -> CSS class of its plot area.
@@ -44,8 +45,8 @@ const PYTHON_GROUPS = [
   "overlay",
   "tool",
   "masks",
-  "fit",
-  "curve_fit",
+  "spectral_fit",
+  "quantitative_fit",
   "ideal",
   "kinetics",
   "signal_decay",
@@ -122,12 +123,17 @@ function needsPython(v, input) {
   return input;
 }
 
+// Section titles while the curve is a spectrum; otherwise the layout title.
+const SPECTRUM_SECTION_TITLES = { Curve: "Spectrum" };
+
 // A plot options section whose groups offer nothing for the shown data (no
 // anatomy, no overlay, no time course) is hidden, and so is the button when
-// no section is left.
+// no section is left. The curve section is named after what the curve shows.
 function hideEmptySections(v) {
   for (const section of v.sections) {
     section.node.hidden = section.names.every((name) => !v.groups[name]?.childElementCount);
+    const spectrum = v.view?.curve_is_spectrum && SPECTRUM_SECTION_TITLES[section.title];
+    section.heading.textContent = spectrum || section.title;
   }
   if (v.optionsToggle) {
     v.optionsToggle.hidden = v.sections.every((section) => section.node.hidden);
@@ -140,7 +146,7 @@ function hideEmptySections(v) {
 // survives a new block), the parameters, which never change, and the group
 // whose slider is being dragged (sendWhileDragged).
 function buildControls(v) {
-  const kept = ["masks", "fit", "curve_fit", "ideal", "kinetics", "signal_decay", "parameters"];
+  const kept = ["masks", "spectral_fit", "quantitative_fit", "ideal", "kinetics", "signal_decay", "parameters"];
   if (v.draggedGroup) kept.push(v.draggedGroup);
   buildGroups(v, Object.keys(v.groups).filter((name) => !kept.includes(name)));
 }
@@ -393,9 +399,10 @@ function buildPage(v, layout) {
     const body = element("div", "hm-csi-fit-settings-items hm-csi-grid-items");
     placeGroups(v, body, names);
     cell.append(body);
-    node.append(element("th", "", title), cell);
+    const heading = element("th", "", title);
+    node.append(heading, cell);
     options.append(node);
-    v.sections.push({ node, names });
+    v.sections.push({ node, names, title, heading });
   }
   v.optionsToggle = toggle;
   // The name sits last in the header, right above the plots it names.
@@ -451,7 +458,6 @@ function render({ model, el }) {
     showAnatomy: true,
     anatomyOpacitySlider: null,
     overlayOpacitySlider: null,
-    percentReference: "map",
     mapRangeInputs: null,
     requestSentAt: null,
     waitingUpdate: null,
@@ -507,6 +513,7 @@ function render({ model, el }) {
     "change:name": showName,
     "change:plot_height": showPlotHeight,
     "change:show_timings": updateStatus,
+    "change:hidden_panels": onHiddenPanels,
     "change:_time_course": onTimeCourse,
     "change:_time_block": onTimeCourse,
     "change:_fit_time_course": onFitTimeCourse,
@@ -530,7 +537,7 @@ function render({ model, el }) {
   el.addEventListener("keydown", keyHandler);
   cleanups.push(() => el.removeEventListener("keydown", keyHandler));
   buildControls(v);
-  buildGroups(v, ["masks", "fit", "curve_fit", "ideal", "kinetics", "signal_decay", "parameters"]);
+  buildGroups(v, ["masks", "spectral_fit", "quantitative_fit", "ideal", "kinetics", "signal_decay", "parameters"]);
   showChosenTool(v);
 
   loadPlotly(model, (note) => {

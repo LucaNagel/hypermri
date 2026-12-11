@@ -25,7 +25,7 @@ Use the same entry for scans or explicit labelled arrays::
 ``scan.plot`` takes the same settings as keywords, for example
 ``scan.plot(plot_height=480, slice_indices={"slice_idx": 2})``.
 ``scan.create_mask()`` and ``scan.interactive_fit()`` open the viewer with the
-mask or fit tool selected. Options of the earlier Python-side plotter, such as
+mask or spectral fit tool selected. Options of the earlier Python-side plotter, such as
 ``return_controller`` or ``quick_fit``, raise a ValueError that names their
 replacement.
 
@@ -133,12 +133,11 @@ averaged, channels combined), the map shows the processed image and the curve
 keeps every entry, as in ``plot``; with averaged repetitions a red band marks
 the averaged range on the curve.
 
-The colour range of the map has the range modes of
-:func:`hypermri.visualization.plot`: "Percentage" (0-100 % of the finite range
-of the shown map; the browser menu also offers percentages of the whole
-plane), "Min/Max" (shown as "full range of the data": limits in signal units
-that return to the full plane range when the complex part or line broadening
-changes) and "Absolute" (shown as "fixed values": limits that are kept). One
+The colour range of the map, the overlay and the anatomy has two range modes:
+"Percentage" (shown as "%": 0-100 % of the finite range of the shown map) and
+"Values" (shown as "values": limits in signal units that stay until they are
+set again or other data are shown, also when the complex part, line
+broadening or processing change). One
 slider "range" with two handles sets the minimum and the maximum. A new view
 without a given or saved state starts at 0-80 % of the shown map and of the
 anatomy under it (maximum at 80 %, so that weaker signal stays visible) and at the voxel of the shown plane
@@ -175,7 +174,7 @@ at the top and right, the mean magnitude of the supplied samples over the
 whole mask (for FID data the mean FID), the same curve for every view. The fitted mean costs one fit evaluation per covered voxel, about
 2 s for 170 voxels of 350 points.
 
-Once fit results exist (from the fit tool or ``scan.fit_results``), "fit
+Once fit results exist (from the spectral fit tool or ``scan.fit_results``), "fit
 statistics" (on by default) shows below the mask toolbar, for every mask and
 fitted line, the mean ± standard deviation of amplitude, frequency (Hz and
 ppm), T2* in ms and, for a Voigt fit, the Gaussian FWHM over all voxels of the
@@ -224,6 +223,21 @@ with size one and are shown without an image panel: the spectrum and, with
 several repetitions, its time course, or with
 ``curve_dim="repetition_idx"`` the value over the repetitions.
 
+Every curve gets a time course, not only a spectrum: for a multi-echo
+image with repetitions, the time panel shows the signal over the
+repetitions at the selected voxel and echo (double-click a point of the
+curve to pick the echo). Spatial dimensions such as the slices of a 3D
+image are not offered as time course for such curves. Multi-echo data with
+at least two echo times in seconds, as from MGE scans, also get an "echoes
+as spectrum" checkbox: it shows the echo train of each voxel as an FID and
+its spectrum (see
+:func:`~hypermri.reconstruction.layout.echoes_to_acquisition`), and
+switches back to the signal over the echo times that the T2 and IDEAL
+tools use. ``plot_scan(scan, echoes_as_spectrum=True)`` starts with the
+spectrum and ``view.set_echoes_as_spectrum(False)`` switches in Python.
+The tool menu of such data also lists the spectral fit tool: choosing it
+switches to the spectrum, and switching back to the echo times closes it.
+
 With ``anatomy=``, a single-voxel scan shows the anatomy slice nearest the
 centre of the excited volume with the volume's outline in red: the box of a
 PRESS or STEAM voxel or the band of a slice spectroscopy slab. The
@@ -257,6 +271,22 @@ the metabolite name next to its index. Real-valued maps start with the
 complex part "Real", so that negative values such as frequency offsets keep
 their sign.
 
+The x axis of the curve panel is labelled with the ``long_name`` attribute
+of the curve coordinate and its unit, for example "Echo time [s]" for the
+echoes of a reconstruction. Without ``long_name`` the dimension name is
+shown. To choose another label, set the attribute before plotting:
+
+.. code-block:: python
+
+   data = scan.scanner_data.copy()
+   data["echo_idx"].attrs["long_name"] = "Echoes"
+   plot_scan(data, scan=scan)  # curve axis "Echoes [s]"
+
+The sliders are named the same way: a slider shows the ``long_name`` of its
+dimension, for example "Repetition" for ``repetition_idx``, and "Read",
+"Phase" or "Slice" for the spatial dimensions without one. Hovering the
+name shows the dimension name itself.
+
 Arrow keys move the selected voxel in the direction seen on screen, whatever
 the rotation or coordinate direction; ``,`` and ``.`` move the spectral
 position.
@@ -270,13 +300,19 @@ above the plots sets ``state.anatomy.opacity``; the box "show" of the
 value range (``state.anatomy.vmin`` and ``vmax``;
 ``view.set_anatomy_range(2, 98)``). Next to it, an
 anatomy slice slider appears when the anatomy has several slices in the shown
-orientation and works like the overlay slice slider below: "follow map" (the
-default) draws the anatomy slice nearest to the map, and a chosen
-slice is kept in ``state.anatomy`` (``view.set_anatomy_slice(5)``; None
-follows the map again). In scanner coordinates a map with several slices moves
-to its slice nearest to the chosen anatomy slice; a map with a single slice,
-such as a 2D CSI, stays, and a warning appears when the anatomy slice lies
-outside the map's slice thickness.
+orientation and works like the overlay slice slider below; a chosen slice is
+kept in ``state.anatomy`` (``view.set_anatomy_slice(5)``; None follows the map
+again). The box "couple slices" beside it (on by default,
+``state.spatial.couple_slices``, ``view.set_couple_slices(False)``) moves the
+map, anatomy and overlay slices together: moving the map draws the anatomy
+and overlay slices nearest to it, and choosing an anatomy or overlay slice
+moves a map with several slices to its nearest slice (a map with a single
+slice, such as a 2D CSI, stays) while the other layer follows the map.
+"Nearest" means the nearest scanner position in ``"xyz"``, where a warning
+appears when the chosen slice lies outside the map's slice thickness, and
+the nearest slice coordinate (or the same index) in ``"rps"``. Unticked, the
+anatomy and overlay keep the slice they show while the map moves, and each
+slider moves only its own layer.
 
 With ``overlay=`` a parameter map, for example fit results, is drawn
 semi-transparently above the map with its own colour bar, cut to the shown
@@ -294,13 +330,10 @@ under the mouse) to the label of the map; both only redraw and are also set
 with ``view.set_display(overlay_smoothing="best", show_overlay_tooltips=True)``.
 A field map scan, whose data keep one acquisition point, is drawn with its
 signs. The overlay slice slider appears when the
-overlay has several slices in the shown orientation. "follow map" (the
-default) draws the overlay plane matching the map. A chosen slice is kept in
-``state.overlay``; in scanner coordinates (``"xyz"``) the map moves to its
-nearest slice and a warning appears when the overlay slice lies outside the
-map's slices, and moving the map lets the overlay follow it again, as in
-:func:`hypermri.visualization.plot`. In ``"rps"`` the chosen slice stays until
-"follow map" is selected. An overlay given as a scan offers a "source"
+overlay has several slices in the shown orientation; by default it draws the
+overlay plane matching the map. A chosen slice is kept in ``state.overlay``
+and, with "couple slices", moves the map as described for the anatomy above,
+as in :func:`hypermri.visualization.plot`. An overlay given as a scan offers a "source"
 menu (hypermri, scanner or DICOM reconstruction; DICOM pixels are read on first
 use); a new source starts from its full range and follows the map. Fit results of the shown scan inherit its
 scanner coordinates when they keep its index grid. Overlay difference modes
@@ -314,15 +347,16 @@ which the browser changes without Python. Fits are not supported yet; use
    # plot_scan(scan, curve_dim="repetition_idx") shows a time course instead
    view                      # display in a notebook cell
    view.state.spatial.slice_indices   # follows the browser selection
-   view.set_map_range("Absolute", vmin=0.0, vmax=5e4)
+   view.set_map_range("Values", vmin=0.0, vmax=5e4)
    view.save_settings()      # the next plot_scan(scan) starts from this view
 
    view = plot_scan(scan, overlay=fit_results, anatomy=t2w_scan)
-   view.set_overlay(metabolite="lactate", range_mode="Min/Max", vmin=0.0, vmax=2e4)
+   view.set_overlay(metabolite="lactate", range_mode="Values", vmin=0.0, vmax=2e4)
    view.set_overlay(cmap="viridis")
    view.set_overlay_opacity(0.5)
    view.set_overlay_slice(2)     # None: follow the map again
    view.set_anatomy_slice(5)     # None: follow the map again
+   view.set_couple_slices(False) # each slider moves only its own layer
 
    view = plot_scan(scan, overlay=other_scan)
    view.set_overlay_source("dicom")   # "data", "scanner_data" or "dicom"
@@ -421,18 +455,39 @@ The "spectrum" controls also hold the signal processing of ``plot``, each
 shown only where it applies: the switch "FID | Spec" shows the acquired time
 signal instead of the spectrum, a switch "ppm | Hz" chooses the unit, "points" sets the number of spectral points (more points than
 acquired fill the FID with zeros), "denoise" keeps that many principal
-components, "repetitions" shows the mean ("average") or the running sum
-("cumulative sum") over the given repetition range, and "combine channels"
-combines the receive channels with the chosen method (rss, sum, mean or
-adaptive). Averaged repetitions and combined channels lose their slider. The
-settings are stored in ``state.spectral``; the acquired data are not
-changed. ``view.set_processing(...)`` sets them from Python.
+components, "repetitions" shows each repetition ("individual"), the mean
+("average") or the running sum ("cumulative sum") over the given repetition
+range, and "combine channels" combines the receive channels with the chosen
+method (rss, sum, mean or adaptive). Averaged repetitions and combined
+channels lose their slider. While repetitions are averaged and the curve does
+not run along them, "spread" draws their scatter around the mean curve:
+"std" the mean of the shown values over the range as dotted line and a band
+of plus and minus one sample standard deviation around it, "std + points"
+the band and every repetition as points (for spectra and FIDs only the
+band). Mean and spread belong to the chosen part: with "Magnitude" they are
+those of the magnitude of every repetition. The mean curve itself is the
+chosen part of the complex mean, so for the magnitude it can lie below the
+dotted mean of the magnitudes when the phase changes between repetitions. The settings are stored in ``state.spectral``; the acquired data
+are not changed. ``view.set_processing(...)`` sets them from Python.
 
 .. code-block:: python
 
    view = plot_scan(scan)
    view.set_processing(repetitions="average", repetition_range=(2, 10))
+   view.set_processing(repetition_spread="std")
    view.set_processing(npoints=2048, combine_channels=True, combine_method="rss")
+
+The spectral fit tools fit what is shown. While repetitions are averaged, the spectral fit tool
+and the quantitative fit tool fit the mean over the repetition range
+(:func:`~hypermri.analysis.repetitions.average_repetitions`); the fit results
+then have no repetition dimension and record the range in
+``attrs["averaged_repetitions"]``, and ``scan.data_review`` holds the fitted
+mean. With single repetitions shown again, the maps stay and the curve panel
+draws the fit of the mean dashed, labelled with the range (for example
+"Fit (mean rep. 2–10)"), without a residual. Start values of a fit come
+only from an earlier fit with the same averaging. A fit of averaged
+repetitions cannot align the spectra, and the kinetics tool is not offered
+while repetitions are averaged.
 
 The "y-axis range" control chooses the y range of the curve: "fit to
 curves" fits the shown curve, "whole plane" fits all voxels of the shown plane, and "map
@@ -528,6 +583,19 @@ the masks over the map; they are kept and still count for the ROI mean.
 
 ``view.unlink()`` removes a view from all slice, pointer and mask links.
 
+The "show" checkboxes below the plots hide or show the image, curve and
+time panels one by one; the panels left take the free width. Only panels
+the shown data offer get a checkbox, and none appear with fewer than two.
+In Python the same list is ``view.hidden_panels``:
+
+.. code-block:: python
+
+   view = scan.plot()
+   view.hidden_panels = ["time"]  # only image and spectrum
+   view.hidden_panels = []  # every panel again
+
+Hiding a panel changes only what is drawn, not the data or the selection.
+
 The status line below the plots shows the hints for the mouse and keys. How
 long the browser took to redraw and how long Python took for the last data
 block appear only with ``plot_scan(..., show_timings=True)``,
@@ -604,7 +672,9 @@ places: ``TOP_BAR`` (always visible above the plots), ``OPTION_SECTIONS``
 (titled sections under the collapsible "Plot options" button, closed by
 default) and ``BELOW_PLOTS`` (under the plots). Moving a name between these
 tuples moves its inputs; ``browser_layout`` checks that every group is
-placed once and leaves out sections without visible inputs. The browser
+placed once and leaves out sections without visible inputs. The section of
+the curve settings is titled "Spectrum" while the curve is a spectrum and
+"Curve" otherwise, for example for a time course. The browser
 code is a set of small JavaScript files in ``visualization/browser/``, one
 per panel or control group, which Python joins into one script when the
 view is created. A new control group needs a builder function in its own
@@ -634,7 +704,7 @@ places. The mask drawing menu is labelled "draw". The mask and fit tools
 also offer a "Tutorial" box; ticked, it lists the steps of the tool above
 its inputs.
 
-The "fit" tool is offered for spectra (not for fit results or images). It
+The "spectral_fit" tool is offered for spectra (not for fit results or images). It
 holds a table of spectral lines. The row "Find lines" offers two ways to
 fill it: "Add at cursor" adds a line at the spectral position chosen in the
 spectrum, and "Use lines of earlier fit" is described below. Automatic line
@@ -645,7 +715,7 @@ for new lines". Each row of the table sets the start frequency and its full sear
 in Hz, the T2* start value and bounds in ms, whether frequency or T2* stay
 fixed and whether the line is fitted at all. "Run fit" fits every voxel of
 the data with ``fit_spectrum`` (Lorentz or Voigt lineshape; "workers" is
-``n_jobs``) and shows the result as overlay ``fit``, with its fitted
+``n_jobs``) and shows the result as overlay ``spectral_fit``, with its fitted
 spectrum in the curve panel. On a scan the fit is stored as
 ``scan.fit_results_review`` and ``scan.interactive_fit_results`` (with the
 fit parameters and a copy of the fitted data), where the review of
@@ -680,10 +750,10 @@ start of that line in every voxel by the value the earlier fit found there
 voxel's start instead of min/max. The earlier fit is the last fit of the
 view, or else a fit stored on the scan (``interactive_fit_results``,
 ``fit_results_review`` or ``fit_results``), which the view loads as the
-hidden overlay ``fit`` when its voxels match the shown data. "Use lines
+hidden overlay ``spectral_fit`` when its voxels match the shown data. "Use lines
 of earlier fit" fills the table with the lines of that fit, both start values taken
 from it. Each line has its own colour in the table and its frequency
-search range is drawn as a band of that colour in the spectrum. "fit" and
+search range is drawn as a band of that colour in the spectrum. "spectral_fit" and
 "residual" in the spectrum options show the fitted spectrum and the
 residual with a dashed zero line, as in ``plot``
 (``ScanView.show_fit_curves``).
@@ -713,28 +783,32 @@ scanner's own name after each parameter, for example ``PVM_Matrix`` after
 .. code-block:: python
 
    view = plot_scan(scan)
-   view.tool = "fit"        # or choose "fit" in the tool menu
+   view.tool = "spectral_fit"  # or choose "spectral fit" in the tool menu
    # Add at cursor, edit the table, Run fit; then
    scan.fit_results_review  # the fit of all voxels
 
-The tool "curve_fit" fits along the curve axis instead: ADC for b-values
+The tool "quantitative_fit" fits along the curve axis instead: ADC for b-values
 (``bvalue_idx`` in s/mm2), T2 for echo times (``echo_idx`` in s) and T1 for
 inversion times (``inversion_idx`` in ms, optionally with a baseline). The
-map of all voxels becomes the overlay ``curve_fit``; the curve panel shows
+map of all voxels becomes the overlay ``quantitative_fit``; the curve panel shows
 fit and residual of the selected voxel and a table below it lists the fitted
 parameters of that voxel, tinted when one lies at a bound. For T2 the field
 "max T2 ms" sets the upper T2 bound (default 5000 ms). "Test fit" fits only
 the selected voxel, which helps to choose this bound before "Run fit". After
 "Run fit" the overlay is shown opaque on top, the map below it is hidden and
 the overlay range is set to the minimum and maximum of the fitted values; all
-three can be changed afterwards. The result stays in the view until it is
+three can be changed afterwards. Every "Run fit" is kept: the row "History"
+has one button per fit (number, model and the T2 bound or T1 baseline), and
+a click shows that fit's map again and brings back its settings; the display
+settings stay as they are. Test fits of one voxel are not kept. The history
+lasts as long as the view. The shown result stays in the view until it is
 saved (see below).
 
 .. code-block:: python
 
    view = plot_scan(scan)    # curve axis bvalue_idx
-   view.tool = "curve_fit"  # then "Run fit"
-   view.curve_fit_result["adc"]  # mm²/s
+   view.tool = "quantitative_fit"  # then "Run fit"
+   view.quantitative_fit_result["adc"]  # mm²/s
 
 The tool "ideal" is offered when the curve axis is ``echo_idx``. It
 separates chemical components in complex multi-echo images with
@@ -744,7 +818,9 @@ echo spacing comes from the echo axis (in s or ms, equally spaced) unless it
 is entered in ms. "field offset" and "Theta" choose the fitted unknowns
 (both by default, as in the solver). The overlay ``ideal`` then holds one
 magnitude map per component and ``field_offset`` in Hz; the complex result
-stays in the view until it is saved (see below).
+stays in the view until it is saved (see below). Every "Run IDEAL" is kept in
+the row "History" (number and components); a click shows that run's maps
+again and brings back its settings.
 
 .. code-block:: python
 
@@ -753,7 +829,7 @@ stays in the view until it is saved (see below).
    view.ideal_result["fit_amps"].sel(metabolite="lactate")
 
 The tool "kinetics" fits the pyruvate-to-lactate conversion rate kPL to the
-fitted amplitudes of the tool "fit", with
+fitted amplitudes of the tool "spectral_fit", with
 :func:`~hypermri.analysis.spectroscopy.fit_pyruvate_lactate_kinetics`. It is
 offered after a spectral fit over more than one repetition whose line names
 are recognised as pyruvate and lactate (for example ``pyr``, ``Pyruvate``,
@@ -776,16 +852,20 @@ errors, the start time and the number of fitted frames of the selected
 voxel (:func:`~hypermri.visualization.kinetics_tool.kinetics_table`);
 while the time panel shows the fitted FID amplitudes, it adds the model
 curves of the selected voxel as solid lines, with kPL in the legend. A new
-spectral fit makes the kinetics result stale; run the tool again.
+spectral fit makes the kinetics result stale; run the tool again. Every
+"Run kinetics" is kept in the row "History" (number, model and the two
+lines); a click shows that run again with its settings and, when another
+spectral fit is shown, first shows the spectral fit of the history that the
+run belongs to.
 
 .. code-block:: python
 
    view = plot_scan(scan)   # dynamic CSI or slice spectroscopy
-   view.tool = "fit"       # lines "pyruvate", "lactate", ...; Run fit
+   view.tool = "spectral_fit"  # lines "pyruvate", "lactate", ...; Run fit
    view.tool = "kinetics"  # check the flip angles, then Run kinetics
    view.kinetics_result["k_pl_per_s"]  # 1/s
 
-Each of the three fitting tools "fit", "curve_fit" and "ideal" has a row
+Each of the three fitting tools "spectral_fit", "quantitative_fit" and "ideal" has a row
 "Save" with a name field and "Save fit". It copies the last fit into ``saved_fits`` of the plotted object: the
 attribute ``scan.saved_fits`` of a scan, or ``data.attrs["saved_fits"]`` of
 a plotted DataArray. Each entry is a
@@ -801,6 +881,14 @@ chooses ``"<kind>_<n>"``.
    view.save_fit("kidney_adc")           # same as the button
    scan.saved_fits["kidney_adc"].results["adc"]  # mm²/s
    del scan.saved_fits["kidney_adc"]     # forget it
+
+All four fitting tools ("spectral_fit", "quantitative_fit", "ideal" and "kinetics") keep
+their runs the same way, in a
+:class:`~hypermri.visualization.fit_history.FitHistory` that lasts as long
+as the view.
+
+.. automodule:: hypermri.visualization.fit_history
+   :members:
 
 .. automodule:: hypermri.visualization.saved_fits
    :members:

@@ -1,17 +1,18 @@
-// Control group "curve_fit": fit a relaxation or diffusion model along the
+// Control group "quantitative_fit": fit a relaxation or diffusion model along the
 // curve axis in all voxels. The model follows the curve axis: ADC for
 // b-values, T2 for echo times, T1 for inversion times. "Test fit" fits only
 // the selected voxel, to check settings such as max T2 first. After the fit
-// of all voxels, the result map is the overlay "curve_fit" and the curve
-// panel draws the fit and its residual for the selected voxel.
+// of all voxels, the result map is the overlay "quantitative_fit" and the curve
+// panel draws the fit and its residual for the selected voxel. Every fit of
+// all voxels is kept; "History" shows an earlier one again.
 //
 // Python owns model and settings (`_curve_fit_tool`, see
 // hypermri.visualization.curve_fit_tool). Every input goes to Python as a
-// `{type: "curve_fit"}` message; Python answers with a new `_curve_fit_tool`.
+// `{type: "quantitative_fit"}` message; Python answers with a new `_curve_fit_tool`.
 // The values of the selected voxel arrive as `_curve_fit_table`.
 
 function sendCurveFit(v, action, content = {}) {
-  v.model.send({ type: "curve_fit", action, ...content });
+  v.model.send({ type: "quantitative_fit", action, ...content });
 }
 
 // Fit parameters with three to four significant digits, as 1.23e+4 when
@@ -88,7 +89,7 @@ function curveFitControls(v) {
   const test = button("Test fit", "Fit only the selected voxel with these settings");
   const run = button(
     settings.fitted ? "Fit again" : "Run fit",
-    `Fit all voxels; the map (${settings.result_unit}) becomes the overlay "curve_fit"`,
+    `Fit all voxels; the map (${settings.result_unit}) becomes the overlay "quantitative_fit"`,
   );
   run.classList.add("hm-csi-primary");
   test.addEventListener("click", () => {
@@ -110,7 +111,8 @@ function curveFitControls(v) {
     v.curveFitResultHolder,
     settingsTable([
       ["Curve fit", "run", items],
-      ["Save", "run", saveFitItems(v, "curve_fit", settings.fitted)],
+      ["History", "run", fitHistoryItems(v, settings, sendCurveFit)],
+      ["Save", "run", saveFitItems(v, "quantitative_fit", settings.fitted)],
     ]),
     messageRow,
   ];
@@ -123,6 +125,6 @@ function onCurveFitTable(v) {
 }
 
 function onCurveFitTool(v) {
-  buildGroups(v, ["tool", "curve_fit"]);
+  buildGroups(v, ["tool", "quantitative_fit"]);
   showChosenTool(v);
 }

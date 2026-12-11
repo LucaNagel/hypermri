@@ -18,24 +18,24 @@ OVERLAY_SPECTRUM_COLOURS = ("#ff7f0e", "#9467bd", "#8c564b", "#e377c2", "#17becf
 from the spectrum (blue), the fit (red) and the other metabolite (green)."""
 
 SPECTRAL_DIM = "acquisition_idx"
-#: Overlay name under which the fit tool registers its result; its layers
-#: are ``fit_<variable>``, for example ``fit_fit_amps``.
-FIT_OVERLAY_NAME = "fit"
-# Name of the overlay holding the result maps of the curve-fit tool.
-CURVE_FIT_OVERLAY_NAME = "curve_fit"
+#: Overlay name under which the spectral fit tool registers its result; its layers
+#: are ``spectral_fit_<variable>``, for example ``spectral_fit_fit_amps``.
+SPECTRAL_FIT_OVERLAY_NAME = "spectral_fit"
+# Name of the overlay holding the result maps of the quantitative fit tool.
+QUANTITATIVE_FIT_OVERLAY_NAME = "quantitative_fit"
 # Name of the overlay holding the component and field-offset maps of IDEAL.
 IDEAL_OVERLAY_NAME = "ideal"
 # Name of the overlay holding the kPL and T1 maps of the kinetics tool.
 KINETICS_OVERLAY_NAME = "kinetics"
 # Overlays of the tools; no saved fit may take their names.
 _TOOL_OVERLAY_NAMES = (
-    FIT_OVERLAY_NAME,
-    CURVE_FIT_OVERLAY_NAME,
+    SPECTRAL_FIT_OVERLAY_NAME,
+    QUANTITATIVE_FIT_OVERLAY_NAME,
     IDEAL_OVERLAY_NAME,
     KINETICS_OVERLAY_NAME,
 )
 # Tools whose fit ScanView.save_fit saves.
-_SAVE_FIT_TOOLS = ("spectral", "curve", "ideal")
+_SAVE_FIT_TOOLS = ("spectral", "quantitative", "ideal")
 # Colours of the views of plot_side_by_side (bar above each view) and of
 # their slice lines in the other views (show_slices_of). Muted ochre, teal,
 # mauve, sage and terracotta: calm on light and dark pages, still told
@@ -43,10 +43,10 @@ _SAVE_FIT_TOOLS = ("spectral", "curve", "ideal")
 SLICE_LINE_COLOURS = ("#c9a227", "#4a9fb5", "#b5679e", "#6fa35c", "#c97a3d")
 SPATIAL_DIMS = ("read_idx", "phase_idx", "slice_idx")
 SPEC_PART_OPTIONS = ("Magnitude", "Real", "Imaginary", "Phase")
-OVERLAY_RANGE_MODES = ("Percentage", "Min/Max")
-# As in plot: "Min/Max" returns to the full range when the shown values
-# change (complex part, line broadening); "Absolute" keeps its limits.
-MAP_RANGE_MODES = ("Percentage", "Min/Max", "Absolute")
+# Colour range modes of the map, the overlay and the anatomy: limits in
+# percent of the shown value range, or in the values themselves. Values keep
+# their limits until they are set again or other data are shown.
+RANGE_MODES = ("Percentage", "Values")
 # Smoothing of the CSI map and the overlay: none, Plotly's "fast" or "best"
 # heatmap smoothing, or cubic interpolation in the browser (the map's is
 # ``state.spatial.interpolation`` and ``zsmooth_mode``).
@@ -69,7 +69,10 @@ CURVE_SCALE_MODES = ("auto", "plane", "map")
 SPEC_UNIT_OPTIONS = ("ppm", "Hz")
 # Processing of the shown signal, as the processing controls of plot.
 # Repetitions: unchanged, mean over a range, or running sum over a range.
-REPETITION_MODES = ("off", "average", "cumulative sum")
+REPETITION_MODES = ("individual", "average", "cumulative sum")
+# Spread of averaged repetitions around the mean curve: nothing, a band of
+# one standard deviation, or the band and every repetition as points.
+REPETITION_SPREADS = ("none", "std", "std + points")
 # Channel combination methods offered by plot's "Method" menu.
 CHANNEL_COMBINE_METHODS = ("rss", "sum", "mean", "adaptive")
 _HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")

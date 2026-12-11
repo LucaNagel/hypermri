@@ -17,12 +17,14 @@ from hypermri.visualization.curve_fit_tool import (
     CurveFitState,
     check_curve_axis,
     curve_fit_curves,
+    curve_fit_run,
     curve_fit_settings,
     curve_fit_summary,
     curve_fit_table,
     curve_model,
     curve_test_fit_summary,
     model_signal,
+    restore_curve_fit_run,
     run_curve_fit,
     run_curve_test_fit,
     set_curve_fit_option,
@@ -92,6 +94,41 @@ def test_t1_fit_recovers_recovery_time_with_baseline_option():
     result = run_curve_fit(data, model, state, execution=SERIAL)
     # The default trial grid is 10 ms .. 10 s in 500 steps (about 20 ms).
     np.testing.assert_allclose(result["t1"].values, t1_ms, rtol=0.02)
+
+
+def test_t1_fit_uses_the_inversion_times_of_each_slice():
+    # Multi-slice FAIR: each slice is read later after the inversion, so the
+    # inversion-time coordinate has dims (slice_idx, inversion_idx).
+    t1_ms = 900.0
+    base_ms = np.array([100.0, 300.0, 600.0, 1000.0, 1500.0, 2500.0])
+    ti_ms = base_ms[None, :] + np.array([0.0, 150.0])[:, None]
+    signal = 1 - 2 * np.exp(-ti_ms / t1_ms)
+    data = xr.DataArray(
+        np.array([1.0, 2.0, 3.0])[:, None, None] * signal[None],
+        dims=("x", "slice_idx", "inversion_idx"),
+        coords={
+            "inversion_idx": (("slice_idx", "inversion_idx"), ti_ms, {"unit": "ms"})
+        },
+    )
+    model = curve_model(data, "inversion_idx")
+    np.testing.assert_array_equal(check_curve_axis(data, model), ti_ms)
+    result = run_curve_fit(data, model, CurveFitState(), execution=SERIAL)
+    # Default trial grid of about 20 ms; the slices with shifted times agree,
+    # which fails when one slice is fitted with the times of the other.
+    np.testing.assert_allclose(result["t1"].values, t1_ms, rtol=0.02)
+    np.testing.assert_allclose(
+        result["t1"].sel(slice_idx=0), result["t1"].sel(slice_idx=1), rtol=1e-9
+    )
+
+
+def test_axis_check_needs_the_coordinate_along_the_curve():
+    data = xr.DataArray(
+        np.ones((2, 3)),
+        dims=("slice_idx", "inversion_idx"),
+        coords={"inversion_idx": ("slice_idx", [1.0, 2.0], {"unit": "ms"})},
+    )
+    with pytest.raises(ValueError, match="must run along 'inversion_idx'"):
+        check_curve_axis(data, CURVE_MODELS["inversion_idx"])
 
 
 @pytest.mark.parametrize(
@@ -230,3 +267,37 @@ def test_result_table_marks_the_upper_t2_bound():
     good = run_curve_fit(_t2_signal(40.0), model, CurveFitState(), execution=SERIAL)
     row = curve_fit_table(model, good, {"y": 1, "x": 1})["row"]
     assert row["label"] == "map" and row["status"][0] == "estimated"
+
+
+def test_curve_fit_run_keeps_a_copy_of_the_settings_and_restores_them():
+    t2_ms = 40.0
+    data = _signal(
+        "echo_idx",
+        [0.01, 0.02, 0.04, 0.08],
+        "s",
+        lambda t, s: s * np.exp(-t / (t2_ms / 1000.0)),
+    )
+    model = CURVE_MODELS["echo_idx"]
+    state = CurveFitState(maximum_t2_ms=300.0, message="fitted")
+    result = run_curve_fit(data, model, state, execution=SERIAL)
+    run = curve_fit_run(state, 2, model, result)
+    assert run.result is result
+    assert run.settings.message == ""
+    assert run.label == "2 T2 · max 300 ms"
+    assert run.description.startswith("Fit 2: T2 (echo decay): 6 of 6 voxels")
+
+    # Later changes of the tool do not reach the kept run.
+    set_curve_fit_option(state, "maximum_t2_ms", 25)
+    assert run.settings.maximum_t2_ms == 300.0
+    restore_curve_fit_run(state, run)
+    assert state.maximum_t2_ms == 300.0
+    assert state.message == "Showing fit 2 (T2 (echo decay)); its settings are back."
+
+
+def test_curve_fit_run_label_names_the_t1_baseline():
+    model = CURVE_MODELS["inversion_idx"]
+    result = xr.Dataset({"t1": ("x", [1000.0])})
+    run = curve_fit_run(CurveFitState(fit_baseline=True), 1, model, result)
+    assert run.label == "1 T1 · baseline"
+    adc = curve_fit_run(CurveFitState(), 3, CURVE_MODELS["bvalue_idx"], result)
+    assert adc.label == "3 ADC"

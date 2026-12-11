@@ -39,7 +39,7 @@ function overlayControls(v) {
       const overlay = v.model.get("_controls").overlay;
       return overlay.slice === value ? null : { overlay: { ...overlay, slice: value } };
     });
-    items.push(labelled(options.slice_dim, slice));
+    items.push(labelledDim(options.slice_label, options.slice_dim, slice));
   }
   const cmap = select(options.cmaps, settings.cmap);
   cmap.addEventListener("change", () => send({ cmap: cmap.value }));
@@ -53,7 +53,7 @@ function overlayControls(v) {
 }
 
 // One button per metabolite of the overlay layer, in the colour of its line
-// in the fit tool (fitLineColour: result table, search bands and fitted
+// in the spectral fit tool (fitLineColour: result table, search bands and fitted
 // amplitudes over time); the shown metabolite is filled. A click on
 // another one sends `onPick(name)`.
 function metaboliteButtons(metabolites, shown, onPick) {

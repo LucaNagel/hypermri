@@ -1,8 +1,10 @@
 """Multi-echo gradient echo (MGE) sequence utilities."""
 
 import numpy as np
+import xarray as xr
 
 from hypermri.loading.protocols import VendorHandlerProtocol
+from hypermri.reconstruction.layout import echoes_to_acquisition
 
 from .base_spectroscopy import BaseSpectroscopy
 
@@ -21,6 +23,22 @@ class MGE(BaseSpectroscopy):
     -----
     Echo timing belongs to the sequence. Acquired readout timing remains on the
     handler. Lazy construction reads metadata without reconstructing samples.
+
+    Reconstructed MGE data hold the echoes on ``echo_idx`` with the echo times
+    in seconds, for T2* and fat/water analysis. :meth:`echoes_as_fid` returns
+    them on ``acquisition_idx`` for spectroscopic display and fitting; the
+    spectroscopy helpers of this class (:attr:`ppm`, :attr:`hz`,
+    :attr:`sampling_time_axis`) use that conversion. EPSI scans keep their
+    spectral samples on ``acquisition_idx``.
+
+    Examples
+    --------
+    >>> scan = load_scan("path/to/mge_scan")  # doctest: +SKIP
+    >>> scan.data.sizes["echo_idx"]  # doctest: +SKIP
+    8
+    >>> fid = scan.echoes_as_fid()  # doctest: +SKIP
+    >>> fid.sizes["acquisition_idx"]  # doctest: +SKIP
+    8
     """
 
     RECONSTRUCTION_POLICY = {
@@ -100,6 +118,62 @@ class MGE(BaseSpectroscopy):
             # Echo metadata belong to the sequence, acquired readout metadata
             # remain on the vendor handler.
             self.n_acquisition = len(self.TEs)
+
+    def echoes_as_fid(self, data: xr.DataArray | None = None) -> xr.DataArray:
+        """Return MGE echoes on ``acquisition_idx`` for spectroscopic analysis.
+
+        The echo train of each voxel is treated as an FID sampled at the echo
+        times, as needed for FID and spectrum display and spectral fitting.
+
+        Parameters
+        ----------
+        data : xarray.DataArray, optional
+            Reconstruction with the echoes on ``echo_idx``, labelled with the
+            echo times in seconds. Defaults to :attr:`data`, which
+            reconstructs the raw data on first access. Data that already
+            hold the echoes on ``acquisition_idx`` (EPSI) are returned as
+            they are. Not modified.
+
+        Returns
+        -------
+        xarray.DataArray
+            The values of ``data`` with ``echo_idx`` renamed to
+            ``acquisition_idx``, as described by
+            :func:`hypermri.reconstruction.layout.echoes_to_acquisition`:
+            acquisition times in seconds and frequency axes in Hz and, when
+            the scan has a reference frequency, ppm.
+
+        Raises
+        ------
+        ValueError
+            If ``data`` has neither a multi-entry ``acquisition_idx`` nor an
+            ``echo_idx`` with echo times.
+
+        Examples
+        --------
+        >>> fid = scan.echoes_as_fid()  # doctest: +SKIP
+        >>> fitted = fit(fid, model="fid", fit_params=params)  # doctest: +SKIP
+        """
+        if data is None:
+            data = self.data
+        if "echo_idx" not in data.dims and data.sizes.get("acquisition_idx", 0) > 1:
+            return data
+        return echoes_to_acquisition(data)
+
+    def _loaded_spectroscopy_data(self) -> xr.DataArray | None:
+        """Return loaded data with the echoes on acquisition_idx, without loading."""
+        for attr_name in ("_data", "_scanner_data"):
+            candidate = self.__dict__.get(attr_name)
+            if not isinstance(candidate, xr.DataArray):
+                continue
+            if candidate.sizes.get("acquisition_idx", 0) > 1:
+                return candidate
+            if "echo_idx" in candidate.dims:
+                try:
+                    return echoes_to_acquisition(candidate)
+                except ValueError:
+                    continue
+        return None
 
     def get_TEs(self):
         """Return protocol echo timing without loading or mutating samples.

@@ -23,6 +23,13 @@ Imaging reconstructions, both HyperMRI's own (`"raw"`) and the scanner's
 
 Dimensions a scan does not have are present with size 1, so the same code
 works for every imaging scan: `data.isel(slice_idx=2, echo_idx=0)`.
+The coordinates of the dimensions after the three spatial ones carry a
+`long_name` attribute, for example "Repetition" for `repetition_idx`; the
+viewer shows it as the name of the dimension.
+Multi-gradient-echo (MGE) images keep their echoes on `echo_idx`, labelled
+with the echo times in seconds. `scan.echoes_as_fid()` returns them on
+`acquisition_idx` instead, as an FID sampled at the echo times, for the
+spectrum view (`scan.plot(scan.echoes_as_fid())`) and spectral fitting.
 Spectroscopy data put `acquisition_idx` first and keep only the dimensions
 they use, for example `(acquisition_idx, read_idx, phase_idx, slice_idx,
 repetition_idx, channel_idx)` for CSI.

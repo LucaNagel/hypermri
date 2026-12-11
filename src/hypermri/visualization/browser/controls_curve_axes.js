@@ -1,5 +1,6 @@
 // Control group "curve_scale": y axis and frequency window of the curve
-// panel, the shown index window of the time panel, and whether the fitted spectrum and its residual are drawn. They
+// panel, the shown index window of the time panel, and whether the fitted
+// curve and its residual are drawn (for every curve, not only spectra). They
 // only change the curve; they are the synchronised `_curve_axes` trait
 // (ScanView.set_curve_scale, set_frequency_window and show_fit_curves),
 // which Python stores in state.spectral (couple_ylims, display_range,
@@ -36,7 +37,24 @@ function curveScaleControls(v) {
   scale.addEventListener("change", () => setCurveAxes(v, { scale: scale.value }));
   const items = [labelled("y-axis range", scale)];
   if (v.view.time) items.push(timeWindowControls(v));
-  if (!v.view.spectroscopic) return items;
+
+  // Fitted curve and residual (data − fit) of the selected voxel, as
+  // "Show Fit" and "Show Residual" in plot (ScanView.show_fit_curves). Every
+  // curve panel offers them: spectral fits and the curve fits along echo
+  // time, inversion time or repetitions alike.
+  const fit = element("input");
+  fit.type = "checkbox";
+  fit.checked = axes.fit !== false;
+  fit.title = "Draw the fitted curve of the selected voxel when a fit is shown";
+  fit.addEventListener("change", () => setCurveAxes(v, { fit: fit.checked }));
+  const residual = element("input");
+  residual.type = "checkbox";
+  residual.checked = axes.residual !== false;
+  residual.disabled = !fit.checked;
+  residual.title = "Draw data − fit below the curves, shifted, with a dashed zero line";
+  residual.addEventListener("change", () => setCurveAxes(v, { residual: residual.checked }));
+  const fitSwitches = [labelled("fit", needsPython(v, fit)), labelled("residual", needsPython(v, residual))];
+  if (!v.view.spectroscopic) return [...items, ...fitSwitches];
 
   // Frequency window ("Limit" in plot), in the unit shown now. A window in
   // the other unit is kept in Python but not shown.
@@ -71,22 +89,8 @@ function curveScaleControls(v) {
   for (const input of [limit, from, to]) input.addEventListener("change", send);
   const group = labelled(`limit [${unit}]`, limit);
   group.append(from, to);
-  items.push(numberEntry(group));
+  items.push(numberEntry(group), ...fitSwitches);
 
-  // Fitted spectrum and residual (data − fit) of the selected voxel, as
-  // "Show Fit" and "Show Residual" in plot (ScanView.show_fit_curves).
-  const fit = element("input");
-  fit.type = "checkbox";
-  fit.checked = axes.fit !== false;
-  fit.title = "Draw the fitted spectrum of the selected voxel when a fit is shown";
-  fit.addEventListener("change", () => setCurveAxes(v, { fit: fit.checked }));
-  const residual = element("input");
-  residual.type = "checkbox";
-  residual.checked = axes.residual !== false;
-  residual.disabled = !fit.checked;
-  residual.title = "Draw data − fit below the curves, shifted, with a dashed zero line";
-  residual.addEventListener("change", () => setCurveAxes(v, { residual: residual.checked }));
-  items.push(labelled("fit", needsPython(v, fit)), labelled("residual", needsPython(v, residual)));
   if (v.view.time) {
     // Fitted lines in the time panel: FID amplitude or the height of the
     // line in the spectrum, which also grows with T2*

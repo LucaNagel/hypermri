@@ -14,13 +14,14 @@ from hypermri.sequence_mapping import method_name_to_sequence_id
 from hypermri.utils.system.logging import init_default_logger
 from hypermri.utils.time.temporal import calc_inversion_time_multi_slice
 
-from ...axes import _echo_frequency_axes, _label_cpmg_echo_train
+from ...axes import _echo_frequency_axes, _label_cpmg_echo_train, echo_axis_attrs
 from .._common import (
     _bruker_reco_provenance,
     _create_inversion_idx_coordinate,
     debug_log_recon_strategy,
 )
 from ..base import BaseRecoStrategy, _has_spectral_axis
+from .bssfp import movie_echo_times_s
 from .geometry import _attach_image_geometry
 
 logger = init_default_logger(
@@ -30,7 +31,8 @@ logger = init_default_logger(
 # Label of the 2dseq axis of each frame-group type of VisuFGOrderDesc.  The
 # loops FG_MOVIE, FG_IRMODE, FG_CARDIAC_MOVIE and FG_FLOW take the label of the
 # raw reconstruction for loops without a dimension of their own, except that
-# FG_MOVIE holds the inversion times of FAIR methods (_movie_dim).  FG_ISA and
+# FG_MOVIE holds the inversion times of FAIR methods and the echoes of
+# multi-echo bSSFP methods (_movie_dim).  FG_ISA and
 # FG_DTI hold parameter maps computed by ParaVision.  Other types keep the
 # size-based labelling.
 _FRAME_GROUP_DIMS = {
@@ -117,7 +119,7 @@ def _frame_group_coordinates(visu_pars, shape, dims, frame_groups=None):
                 f"2dseq {group} declares {length} frames for axis {dim} of length {shape[axis]}"
             )
         axis += 1
-        if dim != "inversion_idx" and group in {
+        if dim not in {"inversion_idx", "echo_idx"} and group in {
             "FG_MOVIE",
             "FG_IRMODE",
             "FG_FLOW",
@@ -176,7 +178,10 @@ def _frame_group_coordinates(visu_pars, shape, dims, frame_groups=None):
                 and group in {"FG_ISA", "FG_DTI"}
             )
             if primary:
-                coords[dim] = (dim, values, attrs.copy())
+                primary_attrs = attrs.copy()
+                if dim == "echo_idx":
+                    primary_attrs.update(echo_axis_attrs(unit))
+                coords[dim] = (dim, values, primary_attrs)
     return coords
 
 
@@ -185,23 +190,37 @@ def _movie_dim(handler) -> str:
 
     FAIR methods store their inversion times ``PVM_FairTIR_Arr`` in
     ``FG_MOVIE``, which is then labelled ``inversion_idx`` as in the raw
-    reconstruction.  Every other ``FG_MOVIE`` loop, for example the
+    reconstruction.  Multi-echo bSSFP methods that count their echoes with
+    ``PVM_NMovieFrames`` (see
+    :func:`~hypermri.reconstruction.strategies.bruker.bssfp.movie_echo_times_s`)
+    store the echoes there, which are labelled ``echo_idx`` as for MGE.
+    Every other ``FG_MOVIE`` loop, for example the
     repetition times of RAREVTR or the label and control frames of CASL, is
     labelled ``acquisition_idx``.
 
     Parameters
     ----------
     handler : BrukerHandler
-        Handler of the scan; only ``inversion_time_ms`` is read.
+        Handler of the scan; only ``inversion_time_ms`` and ``method`` are
+        read.
 
     Returns
     -------
     str
         ``"inversion_idx"`` if the method lists more than one inversion
-        time, otherwise ``"acquisition_idx"``.
+        time, ``"echo_idx"`` for a multi-echo bSSFP method with echoes as
+        movie frames, otherwise ``"acquisition_idx"``.
+
+    Raises
+    ------
+    ValueError
+        If a multi-echo bSSFP method lacks a valid echo count, echo time or
+        echo spacing.
     """
     if np.size(getattr(handler, "inversion_time_ms", None)) > 1:
         return "inversion_idx"
+    if movie_echo_times_s(getattr(handler, "method", None) or {}) is not None:
+        return "echo_idx"
     return "acquisition_idx"
 
 
@@ -349,10 +368,19 @@ def _read_phase_slice_order(dims) -> list[str]:
     return [next(spatial) if dim in _SPATIAL_DIMS else dim for dim in dims]
 
 
+def _mge_echo_dim(method_name: str | None) -> str:
+    """Return the dimension that holds the echoes of a Bruker MGE-family scan.
+
+    EPSI echoes sample a spectrum and stay on ``acquisition_idx``; the echoes
+    of every other MGE scan form ``echo_idx``, as in the raw reconstruction.
+    """
+    return "acquisition_idx" if "epsi" in str(method_name or "").lower() else "echo_idx"
+
+
 def _seq2d_expected_sizes(
     b_values,
     is_fieldmap_sequence,
-    is_mge_sequence,
+    mge_echo_dim,
     n_echoes,
     n_inversion,
     n_receivers,
@@ -365,9 +393,10 @@ def _seq2d_expected_sizes(
 ):
     """Plan read/phase/slice and acquisition-loop sizes before squeezing.
 
-    Spatial sizes come from the RPS grid. Echo, waterfat, inversion, diffusion
-    and acquisition dimensions retain the current sequence-specific counts.
-    No data or coordinates are changed.
+    Spatial sizes come from the RPS grid. MGE echoes count on ``mge_echo_dim``
+    (None for other sequences); echo, waterfat, inversion, diffusion and
+    acquisition dimensions retain the sequence-specific counts. No data or
+    coordinates are changed.
     """
     # Map all potential dimensions to their expected sizes
     full_shape_map = {
@@ -377,13 +406,15 @@ def _seq2d_expected_sizes(
         "repetition_idx": n_repetitions,
         "channel_idx": n_receivers,
         "acquisition_idx": (
-            n_echoes
-            if is_mge_sequence
+            (n_echoes if mge_echo_dim == "acquisition_idx" else 0)
+            if mge_echo_dim
             else (len(sampling_time_axis_s) if sampling_time_axis_s is not None else 0)
         ),
         "echo_idx": (
-            0 if (is_mge_sequence or is_fieldmap_sequence) else n_echoes
-        ),  # For MGE, don't use echo_idx
+            (n_echoes if mge_echo_dim == "echo_idx" else 0)
+            if mge_echo_dim
+            else (0 if is_fieldmap_sequence else n_echoes)
+        ),
         "bvalue_idx": np.size(b_values),
         "inversion_idx": n_inversion,
         "waterfat_idx": n_waterfat,
@@ -496,7 +527,7 @@ def _seq2d_coordinates(
     b_values,
     effective_te_values,
     final_da,
-    is_mge_sequence,
+    mge_echo_dim,
     rps_grid_mm,
     sampling_time_axis_s,
     scan_id,
@@ -504,8 +535,9 @@ def _seq2d_coordinates(
 ):
     """Build RPS and acquisition-loop coordinates for the final seq2d shape.
 
-    RPS grids are read/phase/slice in mm, acquisition times are seconds and
-    diffusion b-values are s/mm^2. Index axes and fat/water labels retain their
+    RPS grids are read/phase/slice in mm, acquisition and MGE echo times
+    (``EffectiveTE`` on ``mge_echo_dim``) are seconds and diffusion b-values
+    are s/mm^2. Index axes and fat/water labels retain their
     existing fallbacks. Coordinate creation does not modify sample values.
     """
     coords_dict = {}
@@ -571,7 +603,7 @@ def _seq2d_coordinates(
         acq_unit = "index"
 
         # For MGE sequences, use EffectiveTE values as coordinates
-        if is_mge_sequence and effective_te_values is not None:
+        if mge_echo_dim == "acquisition_idx" and effective_te_values is not None:
             effective_te_values = np.atleast_1d(effective_te_values)
             if len(effective_te_values) >= acq_size:
                 # EffectiveTE is typically in milliseconds, convert to seconds
@@ -605,12 +637,22 @@ def _seq2d_coordinates(
             )
 
     if "echo_idx" in shape_dict:
-        # Use the actual size from the final array
-        coords_dict["echo_idx"] = (
-            "echo_idx",
-            np.arange(shape_dict["echo_idx"]),
-            {"unit": "index"},
+        echo_size = shape_dict["echo_idx"]
+        echo_times_ms = np.atleast_1d(
+            effective_te_values if effective_te_values is not None else []
         )
+        if mge_echo_dim == "echo_idx" and echo_times_ms.size >= echo_size:
+            coords_dict["echo_idx"] = (
+                "echo_idx",
+                np.asarray(echo_times_ms[:echo_size], dtype=float) / 1000.0,
+                echo_axis_attrs("s"),
+            )
+        else:
+            coords_dict["echo_idx"] = (
+                "echo_idx",
+                np.arange(echo_size),
+                echo_axis_attrs("index"),
+            )
 
     if "bvalue_idx" in shape_dict:
         bval_size = shape_dict["bvalue_idx"]  # Actual size in final_da
@@ -978,7 +1020,7 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
         if canonical_sequence == "mge" and "epsi" in method_lower:
             return ["read_idx", "acquisition_idx", "phase_idx", "slice_idx"]
         if canonical_sequence == "mge":
-            return read_phase + ["acquisition_idx", "slice_idx"]
+            return read_phase + ["echo_idx", "slice_idx"]
         if canonical_sequence == "msme":
             return read_phase + ["echo_idx", "slice_idx"]
         if canonical_sequence in {"flash", "bssfp", "flowmap"}:
@@ -1042,7 +1084,11 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
         frame_group_axes = _frame_group_axes(
             visu_pars,
             shape,
-            echo_dim="acquisition_idx" if canonical_sequence == "mge" else "echo_idx",
+            echo_dim=(
+                _mge_echo_dim(method_name)
+                if canonical_sequence == "mge"
+                else "echo_idx"
+            ),
             movie_dim=_movie_dim(handler),
             frame_groups=frame_groups,
         )
@@ -1142,14 +1188,23 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
             elif dim == "echo_idx":
                 method = getattr(handler, "method", None) or {}
                 effective_te = cls._numeric_values(method.get("EffectiveTE"))
-                if len(effective_te) >= size:
+                movie_echo_times = movie_echo_times_s(method)
+                if movie_echo_times is not None:
+                    if movie_echo_times.size != size:
+                        raise ValueError(
+                            f"2dseq of {method.get('Method')!r} holds {size} "
+                            "echoes but PVM_NMovieFrames is "
+                            f"{movie_echo_times.size}."
+                        )
+                    coords[dim] = (dim, movie_echo_times, echo_axis_attrs("s"))
+                elif len(effective_te) >= size:
                     coords[dim] = (
                         dim,
                         np.asarray(effective_te[:size], dtype=float) / 1000.0,
-                        {"unit": "s"},
+                        echo_axis_attrs("s"),
                     )
                 else:
-                    coords[dim] = (dim, np.arange(size), {"unit": "index"})
+                    coords[dim] = (dim, np.arange(size), echo_axis_attrs("index"))
             elif dim == "bvalue_idx":
                 b_values = np.atleast_1d(getattr(handler, "b_values", []))
                 has_values = b_values.size >= size
@@ -1439,7 +1494,7 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
                 handler.method.get("Method")
             )
 
-        # Check if this is an MGE sequence - use EffectiveTE for acquisition_idx instead of echo_idx
+        # MGE echoes are labelled with EffectiveTE on their echo dimension.
         is_mge_sequence = canonical_sequence == "mge"
         effective_te_values = None
         if is_mge_sequence:
@@ -1455,6 +1510,13 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
                 logger.info(
                     f"{handler.id}: Detected MGE sequence with EffectiveTE: {effective_te_values}"
                 )
+
+        mge_echo_dim = None
+        if is_mge_sequence:
+            method_params = getattr(handler, "method", None) or {}
+            mge_echo_dim = _mge_echo_dim(
+                f"{raw_sequence_name or ''} {method_params.get('Method') or ''}"
+            )
 
         # Check if this is an FieldMap sequence - do not use echo_idx or acquisition_idx
         is_fieldmap_sequence = canonical_sequence == "fieldmap"
@@ -1475,7 +1537,7 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
         full_shape_map = _seq2d_expected_sizes(
             b_values=b_values,
             is_fieldmap_sequence=is_fieldmap_sequence,
-            is_mge_sequence=is_mge_sequence,
+            mge_echo_dim=mge_echo_dim,
             n_echoes=n_echoes,
             n_inversion=n_inversion,
             n_receivers=n_receivers,
@@ -1492,7 +1554,7 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
             visu_pars,
             sampling_time_axis_s,
             b_values,
-            is_mge_sequence,
+            mge_echo_dim,
             effective_te_values,
             slice_size,
         )
@@ -1519,7 +1581,7 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
             visu_pars,
             sampling_time_axis_s,
             b_values,
-            is_mge_sequence,
+            mge_echo_dim,
             effective_te_values,
             slice_size,
         ) = axes
@@ -1553,7 +1615,7 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
         frame_group_axes = _frame_group_axes(
             visu_pars,
             seq2d.shape,
-            echo_dim="acquisition_idx" if is_mge_sequence else "echo_idx",
+            echo_dim=mge_echo_dim or "echo_idx",
             movie_dim=_movie_dim(handler),
             include_unmapped=True,
             frame_groups=frame_groups,
@@ -1610,7 +1672,7 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
             b_values=b_values,
             effective_te_values=effective_te_values,
             final_da=final_da,
-            is_mge_sequence=is_mge_sequence,
+            mge_echo_dim=mge_echo_dim,
             rps_grid_mm=rps_grid_mm,
             sampling_time_axis_s=sampling_time_axis_s,
             scan_id=getattr(handler, "id", "unknown"),
@@ -1876,21 +1938,29 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
                     f"Failed to add 'time' coordinate from frame_time_s: {e}"
                 )
 
-        # MGE echo coordinates declare ms or s explicitly.
-        # Both describe echo timing independently of acquired readout sampling.
-        acquisition = data_array.coords.get("acquisition_idx")
-        is_echo_axis = (
-            method_name_to_sequence_id(getattr(handler, "type", None)) == "mge"
-            and acquisition is not None
-            and acquisition.attrs.get("unit") in {"ms", "s"}
-        )
+        # MGE echo coordinates (echo_idx, or acquisition_idx for EPSI) declare
+        # ms or s explicitly and describe echo timing independently of the
+        # acquired readout sampling.
+        is_mge = method_name_to_sequence_id(getattr(handler, "type", None)) == "mge"
+        echo_coord = None
+        if is_mge:
+            echo_coord = next(
+                (
+                    data_array.coords[dim]
+                    for dim in ("echo_idx", "acquisition_idx")
+                    if dim in data_array.coords
+                    and data_array.coords[dim].attrs.get("unit") in {"ms", "s"}
+                ),
+                None,
+            )
+        is_echo_axis = echo_coord is not None
         echo_times_ms = None
         if is_echo_axis:
-            echo_times_ms = acquisition.values * (
-                1.0 if acquisition.attrs["unit"] == "ms" else 1000.0
+            echo_times_ms = echo_coord.values * (
+                1.0 if echo_coord.attrs["unit"] == "ms" else 1000.0
             )
         sampling = (
-            echo_times_ms / 1000.0
+            (echo_times_ms / 1000.0 if echo_coord.name == "acquisition_idx" else None)
             if is_echo_axis
             else getattr(handler, "sampling_time_axis_s", None)
             if _has_spectral_axis(handler)

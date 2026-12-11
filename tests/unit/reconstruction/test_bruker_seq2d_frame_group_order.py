@@ -6,7 +6,8 @@ labels the axes of the frame groups at the positions where they are stored:
 the strict path falls back when its labels contradict them, and the fallback
 labels these axes from their frame groups and the other axes by their size
 .  Every frame-group type has one label, except that ``FG_MOVIE`` holds
-the inversion times of FAIR methods.  Every reconstruction folder
+the inversion times of FAIR methods and the echoes of multi-echo bSSFP
+methods.  Every reconstruction folder
 ``pdata/<n>`` has its own
 ``visu_pars`` and ``reco``; the strategy reads those of the selected
 reconstruction.
@@ -36,6 +37,7 @@ import pytest
 import xarray as xr
 from brukerapi.dataset import Dataset
 
+from hypermri.exceptions import ReconstructionError
 from hypermri.loading.scans import load_scan
 from hypermri.reconstruction.strategies.bruker.seq2d import (
     Brukerseq2dRecoStrategy,
@@ -53,9 +55,9 @@ SERIES = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))["series"][
 N_SLICES = SERIES["method"]["PVM_SPackArrNSlices"]
 MATRIX_SIZE = 16
 
-# MGE stores its echoes along acquisition_idx; the other methods along echo_idx.
+# Every method stores its echoes along echo_idx.
 ECHO_DIMS = {
-    "<Bruker:MGE>": "acquisition_idx",
+    "<Bruker:MGE>": "echo_idx",
     "<Bruker:MSME>": "echo_idx",
     "<Bruker:RARE>": "echo_idx",
     "<Bruker:FLASH>": "echo_idx",
@@ -158,13 +160,15 @@ def test_mge_reconstruction_order_preserves_acquired_metadata(
     repeated = second.reconstruct("raw", **options)
     xr.testing.assert_identical(direct, after_scanner)
     xr.testing.assert_identical(direct, repeated)
-    np.testing.assert_array_equal(
-        direct.acquisition_time_s, np.arange(1, n_echoes + 1) * 0.01
+    np.testing.assert_allclose(
+        direct.echo_idx, np.arange(1, n_echoes + 1) * 0.01, rtol=0, atol=1e-15
     )
+    assert direct.echo_idx.attrs["unit"] == "s"
+    assert direct.echo_idx.attrs["long_name"] == "Echo time"
     if n_echoes > 1:
         fallback = _reconstruct_with_fallback(scan_dir)
-        np.testing.assert_array_equal(
-            fallback.acquisition_time_s, np.arange(1, n_echoes + 1) * 0.01
+        np.testing.assert_allclose(
+            fallback.echo_idx, np.arange(1, n_echoes + 1) * 0.01, rtol=0, atol=1e-15
         )
     for scan in (first, second):
         for name, value in metadata.items():
@@ -1155,6 +1159,75 @@ def test_fallback_labels_loops_and_maps_by_their_frame_group(
     )
 
 
+def test_multi_echo_bssfp_movie_frames_are_echoes_with_echo_times(
+    tmp_path, write_paravision_parameters
+):
+    """The echoes of a multi-echo bSSFP method stored as movie frames.
+
+    ``<User:fisp_me_backup>`` reads every k-space line ``PVM_NMovieFrames``
+    times after each RF pulse, and ParaVision stores these echoes in
+    ``FG_MOVIE``.  Like MGE echoes they are labelled ``echo_idx`` with the
+    echo times ``PVM_EchoTime + k * EchoSpacing`` in s (here 1.5, 2.5 and
+    3.5 ms), so the viewer shows an echo curve instead of a spectrum of
+    unknown bandwidth.  The method values are invented.
+    """
+    scan_dir = tmp_path / "7"
+    _write_scan(
+        scan_dir,
+        write_paravision_parameters,
+        method_name="<User:fisp_me_backup>",
+        n_echoes=1,
+        frame_group_order=("slice", "echo"),
+        method_parameters={
+            "PVM_NMovieFrames": 3,
+            "PVM_EchoTime": 1.5,
+            "EchoSpacing": 1.0,
+        },
+    )
+    visu_pars = _write_frames(
+        scan_dir / "pdata" / "1",
+        write_paravision_parameters,
+        _expected_frames(3),
+        [(3, "FG_MOVIE"), (N_SLICES, "FG_SLICE")],
+    )
+    write_paravision_parameters(scan_dir / "visu_pars", visu_pars)
+
+    data_array = _reconstruct(scan_dir)
+
+    assert data_array.sizes["acquisition_idx"] == 1
+    np.testing.assert_allclose(
+        data_array.echo_idx, [0.0015, 0.0025, 0.0035], rtol=0, atol=1e-15
+    )
+    assert data_array.echo_idx.attrs["unit"] == "s"
+    assert data_array.echo_idx.attrs["long_name"] == "Echo time"
+    np.testing.assert_array_equal(
+        _labelled_frames(data_array, "echo_idx"), _expected_frames(3)
+    )
+
+
+def test_multi_echo_bssfp_movie_frames_need_their_echo_spacing(
+    tmp_path, write_paravision_parameters
+):
+    scan_dir = tmp_path / "7"
+    _write_scan(
+        scan_dir,
+        write_paravision_parameters,
+        method_name="<User:fisp_me_backup>",
+        n_echoes=1,
+        frame_group_order=("slice", "echo"),
+        method_parameters={"PVM_NMovieFrames": 3, "PVM_EchoTime": 1.5},
+    )
+    _write_frames(
+        scan_dir / "pdata" / "1",
+        write_paravision_parameters,
+        _expected_frames(3),
+        [(3, "FG_MOVIE"), (N_SLICES, "FG_SLICE")],
+    )
+
+    with pytest.raises(ReconstructionError, match="EchoSpacing"):
+        _reconstruct(scan_dir)
+
+
 FAIR_INVERSION_TIMES_MS = [100.0, 1000.0]
 
 
@@ -1724,14 +1797,24 @@ def test_seq2d_structural_reference(
     result = _seq2d_structural_result(
         tmp_path / "7", write_paravision_parameters, method, order
     )
+    if method == "<Bruker:MGE>":
+        # MGE echoes moved from acquisition_idx to echo_idx with unchanged
+        # values and echo times; the digest checks the earlier labels and
+        # the earlier position of acquisition_idx before repetition_idx in
+        # the padded strict result (the fallback result keeps its order).
+        assert "acquisition_idx" not in result.dims
+        assert result.echo_idx.attrs["unit"] == "s"
+        np.testing.assert_allclose(
+            result.echo_idx, [0.01, 0.02, 0.03], rtol=0, atol=1e-15
+        )
+        result = result.rename(echo_idx="acquisition_idx")
+        if "repetition_idx" in result.dims:
+            legacy_dims = [dim for dim in result.dims if dim != "acquisition_idx"]
+            legacy_dims.insert(legacy_dims.index("repetition_idx"), "acquisition_idx")
+            result = result.transpose(*legacy_dims)
     # Values and labelled coordinates retain exact binary identity. Paths and
     # commit-dependent provenance are intentionally excluded from this fixture.
     payload = result.values.tobytes() + repr(result.dims).encode()
-    if method == "<Bruker:MGE>":
-        np.testing.assert_array_equal(result.acquisition_time_s, result.acquisition_idx)
-        np.testing.assert_allclose(
-            result.acquisition_idx, [0.01, 0.02, 0.03], rtol=0, atol=1e-15
-        )
     for key, coord in sorted(result.coords.items()):
         # Explicit echo times were added to direct-handler MGE labelling. Keep
         # the earlier reference for all values and previously present axes.
@@ -1753,6 +1836,11 @@ def test_seq2d_structural_reference(
             # the old digest for every other value, label and coordinate.
             values = np.arange(3)
         legacy_attrs = dict(coord.attrs)
+        if key == "echo_idx" or (method == "<Bruker:MGE>" and key == "acquisition_idx"):
+            # The echo axis gained a display name for plot labels; the
+            # digest keeps checking its values and unit.
+            expected = "Echo time" if legacy_attrs["unit"] == "s" else "Echo"
+            assert legacy_attrs.pop("long_name") == expected
         if key == "waterfat_idx" and coord.size == 1:
             # Both imaging paths now use the same singleton index. Assert
             # the correction explicitly and retain the old digest elsewhere.

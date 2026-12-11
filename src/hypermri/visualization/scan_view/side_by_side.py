@@ -388,7 +388,10 @@ class SideBySideView(ipywidgets.VBox):
         """Share the widths again when *view* changes the width it needs."""
         # A new plane (rotation, view plane) or plot height changes the width
         # each view needs, so the columns are worked out again.
-        view.observe(self._update_columns, names=["_view", "plot_height", "_layout"])
+        view.observe(
+            self._update_columns,
+            names=["_view", "plot_height", "_layout", "hidden_panels"],
+        )
 
     def _arrange(self, change: Any = None) -> None:
         """Place the views in one grid per row of the current arrangement.
@@ -633,18 +636,25 @@ def _side_by_side_width(view: ScanView) -> int:
     height times the ratio of its horizontal to its vertical extent (from the
     axis ranges of the shown plane, or of the anatomy under a single voxel).
     A curve panel adds :data:`SIDE_BY_SIDE_CURVE_ASPECT` times the plot
-    height, but at least :data:`SIDE_BY_SIDE_CURVE_WIDTH_PX`. Axis margins
-    are left out; the value only sets the share of a column.
+    height, but at least :data:`SIDE_BY_SIDE_CURVE_WIDTH_PX`. A panel in
+    :attr:`ScanView.hidden_panels` adds nothing. Axis margins are left out;
+    the value only sets the share of a column.
     """
     shown = view._view
     ranges = shown.get("outline") if shown.get("single_voxel") else shown
-    width = float(view.plot_height)
-    if ranges and ranges.get("x_range") and ranges.get("y_range"):
+    hidden = view.hidden_panels
+    width = 0.0 if "image" in hidden else float(view.plot_height)
+    if (
+        "image" not in hidden
+        and ranges
+        and ranges.get("x_range")
+        and ranges.get("y_range")
+    ):
         span_x = abs(ranges["x_range"][-1] - ranges["x_range"][0])
         span_y = abs(ranges["y_range"][-1] - ranges["y_range"][0])
         if span_x > 0 and span_y > 0:
             width = view.plot_height * span_x / span_y
-    if _shows_curve(view):
+    if _shows_curve(view) and "curve" not in hidden:
         width += max(
             SIDE_BY_SIDE_CURVE_WIDTH_PX,
             SIDE_BY_SIDE_CURVE_ASPECT * view.plot_height,

@@ -75,3 +75,44 @@ def test_combine_channels_phase_aligned_method():
     np.testing.assert_allclose(combined.values[:, 0], np.array([1.0, 1.0]))
     assert combined.attrs["channels_combined"] == "phase_aligned"
     assert combined.attrs["phase_correction_deg"] == 90.0
+
+
+def _phase_shifted_channels(dims, shape):
+    """Two coil channels that differ only by a constant 70 degree phase."""
+    rng = np.random.default_rng(0)
+    first = rng.normal(size=shape) + 1j * rng.normal(size=shape)
+    second = first * np.exp(1j * np.deg2rad(70.0))
+    return first, xr.DataArray(
+        np.stack([first, second], axis=-1),
+        dims=(*dims, "channel_idx"),
+        attrs={"domain": "spatial"},
+    )
+
+
+def test_adaptive_combination_works_without_n_slices_attribute():
+    first, data = _phase_shifted_channels(
+        ("read_idx", "phase_idx", "slice_idx", "spectral_idx"), (4, 3, 2, 5)
+    )
+    assert "n_slices" not in data.attrs
+
+    combined = combine_channels(data, method="adaptive")
+
+    assert combined.dims == data.dims
+    assert combined.sizes["channel_idx"] == 1
+    # Aligned in-phase channels add coherently: |c1 + c2| = 2 |c1|.
+    np.testing.assert_allclose(
+        np.abs(combined.values[..., 0]), 2 * np.abs(first), rtol=1e-10
+    )
+
+
+def test_adaptive_combination_treats_missing_slice_dim_as_one_slice():
+    first, data = _phase_shifted_channels(
+        ("read_idx", "phase_idx", "spectral_idx"), (4, 3, 5)
+    )
+
+    combined = combine_channels(data, method="adaptive")
+
+    assert combined.dims == data.dims
+    np.testing.assert_allclose(
+        np.abs(combined.values[..., 0]), 2 * np.abs(first), rtol=1e-10
+    )

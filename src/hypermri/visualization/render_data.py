@@ -35,6 +35,7 @@ from hypermri.visualization.colormap_policy import (
     DEFAULT_SPATIAL_CMAP_SPECTRO,
 )
 from hypermri.visualization.contracts import RenderPayload
+from hypermri.visualization.data_sources import plotted_scan_data
 from hypermri.visualization.geometry import _looks_like_default_index_axis
 from hypermri.visualization.geometry import extract_1d_coord as extract_1d_coord
 from hypermri.visualization.geometry import (
@@ -143,6 +144,84 @@ def curve_range_mean(curves: np.ndarray, first: int, last: int) -> np.ndarray:
     low = min(max(low, 0), n_curve - 1)
     high = min(max(high, 0), n_curve - 1)
     return curves[:, :, low : high + 1, :].mean(axis=2, dtype=curves.dtype)
+
+
+def repetition_spread(
+    curves: np.ndarray, first: int, last: int, *, points: bool
+) -> np.ndarray:
+    """Return the spread of every voxel's curve over a range of repetitions.
+
+    Used for the band (and points) drawn with the curve of averaged
+    repetitions: the mean and the sample standard deviation of the displayed
+    values (the chosen complex part and unit, for example the magnitude of
+    every repetition) at every curve point. The mean of the displayed values
+    can differ from the displayed mean curve, which is the chosen part of the
+    complex mean: magnitudes of repetitions with different phases add up
+    without cancelling.
+
+    Parameters
+    ----------
+    curves : numpy.ndarray
+        Curves of every repetition, shape (rows, columns, n_curve,
+        n_repetitions), such as :attr:`RenderPayload.curve_time_block` with
+        ``repetition_idx`` as time dimension. Not modified.
+    first, last : int
+        Inclusive repetition indices of the range in either order; values
+        outside ``0 .. n_repetitions - 1`` are clipped. The range must hold
+        at least two repetitions.
+    points : bool
+        Also return the value of every repetition in the range.
+
+    Returns
+    -------
+    numpy.ndarray
+        float32 array of shape (rows, columns, n_curve, k): index 0 of the
+        last axis holds the mean and index 1 the standard deviation with
+        ``ddof=1``, both in the units of ``curves``; with ``points`` the next
+        ``last - first + 1`` entries hold the repetitions of the range in
+        order, so ``k`` is 2 or ``3 + last - first``. Non-finite samples are
+        left out of mean and standard deviation; fewer than two finite
+        samples give NaN for both.
+
+    Raises
+    ------
+    ValueError
+        If ``curves`` is not four-dimensional or the range holds fewer than
+        two repetitions.
+
+    Examples
+    --------
+    >>> curves = np.array([1.0, 3.0, 5.0]).reshape(1, 1, 1, 3)
+    >>> repetition_spread(curves, 0, 2, points=True)[0, 0, 0].tolist()
+    [3.0, 2.0, 1.0, 3.0, 5.0]
+    """
+    if np.ndim(curves) != 4:
+        raise ValueError(
+            "repetition_spread needs curves of shape (rows, columns, curve, "
+            f"repetitions); got {np.ndim(curves)} dimensions."
+        )
+    n_repetitions = curves.shape[3]
+    low, high = sorted((int(first), int(last)))
+    low = min(max(low, 0), n_repetitions - 1)
+    high = min(max(high, 0), n_repetitions - 1)
+    if high - low < 1:
+        raise ValueError(
+            "repetition_spread needs at least two repetitions in the range; "
+            f"got {low} to {high}."
+        )
+    chosen = np.asarray(curves[..., low : high + 1], dtype=np.float64)
+    finite = np.isfinite(chosen)
+    count = finite.sum(axis=3)
+    values = np.where(finite, chosen, 0.0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        mean = values.sum(axis=3) / count
+        squares = np.where(finite, (chosen - mean[..., None]) ** 2, 0.0)
+        std = np.sqrt(squares.sum(axis=3) / (count - 1))
+    enough = count >= 2
+    mean = np.where(enough, mean, np.nan)[..., None]
+    std = np.where(enough, std, np.nan)[..., None]
+    parts = (mean, std, chosen) if points else (mean, std)
+    return np.ascontiguousarray(np.concatenate(parts, axis=3), dtype=np.float32)
 
 
 def _display_preprocessing_options(state: PlotState, prefix: str) -> dict[str, Any]:
@@ -663,8 +742,9 @@ class PlotDataModel:
         -------
         xarray.DataArray or None
             ``anatomy_data_override`` when set, else the anatomy itself when
-            it is a DataArray, else its ``primary_data``; None without an
-            anatomy.
+            it is a DataArray, else its ``primary_data``, or its
+            ``scanner_data`` with a warning after a failed raw
+            reconstruction; None without an anatomy.
         """
         if self.anatomy_data_override is not None:
             return self.anatomy_data_override
@@ -673,7 +753,7 @@ class PlotDataModel:
         data = (
             self.anatomy_obj
             if isinstance(self.anatomy_obj, xr.DataArray)
-            else getattr(self.anatomy_obj, "primary_data", None)
+            else plotted_scan_data(self.anatomy_obj, "plot anatomy")
         )
         return data if isinstance(data, xr.DataArray) else None
 
@@ -716,7 +796,7 @@ class PlotDataModel:
         """Return the default display settings for the shown data.
 
         Spectroscopic data start with the ``"turbo"`` colour map, without
-        interpolation and with the ``"Min/Max"`` range. Image data start
+        interpolation and with the ``"Values"`` range. Image data start
         with ``"bone"``, or with ``"turbo"`` when an anatomy lies under them
         (the anatomy itself keeps ``"bone"``), with interpolation and with
         a scale bar.
@@ -752,12 +832,12 @@ class PlotDataModel:
         if is_spectroscopic:
             defaults["cmap"] = DEFAULT_SPATIAL_CMAP_SPECTRO
             defaults["interpolation"] = False
-            defaults["range_mode"] = "Min/Max"
+            defaults["range_mode"] = "Values"
         else:
             defaults["cmap"] = image_cmap
             defaults["interpolation"] = True
             defaults["rotation"] = 0
-            defaults["range_mode"] = "Min/Max"
+            defaults["range_mode"] = "Values"
             defaults["show_scalebar"] = True
 
         return defaults
@@ -794,22 +874,28 @@ class PlotDataModel:
         state: PlotState,
         source_data: xr.DataArray | None = None,
     ) -> np.ndarray | None:
-        """Generate the spectral/temporal reference axis for mapping values to indices."""
+        """Return the displayed spectral or time axis with ``npoints`` values.
+
+        None when the axis is unknown. Imaging scans have no spectral
+        bandwidth, so their frequency axis is empty; frames along
+        ``acquisition_idx`` are then selected and numbered by index.
+        """
         if state.spectral.show_fid:
             dt = self._spectral_dwell_time_s(source_data)
             if dt is None:
                 return None
             return np.arange(npoints, dtype=float) * dt * 1000.0
-        else:
-            try:
-                return get_freq_axis(
-                    self.data_obj,
-                    state.spectral.spec_unit,
-                    getattr(self.data_obj, "cut_off", 0),
-                    npoints,
-                )
-            except Exception:
-                return None
+        try:
+            axis = get_freq_axis(
+                self.data_obj,
+                state.spectral.spec_unit,
+                getattr(self.data_obj, "cut_off", 0),
+                npoints,
+            )
+        except Exception:
+            return None
+        axis = np.asarray(axis, dtype=float)
+        return axis if axis.shape == (npoints,) else None
 
     def _spectral_dwell_time_s(
         self, source_data: xr.DataArray | None = None
@@ -886,16 +972,21 @@ class PlotDataModel:
         data: xr.DataArray,
         dim_name: str,
     ) -> tuple[np.ndarray, str, str]:
-        """Extract the display axis for a dimension, preferring physical time over raw indices."""
+        """Extract the display axis for a dimension, preferring physical time over raw indices.
+
+        The returned name labels the axis: a coordinate's ``long_name``
+        attribute when it has one, otherwise the dimension name.
+        """
         primary_values = extract_1d_coord(data, dim_name)
         if dim_name != "repetition_idx" or not _looks_like_default_index_axis(
             primary_values
         ):
-            unit = "idx"
+            unit, label = "idx", dim_name
             if dim_name in data.coords:
                 coord_attrs = data.coords[dim_name].attrs
                 unit = coord_attrs.get("units", coord_attrs.get("unit", unit))
-            return primary_values, dim_name, unit
+                label = str(coord_attrs.get("long_name") or dim_name)
+            return primary_values, label, unit
 
         for alt_name in ("time_s", "time", "acquisition_time_s"):
             if alt_name not in data.coords:
@@ -935,7 +1026,11 @@ class PlotDataModel:
                 if axis_values is not None:
                     return axis_values, "time", "s"
 
-            primary_data = getattr(self.data_obj, "primary_data", None)
+            try:
+                primary_data = getattr(self.data_obj, "primary_data", None)
+            except Exception:
+                # A failed raw reconstruction offers no time coordinates.
+                primary_data = None
             if isinstance(primary_data, xr.DataArray):
                 for alt_name in ("time_s", "time"):
                     if alt_name not in primary_data.coords:
@@ -1332,18 +1427,22 @@ class PlotDataModel:
         """Return the primary slice at the scanner position of a secondary slice.
 
         Used when a viewer lets the user choose the slice of an anatomy or
-        overlay layer in scanner coordinate mode: the shown primary plane
-        moves to the slice nearest to the chosen one, as in ``plot``.
+        overlay layer: the shown primary plane moves to the slice nearest to
+        the chosen one, as in ``plot``. In scanner coordinate mode
+        (``"xyz"``) the nearest scanner position counts; in ``"rps"`` mode
+        the nearest coordinate along the shared dimension, or the same
+        index without coordinates.
 
         Parameters
         ----------
         primary_data : xarray.DataArray
             Shown scan data with labelled spatial dimensions. Not mutated.
         state : PlotState
-            Display state; read only. ``state.spatial.coordinate_mode`` must
-            be ``"xyz"`` for a match.
+            Display state; read only. ``state.spatial.coordinate_mode``
+            chooses the scanner or the index match.
         target_data : xarray.DataArray
-            Anatomy or overlay samples with scanner x/y/z coordinates in mm.
+            Anatomy or overlay samples; in ``"xyz"`` mode with scanner
+            x/y/z coordinates in mm.
         target_dim : str
             Dimension of ``target_data`` normal to its shown plane, for
             example ``"slice_idx"``.
@@ -1355,16 +1454,24 @@ class PlotDataModel:
         Returns
         -------
         tuple or None
-            None outside scanner coordinate mode or when the chosen slice
-            has no scanner position. Otherwise ``(primary_dim,
+            None when the chosen slice has no scanner position (``"xyz"``)
+            or ``target_dim`` is not a dimension of the shown map
+            (``"rps"``). Otherwise ``(primary_dim,
             primary_index, warning)``: the primary dimension and zero-based
             index to show, both None when the primary data have a single
             slice along that coordinate, and a warning text when the chosen
             slice lies outside the primary slices (else None). A single
             primary slice covers its slice thickness around its position.
         """
-        if not self._uses_xyz_coordinates(state) or target_dim not in target_data.dims:
+        if target_dim not in target_data.dims:
             return None
+        if not self._uses_xyz_coordinates(state):
+            if target_dim not in primary_data.dims:
+                return None
+            index = geometry._nearest_primary_slice_rps(
+                primary_data, target_data, target_dim, int(target_index)
+            )
+            return target_dim, index, None
         try:
             prepared = self._ensure_xyz_coordinates(
                 primary_data, state, scan=self.data_obj
@@ -2539,7 +2646,7 @@ class PlotDataModel:
                     global_min + (state.anatomy.vmin / 100.0) * r,
                     global_min + (state.anatomy.vmax / 100.0) * r,
                 )
-            elif state.anatomy.range_mode in {"Min/Max", "Absolute"}:
+            elif state.anatomy.range_mode == "Values":
                 payload.background_clim = (
                     float(state.anatomy.vmin),
                     float(state.anatomy.vmax),

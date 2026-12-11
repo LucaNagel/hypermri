@@ -19,6 +19,7 @@ import xarray as xr
 
 from hypermri.utils.coordinates.excited_volume import ExcitedVolume, outline_in_plane
 from hypermri.utils.coordinates.grids import assign_xyz_coordinates, has_xyz_coordinates
+from hypermri.visualization.data_sources import plotted_scan_data
 from hypermri.visualization.geometry import display_voxel_centres
 from hypermri.visualization.render_data import PlotDataModel, apply_display_defaults
 from hypermri.visualization.state import PlotState
@@ -82,7 +83,8 @@ def anatomy_data(anatomy: Any) -> xr.DataArray:
     Parameters
     ----------
     anatomy : object or xarray.DataArray
-        Anatomical scan with ``primary_data`` or a DataArray with dimensions
+        Anatomical scan with ``primary_data`` (its ``scanner_data``, with a
+        warning, after a failed raw reconstruction) or a DataArray with dimensions
         ``read_idx`` and ``phase_idx`` (and optionally ``slice_idx``).
 
     Returns
@@ -98,7 +100,7 @@ def anatomy_data(anatomy: Any) -> xr.DataArray:
     """
     data = anatomy if isinstance(anatomy, xr.DataArray) else None
     if data is None:
-        data = getattr(anatomy, "primary_data", None)
+        data = plotted_scan_data(anatomy, "plot_scan anatomy")
     if not isinstance(data, xr.DataArray):
         raise ValueError(
             "plot_scan anatomy needs a DataArray or a scan with primary_data."
@@ -268,9 +270,8 @@ def anatomy_outline_state(
     """Return the start display state of the anatomy plane under an outline.
 
     The defaults of ``plot`` for the anatomy apply; the plane is the one
-    nearest the centre of the volume. In an absolute range mode
-    ("Min/Max", "Absolute") the colour limits start at the finite value
-    range of that plane, as the CSI map does.
+    nearest the centre of the volume. In the range mode ``"Values"``
+    the colour limits start at the finite value range of that plane, as the CSI map does.
 
     Parameters
     ----------

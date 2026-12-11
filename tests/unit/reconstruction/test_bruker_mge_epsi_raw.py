@@ -18,6 +18,7 @@ import pytest
 import xarray as xr
 
 from hypermri.reconstruction.centred_dft import centered_fft, centered_ifft
+from hypermri.reconstruction.layout import echoes_to_acquisition
 from hypermri.reconstruction.selection import find_reconstruction
 from hypermri.reconstruction.strategies.bruker.epsi import (
     BrukerEpsiRawRecoStrategy,
@@ -77,7 +78,12 @@ def test_2d_multislice_lines_reject_phase_factor_not_dividing_matrix():
 
 @pytest.mark.parametrize(
     ("mode", "expected"),
-    [("allEchoes", True), ("positiveEchoes", False), (None, False)],
+    [
+        ("allEchoes", True),
+        ("positiveEchoes", False),
+        ("positiveReadOutEchoes", False),
+        (None, False),
+    ],
 )
 def test_mge_readout_mode(mode, expected):
     method = {} if mode is None else {"EchoAcqMode": mode}
@@ -112,7 +118,9 @@ def _mge_handler(mode):
     )
 
 
-@pytest.mark.parametrize("mode", ["allEchoes", "positiveEchoes"])
+@pytest.mark.parametrize(
+    "mode", ["allEchoes", "positiveEchoes", "positiveReadOutEchoes"]
+)
 def test_mge_kspace_restores_read_order_of_every_echo(mode):
     handler = _mge_handler(mode)
     kspace = BrukerMGERawRecoStrategy().reshape_fid_to_kspace(handler=handler)
@@ -250,11 +258,13 @@ def test_epsi_raw_strategy_is_selected():
 
 
 def test_mge_kspace_has_one_echo_frequency_axis(monkeypatch):
-    """The echo axis is stored once, as ``freq_axis_hz``, with no ``Hz`` copy.
+    """The echoes form ``echo_idx`` in seconds; the frequency axis is stored once.
 
     Three echoes at 2, 5 and 8 ms give a 3 ms spacing, so the axis is
     ``fftshift(fftfreq(3, 3e-3))`` in Hz, the convention of the other
     sequences; exact values, because both sides use the same NumPy call.
+    Without ``acquisition_idx`` it is an attribute, and the conversion to
+    ``acquisition_idx`` attaches it as a coordinate.
     """
     strategy = BrukerMGERawRecoStrategy()
     handler = _mge_handler("positiveEchoes")
@@ -271,9 +281,15 @@ def test_mge_kspace_has_one_echo_frequency_axis(monkeypatch):
 
     labelled = strategy._label_raw_kspace(handler, kspace)
 
-    assert "Hz" not in labelled.coords
-    np.testing.assert_array_equal(
-        labelled["freq_axis_hz"].values,
-        np.fft.fftshift(np.fft.fftfreq(3, d=3e-3)),
-    )
-    assert labelled["freq_axis_hz"].attrs["unit"] == "Hz"
+    expected_hz = np.fft.fftshift(np.fft.fftfreq(3, d=3e-3))
+    assert "acquisition_idx" not in labelled.dims
+    np.testing.assert_allclose(labelled["echo_idx"].values, [2e-3, 5e-3, 8e-3])
+    assert labelled["echo_idx"].attrs == {"unit": "s", "long_name": "Echo time"}
+    assert "Hz" not in labelled.coords and "Hz" not in labelled.attrs
+    np.testing.assert_array_equal(labelled.attrs["freq_axis_hz"], expected_hz)
+
+    spectral = echoes_to_acquisition(labelled)
+
+    np.testing.assert_array_equal(spectral["freq_axis_hz"].values, expected_hz)
+    assert spectral["freq_axis_hz"].attrs["unit"] == "Hz"
+    assert "freq_axis_hz" not in spectral.attrs

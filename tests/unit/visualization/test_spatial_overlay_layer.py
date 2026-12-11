@@ -244,5 +244,8 @@ def test_primary_slice_for_overlay_slice_in_scanner_coordinates():
         )
         is None
     )
+    # In rps the same index counts without slice coordinates, clipped to the
+    # primary slices.
     state.spatial.coordinate_mode = "rps"
-    assert match(2) is None
+    assert match(1) == ("slice_idx", 1, None)
+    assert match(5) == ("slice_idx", primary.sizes["slice_idx"] - 1, None)

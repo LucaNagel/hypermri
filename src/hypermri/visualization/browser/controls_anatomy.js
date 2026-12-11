@@ -22,7 +22,7 @@ function outlineSliceControls(v) {
       v.model.get("_controls").anatomy_slice === index ? null : { anatomy_slice: index },
     );
     needsPython(v, slider);
-    const group = labelled(`anatomy ${outline.slice_dim}`, slider);
+    const group = labelledDim(`anatomy ${outline.slice_label ?? outline.slice_dim}`, outline.slice_dim, slider);
     group.append(value);
     items.push(group);
   }

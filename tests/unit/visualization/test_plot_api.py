@@ -99,7 +99,7 @@ def test_plot_height_can_be_changed_on_the_view():
     [
         ("return_controller", "returns the ScanView"),
         ("enable_mask", "view.tool = 'masks'"),
-        ("quick_fit", "view.tool = 'fit'"),
+        ("quick_fit", "view.tool = 'spectral_fit'"),
         ("anatomy_align", "coordinate_mode='xyz'"),
         ("state_overrides", "PlotState"),
         ("backend", "Plotly"),
@@ -160,7 +160,7 @@ def test_scan_shortcuts_open_their_tool():
     scan = _scan(_csi())
 
     assert MRIExperiment.create_mask(scan).tool == "masks"
-    assert MRIExperiment.interactive_fit(scan).tool == "fit"
+    assert MRIExperiment.interactive_fit(scan).tool == "spectral_fit"
     with pytest.raises(ValueError, match="together"):
         MRIExperiment.interactive_fit(scan, fit_results=xr.Dataset())
 
