@@ -2,6 +2,8 @@
 
 import importlib.util
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import nbformat
@@ -122,3 +124,41 @@ def test_binder_start_limits_blas_to_one_thread():
         assert f"export {variable}=1" in text
     assert text.rstrip().endswith('exec "$@"')
     assert os.access(start, os.X_OK)
+
+
+BLAS_VARIABLES = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+
+
+def _blas_threads_after_conf(read_the_docs):
+    """BLAS thread variables after ``docs/source/conf.py`` ran in a fresh Python."""
+    env = {k: v for k, v in os.environ.items() if k not in BLAS_VARIABLES}
+    env.pop("READTHEDOCS", None)
+    if read_the_docs:
+        env["READTHEDOCS"] = "True"
+    code = (
+        "import os, runpy; runpy.run_path('conf.py'); "
+        f"print([os.environ.get(v) for v in {BLAS_VARIABLES!r}])"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT / "docs" / "source",
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip().splitlines()[-1]
+
+
+def test_read_the_docs_build_limits_blas_to_one_thread():
+    """On Read the Docs the docs build uses one BLAS thread per library.
+
+    The build container may see more cores than it may use, as on Binder, and
+    the spectral fits of the PHIP tutorial ran into the 15-minute limit.
+    """
+    assert _blas_threads_after_conf(read_the_docs=True) == "['1', '1', '1']"
+
+
+def test_local_docs_build_keeps_the_blas_threads():
+    """Other builds leave the BLAS thread count to the libraries."""
+    assert _blas_threads_after_conf(read_the_docs=False) == "[None, None, None]"

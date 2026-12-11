@@ -7,6 +7,15 @@
 import os
 import sys
 
+# Read the Docs may give a build fewer CPUs than its host has cores. BLAS then
+# starts one thread per host core and the threads slow each other down, as on
+# Binder (binder/start). The notebook kernels and the fits of the example
+# views therefore use one thread per BLAS library. Set before NumPy loads.
+ON_READTHEDOCS = os.environ.get("READTHEDOCS") == "True"
+if ON_READTHEDOCS:
+    for _variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ.setdefault(_variable, "1")
+
 sys.path.insert(0, os.path.abspath("../../src"))  # for the source code
 sys.path.insert(0, os.path.abspath("external_docs"))  # for git submodule docs
 
@@ -158,7 +167,6 @@ EXAMPLE_VIEW_TAGS = {
 # Read the Docs stops a build after 15 minutes. There the build leaves out the
 # saved view that fits the four PHIP shots again, and the page omits it; every
 # other build writes it and sets the tag ``phip_fit_view``, which shows it.
-ON_READTHEDOCS = os.environ.get("READTHEDOCS") == "True"
 PHIP_FIT_VIEW = ("phip_stacked_fit", "phip_fit_view")
 
 # Builders of the website. Only they write the example views, the tutorial
