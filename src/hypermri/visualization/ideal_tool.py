@@ -28,6 +28,7 @@ import xarray as xr
 from hypermri.analysis.fitting.execution import ExecutionConfig
 from hypermri.analysis.quantitative import IDEALFitOptions, fit_ideal
 from hypermri.visualization.fit_history import kept_settings, restore_settings
+from hypermri.visualization.spatial_overlay import DISPLAY_RANGE_ATTR
 
 __all__ = [
     "ECHO_DIM",
@@ -51,6 +52,10 @@ ECHO_DIM = "echo_idx"
 
 #: Result variable of the field offset map in Hz.
 FIELD_OFFSET_VARIABLE = "field_offset"
+
+# Percentiles of the field-offset map that set its default colour limits:
+# noise voxels fit to offsets of several kHz and would hide the field map.
+_FIELD_OFFSET_DISPLAY_PERCENTILES = (1.0, 99.0)
 
 # Factor from a unit of the echo coordinate to seconds.
 _SECONDS_PER_UNIT = {"s": 1.0, "ms": 1e-3}
@@ -344,7 +349,11 @@ def ideal_maps(result: xr.Dataset) -> xr.Dataset:
         One magnitude map per component, named after the component, in the
         signal units of the data, and ``field_offset`` in Hz when it was
         fitted. All maps have the voxel dimensions of ``result``; scalar
-        leftover coordinates are dropped.
+        leftover coordinates are dropped. ``field_offset`` carries the 1st
+        and 99th percentile of its finite values as
+        :data:`~hypermri.visualization.spatial_overlay.DISPLAY_RANGE_ATTR`,
+        so that the viewer's default colour limits ignore noise voxels; the
+        values themselves are unchanged.
     """
     amplitudes = result["fit_amps"]
     maps = {
@@ -352,9 +361,21 @@ def ideal_maps(result: xr.Dataset) -> xr.Dataset:
         for name in amplitudes.coords["metabolite"].values
     }
     if FIELD_OFFSET_VARIABLE in result:
-        maps[FIELD_OFFSET_VARIABLE] = result[FIELD_OFFSET_VARIABLE]
+        maps[FIELD_OFFSET_VARIABLE] = _with_display_range(result[FIELD_OFFSET_VARIABLE])
     scalars = [name for name, coord in result.coords.items() if coord.ndim == 0]
     return xr.Dataset(maps).drop_vars(scalars, errors="ignore")
+
+
+def _with_display_range(field_offset: xr.DataArray) -> xr.DataArray:
+    """Return the field-offset map with percentile colour limits attached."""
+    values = np.asarray(field_offset.values, dtype=float)
+    finite = values[np.isfinite(values)]
+    if finite.size == 0:
+        return field_offset
+    low, high = np.percentile(finite, _FIELD_OFFSET_DISPLAY_PERCENTILES)
+    if not low < high:
+        return field_offset
+    return field_offset.assign_attrs({DISPLAY_RANGE_ATTR: (float(low), float(high))})
 
 
 def ideal_summary(result: xr.Dataset) -> str:
