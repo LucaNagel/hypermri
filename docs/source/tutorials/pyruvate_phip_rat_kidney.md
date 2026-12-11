@@ -200,6 +200,15 @@ for name, freq in start_freqs_hz.items():
 
 ## Fitting the spectra
 
+The coil has two receive channels, and only the first one (`channel_idx` 0)
+holds the signal; the second one is about 60 times weaker. The fit therefore
+uses only the first channel, which halves its run time. `[0]` in square
+brackets keeps `channel_idx` as a dimension of length one:
+
+```{code-cell} ipython3
+signal_channel = [0]
+```
+
 `def_fit_params` turns the settings into an xarray Dataset with the
 dimensions and coordinates of the data, so that different voxels could also
 get different bounds. Each line may move by up to 40 Hz from its start
@@ -215,7 +224,7 @@ from hypermri.analysis.spectroscopy.fitting import def_fit_params, fit_spectrum
 
 metabolites = list(start_freqs_hz)
 fit_params = def_fit_params(
-    data=nspect_2.data,
+    data=nspect_2.data.isel(channel_idx=signal_channel),
     fit_params={
         "metabs": metabolites,
         "metabs_freqs_hz": list(start_freqs_hz.values()),
@@ -229,14 +238,16 @@ fit_params = def_fit_params(
 fit_params
 ```
 
-`fit_spectrum` fits every repetition and channel. The result is again an
-xarray Dataset with the coordinates of the data. On a laptop one fit of a
-scan takes about 10 seconds; on Binder, which gives a session one CPU, about
-one minute. This tutorial fits nine scans in all (the stack below fits the
-four shots again), about 10 minutes on Binder.
+`fit_spectrum` fits every repetition of the selected channel. The result is
+again an xarray Dataset with the coordinates of the data. On a laptop one fit
+of a scan takes about 7 seconds; on Binder, which gives a session one CPU,
+about 40 seconds. This tutorial fits each of the four shots once (the
+stack below fits them again), about 5 minutes on Binder.
 
 ```{code-cell} ipython3
-fit_results = fit_spectrum(data=nspect_2.data, fit_params=fit_params)
+fit_results = fit_spectrum(
+    data=nspect_2.data.isel(channel_idx=signal_channel), fit_params=fit_params
+)
 list(fit_results.data_vars)
 ```
 
@@ -307,10 +318,18 @@ fig.tight_layout()
 
 ## Comparing the four injections
 
-The same fit parameters fit all four shots:
+The same fit parameters fit the other three shots; the second shot keeps
+its fit from above:
 
 ```{code-cell} ipython3
-shot_fits = [fit_spectrum(data=shot.data, fit_params=fit_params) for shot in shots]
+shot_fits = [
+    fit_results
+    if shot is nspect_2
+    else fit_spectrum(
+        data=shot.data.isel(channel_idx=signal_channel), fit_params=fit_params
+    )
+    for shot in shots
+]
 ```
 
 To compare the signal between the shots, we divide it by the noise. The first
@@ -420,7 +439,10 @@ covers all of them:
 ```{code-cell} ipython3
 :tags: [skip-execution]
 
-fit_results_stacked = fit_spectrum(data=run_data_stacked.data, fit_params=fit_params)
+fit_results_stacked = fit_spectrum(
+    data=run_data_stacked.data.isel(channel_idx=signal_channel),
+    fit_params=fit_params,
+)
 ```
 
 ```python

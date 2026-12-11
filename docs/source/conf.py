@@ -161,6 +161,11 @@ EXAMPLE_VIEW_TAGS = {
 ON_READTHEDOCS = os.environ.get("READTHEDOCS") == "True"
 PHIP_FIT_VIEW = ("phip_stacked_fit", "phip_fit_view")
 
+# Builders of the website. Only they write the example views, the tutorial
+# notebooks and the card images; the epub builder also has the format "html"
+# but cannot show them, so ``app.builder.format`` is not a sufficient check.
+WEBSITE_BUILDERS = ("html", "dirhtml")
+
 templates_path = ["_templates"]
 exclude_patterns = [
     "api/generated/**",
@@ -284,7 +289,7 @@ def _show_example_views(app):
                 dataset,
                 dataset,
             )
-        elif app.builder.name in ("html", "dirhtml"):
+        elif app.builder.name in WEBSITE_BUILDERS:
             app.tags.add(tag)
             if dataset == PHIP_DATASET and not ON_READTHEDOCS:
                 app.tags.add(PHIP_FIT_VIEW[1])
@@ -309,7 +314,7 @@ def _write_tutorial_notebooks(app, exception):
     """
     from pathlib import Path
 
-    if exception is None and app.builder.format == "html":
+    if exception is None and app.builder.name in WEBSITE_BUILDERS:
         _load_script("build_docs_notebooks").build_notebooks(Path(app.outdir))
 
 
@@ -322,7 +327,7 @@ def _write_example_views(app, exception):
     """
     from pathlib import Path
 
-    if exception is not None:
+    if exception is not None or app.builder.name not in WEBSITE_BUILDERS:
         return
     view, view_tag = PHIP_FIT_VIEW
     for dataset, (tag, _cached) in EXAMPLE_VIEW_TAGS.items():
@@ -346,7 +351,7 @@ def _write_tutorial_thumbnails(app, exception):
 
     from sphinx.util import logging
 
-    if exception is not None or app.builder.format != "html":
+    if exception is not None or app.builder.name not in WEBSITE_BUILDERS:
         return
     logger = logging.getLogger(__name__)
     try:
