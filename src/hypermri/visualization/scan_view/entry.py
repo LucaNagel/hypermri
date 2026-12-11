@@ -77,6 +77,9 @@ def plot_scan(
     state: PlotState | None = None,
     settings_context: str | None = None,
     name: str = "",
+    show_image: bool = True,
+    show_spectrum: bool = True,
+    show_timeseries: bool = True,
     image_only: bool = False,
     slice_indices: Mapping[str, int] | None = None,
     show_timings: bool = False,
@@ -215,9 +218,17 @@ def plot_scan(
     name : str, optional
         Name shown above the plots, for example the scan's name; see
         :attr:`ScanView.name`. The empty string shows no name.
+    show_image : bool, optional
+        Show the image panel. Default True.
+    show_spectrum : bool, optional
+        Show the curve panel (the spectrum of the selected voxel, or its
+        curve along another dimension). Default True.
+    show_timeseries : bool, optional
+        Show the time panel (the time course over repetitions). Default True.
     image_only : bool, optional
-        Show only the image, without the curve and time panels, for a view
-        whose curve position follows another view of the same scan
+        Show only the image, without the curve and time panels, overriding
+        ``show_spectrum`` and ``show_timeseries``; for a view whose curve
+        position follows another view of the same scan
         (:meth:`ScanView.link_frames`).
     slice_indices : mapping of str to int or None, optional
         Start position as source indices by dimension name, for example
@@ -429,6 +440,9 @@ def plot_scan(
         variables=variables,
         metabolite_split=metabolite_split,
         echo_spectrum=echo_spectrum,
+        show_image=show_image,
+        show_spectrum=show_spectrum,
+        show_timeseries=show_timeseries,
         image_only=image_only,
     )
     if (

@@ -217,6 +217,13 @@ class ScanView(
         of which is ``data``. The browser then offers an "echoes as
         spectrum" switch; :meth:`set_echoes_as_spectrum` changes it. None
         offers no switch.
+    show_image : bool, optional
+        Show the image panel. Default True.
+    show_spectrum : bool, optional
+        Show the curve panel (the spectrum of the selected voxel, or its
+        curve along another dimension). Default True.
+    show_timeseries : bool, optional
+        Show the time panel (the time course over repetitions). Default True.
     image_only : bool, optional
         Show only the image panel, without the curve and time panels, for
         example for a second view of the same scan over another anatomy
@@ -373,14 +380,27 @@ class ScanView(
         variables: dict[str, xr.DataArray] | None = None,
         metabolite_split: tuple[xr.DataArray, xr.DataArray] | None = None,
         echo_spectrum: tuple[xr.DataArray, xr.DataArray] | None = None,
+        show_image: bool = True,
+        show_spectrum: bool = True,
+        show_timeseries: bool = True,
         image_only: bool = False,
     ) -> None:
         super().__init__()
         # Without the curve and time panels the view shows only its image;
         # the curve position then comes from link_frames.
-        self._layout = (
-            browser_layout(panels=("image",)) if image_only else browser_layout()
-        )
+        if image_only:
+            panels = ("image",)
+        else:
+            panels = tuple(
+                name
+                for name, shown in (
+                    ("image", show_image),
+                    ("curve", show_spectrum),
+                    ("time", show_timeseries),
+                )
+                if shown
+            )
+        self._layout = browser_layout(panels=panels)
         self._data = data
         self._variables = dict(variables or {})
         self._variable = next(
