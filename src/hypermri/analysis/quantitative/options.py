@@ -151,6 +151,11 @@ class T2FitOptions:
         ``"echo_idx"``. Scan fitting requires that standard dimension.
     execution : ExecutionConfig or None, optional
         Shared voxel worker settings; None preserves executor defaults.
+    solver : str or None, optional
+        ``"least_squares"`` (default) fits every voxel with bounded
+        nonlinear least squares. ``"golden_section"`` fits every voxel at
+        once with a vectorized golden-section search; faster, with S0 the
+        magnitude of the closed-form fitted amplitude.
 
     Notes
     -----
@@ -170,6 +175,7 @@ class T2FitOptions:
     maximum_t2_ms: float | None = None
     dynamic_dim: str | None = None
     execution: ExecutionConfig | None = None
+    solver: str | None = None
 
 
 @dataclass(frozen=True)

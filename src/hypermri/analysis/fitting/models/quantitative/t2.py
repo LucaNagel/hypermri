@@ -17,6 +17,8 @@ import xarray as xr
 from scipy.optimize import least_squares
 
 from hypermri.analysis.fitting.execution import copy_execution_params
+from hypermri.analysis.fitting.golden_section import fit_exponential_decay
+from hypermri.analysis.fitting.result_metadata import attach_fit_metadata
 
 MODEL_ID = "t2"
 RESULT_MODEL_NAME = "monoexponential_t2"
@@ -26,6 +28,10 @@ _MILLISECONDS_PER_SECOND = 1000.0
 _DEFAULT_SIGNAL_THRESHOLD = 1e-5
 _MINIMUM_VALID_ECHOES = 3
 _MAXIMUM_T2_S = 5.0
+_SOLVERS = ("least_squares", "golden_section")
+# Degenerate fallback only (no positive echo time): lower T2 bound of the
+# golden-section solver when the data give no better one, seconds.
+_MINIMUM_DECAY_T2_S = 1e-4
 
 
 def _validate_options(params):
@@ -38,6 +44,7 @@ def _validate_options(params):
         "fit_type",
         "model_id",
         "model_name",
+        "solver",
     }
     unknown = set(params) - allowed
     if unknown:
@@ -63,6 +70,9 @@ def _validate_options(params):
     dim = params.get("dynamic_dim", "echo_idx")
     if not isinstance(dim, str) or not dim:
         raise TypeError("T2 dynamic_dim must be a nonempty dimension name.")
+    solver = params.get("solver") or "least_squares"
+    if not isinstance(solver, str) or solver not in _SOLVERS:
+        raise ValueError(f"T2 solver must be one of {_SOLVERS}; got {solver!r}.")
     if "use_multiprocessing" in params and not isinstance(
         params["use_multiprocessing"], bool
     ):
@@ -118,10 +128,12 @@ def prepare_t2_fit_params_dataset(
         seconds, contain at least three finite nonnegative times and at least
         two distinct times. Remaining dimensions identify independent voxels.
     fit_params : dict or xarray.Dataset or None, optional
-        Signal threshold, upper T2 bound ``maximum_t2_ms`` (ms), dynamic_dim
-        and shared worker settings. None retains model defaults (threshold
-        1e-5, maximum 5000 ms, echo_idx). Prepared attributes are copied.
-        Unknown settings fail explicitly. No input or option mutation occurs.
+        Signal threshold, upper T2 bound ``maximum_t2_ms`` (ms), dynamic_dim,
+        ``solver`` (``"least_squares"`` or ``"golden_section"``) and shared
+        worker settings. None retains model defaults (threshold 1e-5,
+        maximum 5000 ms, echo_idx, least_squares). Prepared attributes are
+        copied. Unknown settings fail explicitly. No input or option mutation
+        occurs.
     return_params_info : bool, optional
         Return None after validation instead of preparing a Dataset.
 
@@ -154,6 +166,7 @@ def prepare_t2_fit_params_dataset(
         "maximum_t2_ms": float(
             params.get("maximum_t2_ms", _MAXIMUM_T2_S * _MILLISECONDS_PER_SECOND)
         ),
+        "solver": params.get("solver") or "least_squares",
     }
     copy_execution_params(params, attrs)
     return xr.Dataset(attrs=attrs)
@@ -207,6 +220,74 @@ def _fit_decay(signal, times_s, threshold, maximum_t2_s=_MAXIMUM_T2_S):
         "s0": s0,
         "rss_t2": float(np.sum(residuals**2)),
     }
+
+
+def fit_t2_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Dataset:
+    """Fit T2 for every voxel at once via a vectorized golden-section search.
+
+    Echoes below the signal threshold are excluded; a voxel with fewer than
+    ``_MINIMUM_VALID_ECHOES`` remaining is NaN. S0 is the magnitude of the
+    closed-form fitted amplitude. The decay search is bounded below by the
+    smallest positive echo time.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        Real or complex echo signal.
+    params : dict
+        Prepared T2 settings, as returned by
+        :func:`prepare_t2_fit_params_dataset`.
+
+    Returns
+    -------
+    xarray.Dataset
+        t2 (ms), s0 and rss_t2 per voxel, with echo_times_s and fit metadata.
+    """
+    dim = params.get("dynamic_dim", "echo_idx")
+    times_s = _echo_times(data, dim)
+    threshold = params.get("signal_threshold", _DEFAULT_SIGNAL_THRESHOLD)
+    bound_s = maximum_t2_s(params)
+
+    axis = data.dims.index(dim)
+    voxel_dims = [d for d in data.dims if d != dim]
+    magnitude = np.abs(np.moveaxis(np.asarray(data.values), axis, -1)).astype(np.float64)
+    mask = np.isfinite(magnitude) & (magnitude > threshold)
+    valid_count = np.count_nonzero(mask, axis=-1)
+
+    positive_times = times_s[times_s > 0]
+    minimum_t2_s = float(positive_times.min()) if positive_times.size else _MINIMUM_DECAY_T2_S
+    decay, scale, rss = fit_exponential_decay(
+        times_s,
+        magnitude,
+        bounds=(1.0 / bound_s, 1.0 / minimum_t2_s),
+        weights=mask.astype(np.float64),
+    )
+    t2_s = 1.0 / decay
+    failed = valid_count < _MINIMUM_VALID_ECHOES
+    t2_ms = np.where(failed, np.nan, t2_s * _MILLISECONDS_PER_SECOND)
+    s0 = np.where(failed, np.nan, np.abs(scale))
+    rss_t2 = np.where(failed, np.nan, rss)
+
+    coords = {
+        name: coord for name, coord in data.coords.items() if dim not in coord.dims
+    }
+    output = xr.Dataset(
+        {
+            "t2": (voxel_dims, t2_ms),
+            "s0": (voxel_dims, s0),
+            "rss_t2": (voxel_dims, rss_t2),
+        },
+        coords=coords,
+    )
+    return attach_fit_metadata(
+        output_dataset=output,
+        data=data,
+        fit_type=MODEL_ID,
+        fit_params=params,
+        model_name=RESULT_MODEL_NAME,
+        model_equation=MODEL_EQUATION,
+        dynamic_dim=dim,
+    )
 
 
 def _attach_metadata(result, data, params):

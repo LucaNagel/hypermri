@@ -85,6 +85,17 @@ function curveFitControls(v) {
       (value) => sendCurveFit(v, "option", { name: "maximum_t2_ms", value }),
     );
     items.push(labelled("max T2 ms", maximum));
+    const solver = select(
+      [
+        ["Least squares", "least_squares"],
+        ["Golden section", "golden_section"],
+      ],
+      settings.solver,
+    );
+    solver.title = "Per-voxel solver; golden section fits every voxel at once "
+      + "but does not bound S0 during optimization";
+    solver.addEventListener("change", () => sendCurveFit(v, "option", { name: "solver", value: solver.value }));
+    items.push(labelled("solver", solver));
   }
   const test = button("Test fit", "Fit only the selected voxel with these settings");
   const run = button(
