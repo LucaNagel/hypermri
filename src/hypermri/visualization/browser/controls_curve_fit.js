@@ -96,6 +96,18 @@ function curveFitControls(v) {
       + "but does not bound S0 during optimization";
     solver.addEventListener("change", () => sendCurveFit(v, "option", { name: "solver", value: solver.value }));
     items.push(labelled("solver", solver));
+    const threshold = element("input");
+    threshold.type = "number";
+    threshold.step = "any";
+    threshold.min = "0";
+    threshold.style.width = "5em";
+    threshold.value = Number.isFinite(settings.signal_threshold) ? String(settings.signal_threshold) : "";
+    threshold.title = "Minimum included echo magnitude, in signal units; empty or 0 excludes nothing";
+    threshold.addEventListener("change", () => {
+      const value = threshold.value === "" ? null : Number(threshold.value);
+      sendCurveFit(v, "option", { name: "signal_threshold", value });
+    });
+    items.push(labelled("min signal", threshold));
   }
   const test = button("Test fit", "Fit only the selected voxel with these settings");
   const run = button(
