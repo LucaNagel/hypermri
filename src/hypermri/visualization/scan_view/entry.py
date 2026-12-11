@@ -24,7 +24,9 @@ from hypermri.visualization.spatial_overlay import (
     active_overlay_source_catalog,
     apply_overlay_start_state,
     normalize_overlays,
+    overlay_default_range,
     overlay_source_catalogs,
+    overlay_value_range,
 )
 from hypermri.visualization.state import (
     PlotState,
@@ -51,6 +53,7 @@ from hypermri.visualization.scan_view.data_choice import (  # noqa: E402
 )
 from hypermri.visualization.scan_view.layers import (  # noqa: E402
     _drawable_overlay_names,
+    _overlay_source,
 )
 from hypermri.visualization.scan_view.options import (  # noqa: E402
     SCAN_SETTINGS_CONTEXT,
@@ -427,6 +430,23 @@ def plot_scan(
         # The shared default or a saved layer may be a fitted spectrum, which
         # is no layer, or one the overlay passed now does not offer.
         state.overlay.active_variable = drawable[0]
+    if (
+        not state_given
+        and not getattr(state, "_loaded_from_persistence", False)
+        and state.overlay.active_variable
+    ):
+        # The overlay starts at its own default range (median of its values
+        # plus and minus twice the median, clamped to its own min/max), as
+        # set_overlay does when the layer changes.
+        layer_data = model.preprocess_spatial_overlay(
+            model.reduce_spatial_overlay(
+                _overlay_source(overlays, state.overlay.active_variable), state
+            ),
+            state,
+        )
+        state.overlay.vmin, state.overlay.vmax = overlay_default_range(
+            layer_data, overlay_value_range(layer_data), state.overlay.range_mode
+        )
     _, catalog = active_overlay_source_catalog(
         overlays, overlay_sources, state.overlay.active_variable
     )

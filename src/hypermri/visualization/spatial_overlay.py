@@ -39,6 +39,7 @@ __all__ = [
     "default_overlay_variable",
     "load_overlay_source",
     "normalize_overlays",
+    "overlay_default_range",
     "overlay_source_catalogs",
     "overlay_value_range",
     "overlay_variable_names",
@@ -434,6 +435,55 @@ def overlay_value_range(data: xr.DataArray) -> tuple[float, float] | None:
     if finite.size == 0:
         return None
     return float(np.min(finite)), float(np.max(finite))
+
+
+def overlay_default_range(
+    data: xr.DataArray,
+    value_range: tuple[float, float] | None,
+    range_mode: str,
+) -> tuple[float, float]:
+    """Return the default overlay colour limits, in ``range_mode`` units.
+
+    The default covers the median of ``data``'s finite values plus and minus
+    twice the median, clamped to ``value_range`` so a long tail does not
+    stretch the default colour scale. ``range_mode`` ``"Percentage"``
+    expresses this as 0-100 of ``value_range``; ``"Min/Max"`` returns it
+    directly in overlay units.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        Overlay samples as for :func:`overlay_value_range`.
+    value_range : tuple of float or None
+        Finite (minimum, maximum) of ``data``, as from
+        :func:`overlay_value_range`; None when no sample is finite.
+    range_mode : {"Percentage", "Min/Max"}
+        ``state.overlay.range_mode``.
+
+    Returns
+    -------
+    tuple of float
+        (vmin, vmax) in the units ``range_mode`` implies.
+    """
+    if value_range is None:
+        return (0.0, 100.0) if range_mode == "Percentage" else (0.0, 1.0)
+    low, high = value_range
+    values = np.asarray(data.values)
+    if np.iscomplexobj(values):
+        values = np.abs(values)
+    finite = values[np.isfinite(values)]
+    default_low, default_high = value_range
+    if finite.size:
+        median = float(np.median(finite))
+        bounds = sorted((median - 2 * median, median + 2 * median))
+        default_low = float(np.clip(bounds[0], low, high))
+        default_high = float(np.clip(bounds[1], low, high))
+    if range_mode != "Percentage":
+        return default_low, default_high
+    span = high - low
+    if span <= 0:
+        return 0.0, 100.0
+    return (default_low - low) / span * 100.0, (default_high - low) / span * 100.0
 
 
 def overlay_source_catalogs(
