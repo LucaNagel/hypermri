@@ -12,7 +12,7 @@ responses.
 ## Release authority
 
 Luca Nagel is the sole release approver for `0.1.0rc1`, `0.1.0`,
-`0.1.1`, `0.1.2`, `0.1.3`, `0.1.4` and `0.1.5`. His explicit approval is required for code quality, scientific reference values, privacy
+`0.1.1`, `0.1.2`, `0.1.3`, `0.1.4`, `0.1.5` and `0.2.0`. His explicit approval is required for code quality, scientific reference values, privacy
 review, the public snapshot, and publication. Approval does not replace the
 separate requirement to complete the copyright/rights review and satisfy every
 release gate documented in `docs/source/development/release.rst`.
