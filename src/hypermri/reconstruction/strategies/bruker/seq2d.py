@@ -21,7 +21,11 @@ from .._common import (
     debug_log_recon_strategy,
 )
 from ..base import BaseRecoStrategy, _has_spectral_axis
-from .bssfp import movie_echo_times_s
+from .bssfp import (
+    MOVIE_ECHO_SCANNER_NOTE,
+    echo_image_times_s,
+    movie_echo_times_s,
+)
 from .geometry import _attach_image_geometry
 
 logger = init_default_logger(
@@ -1196,7 +1200,20 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
                             "echoes but PVM_NMovieFrames is "
                             f"{movie_echo_times.size}."
                         )
-                    coords[dim] = (dim, movie_echo_times, echo_axis_attrs("s"))
+                    logger.warning(f"{method.get('Method')}: {MOVIE_ECHO_SCANNER_NOTE}")
+                    coords[dim] = (
+                        dim,
+                        movie_echo_times,
+                        {**echo_axis_attrs("s"), "note": MOVIE_ECHO_SCANNER_NOTE},
+                    )
+                elif (echo_image_times := echo_image_times_s(method)) is not None:
+                    if echo_image_times.size != size:
+                        raise ValueError(
+                            f"2dseq of {method.get('Method')!r} holds {size} "
+                            "echoes but PVM_NEchoImages is "
+                            f"{echo_image_times.size}."
+                        )
+                    coords[dim] = (dim, echo_image_times, echo_axis_attrs("s"))
                 elif len(effective_te) >= size:
                     coords[dim] = (
                         dim,
@@ -1682,6 +1699,21 @@ class Brukerseq2dRecoStrategy(BaseRecoStrategy):
             visu_pars, seq2d.shape, actual_dims_order, frame_groups
         )
         coords_dict.update(visu_coords)
+        # Multi-echo bSSFP methods with FG_ECHO frames list no echo times in
+        # visu_pars; their method file gives the first echo and the spacing.
+        echo_image_times = echo_image_times_s(getattr(handler, "method", None) or {})
+        if echo_image_times is not None and "echo_idx" in shape_dict:
+            if echo_image_times.size != shape_dict["echo_idx"]:
+                raise ValueError(
+                    f"2dseq of {handler.method.get('Method')!r} holds "
+                    f"{shape_dict['echo_idx']} echoes but PVM_NEchoImages is "
+                    f"{echo_image_times.size}."
+                )
+            coords_dict["echo_idx"] = (
+                "echo_idx",
+                echo_image_times,
+                echo_axis_attrs("s"),
+            )
         # FAIR effective times retain the established slice offsets, using
         # the selected reconstruction's declared base times when available.
         if "inversion_idx" in shape_dict:

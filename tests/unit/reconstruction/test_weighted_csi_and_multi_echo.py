@@ -2,7 +2,8 @@
 
 All handlers and samples are invented: a 3 x 2 CSI matrix with signed steps
 ``[0, -1, 1]`` and ``[0, -1]`` (positions ``[1, 0, 2]`` and ``[1, 0]``), and a
-4 x 2 bSSFP matrix with three echoes. No scanner data or metadata are used.
+4 x 2 bSSFP matrix with three echoes, and a 4 x 4 x 2 3D bSSFP matrix with
+three echoes read after each RF pulse. No scanner data or metadata are used.
 """
 
 from __future__ import annotations
@@ -16,8 +17,10 @@ import xarray as xr
 from hypermri.reconstruction.csi_raw import sort_csi_encoding_grid
 from hypermri.reconstruction.strategies.bruker.bssfp import (
     BrukerBssfpRawRecoStrategy,
+    echo_image_times_s,
     movie_echo_times_s,
     multi_echo_times_s,
+    sort_movie_echo_kspace,
 )
 from hypermri.reconstruction.strategies.bruker.csi import BrukerCsiRecoStrategy
 from hypermri.sequence_mapping import method_name_to_sequence_id
@@ -147,6 +150,31 @@ def test_incomplete_movie_frame_echo_parameters_are_rejected(parameters):
         movie_echo_times_s({"Method": MOVIE_ECHO, **parameters})
 
 
+ECHO_IMAGES = "<User:me_bssfp_jakob>"
+
+
+def test_echo_image_times_follow_echo_time_and_spacing():
+    method = {
+        "Method": ECHO_IMAGES,
+        "PVM_NEchoImages": 3,
+        "PVM_EchoTime": 0.5,
+        "EchoSpacing": 2.0,
+    }
+    np.testing.assert_allclose(
+        echo_image_times_s(method), [0.0005, 0.0025, 0.0045], atol=1e-15
+    )
+    assert method_name_to_sequence_id(ECHO_IMAGES) == "bssfp"
+    # Movie-frame echoes are counted by another parameter.
+    assert echo_image_times_s({**method, "Method": MOVIE_ECHO}) is None
+    assert movie_echo_times_s(method) is None
+
+
+def test_incomplete_echo_image_parameters_are_rejected():
+    method = {"Method": ECHO_IMAGES, "PVM_EchoTime": 0.5, "EchoSpacing": 2.0}
+    with pytest.raises(ValueError, match="PVM_NEchoImages"):
+        echo_image_times_s(method)
+
+
 def _multi_echo_handler(monkeypatch, *, n_slices=1):
     """Patch the reader to return three echoes labelled 1, 2 and 3."""
     raw = np.zeros((4, 2, 3, 1, 1), dtype=complex)
@@ -203,3 +231,177 @@ def test_bssfp_counts_echoes_from_the_echo_delays():
     scan = BSSFP.__new__(BSSFP)
     scan.handler = handler
     assert scan.get_nechoes() == 5
+
+
+# 3D multi-echo bSSFP: matrix 4 (read) x 4 (phase) x 2 (partition), three
+# echoes, two repetitions. Phase fractions k / 2 with k in [-2, 1], partition
+# fractions k / 1 with k in [-1, 0]. The list order is shuffled so that a
+# reconstruction that ignored the lists would place the lines elsewhere.
+MATRIX_3D = (4, 4, 2)
+PHASE_STEPS = [0, -2, 1, -1, 1, 0, -1, -2]
+PARTITION_STEPS = [-1, 0, 0, -1, -1, 0, 0, -1]
+PHASE_FRACTIONS = [k / 2 for k in PHASE_STEPS]
+PARTITION_FRACTIONS = [float(k) for k in PARTITION_STEPS]
+
+
+def _movie_echo_samples(padding=0):
+    """Return fid samples whose value encodes (repetition, line, echo, read)."""
+    readouts = np.zeros((2, 8, 3, 4 + padding), dtype=complex)
+    for rep in range(2):
+        for line in range(8):
+            for echo in range(3):
+                readouts[rep, line, echo, :4] = (
+                    1000 * rep + 100 * line + 10 * echo + np.arange(4)
+                )
+    return readouts.reshape(-1)
+
+
+def test_movie_echo_lines_follow_the_phase_lists_with_echoes_innermost():
+    kspace = sort_movie_echo_kspace(
+        _movie_echo_samples(padding=4),
+        PHASE_FRACTIONS,
+        PARTITION_FRACTIONS,
+        matrix=MATRIX_3D,
+        n_echoes=3,
+        n_repetitions=2,
+        samples_per_readout=8,
+    )
+    assert kspace.shape == (4, 4, 2, 3, 2)
+    for line, (k1, k2) in enumerate(zip(PHASE_STEPS, PARTITION_STEPS, strict=True)):
+        for echo in range(3):
+            for rep in range(2):
+                np.testing.assert_array_equal(
+                    kspace[:, k1 + 2, k2 + 1, echo, rep],
+                    1000 * rep + 100 * line + 10 * echo + np.arange(4),
+                )
+
+
+@pytest.mark.parametrize(
+    ("phase", "partition", "match"),
+    [
+        (PHASE_FRACTIONS[:-1], PARTITION_FRACTIONS[:-1], "one entry per"),
+        ([0.0] * 8, PARTITION_FRACTIONS, "twice"),
+        ([0.25] + PHASE_FRACTIONS[1:], PARTITION_FRACTIONS, "ACQ_spatial_phase_1"),
+        (PHASE_FRACTIONS, [1.0] + PARTITION_FRACTIONS[1:], "ACQ_spatial_phase_2"),
+    ],
+)
+def test_invalid_movie_echo_phase_lists_are_rejected(phase, partition, match):
+    with pytest.raises(ValueError, match=match):
+        sort_movie_echo_kspace(
+            _movie_echo_samples(),
+            phase,
+            partition,
+            matrix=MATRIX_3D,
+            n_echoes=3,
+            n_repetitions=2,
+            samples_per_readout=4,
+        )
+
+
+def test_movie_echo_fid_size_must_match_the_loops():
+    with pytest.raises(ValueError, match="does not match the declared loops"):
+        sort_movie_echo_kspace(
+            _movie_echo_samples()[:-1],
+            PHASE_FRACTIONS,
+            PARTITION_FRACTIONS,
+            matrix=MATRIX_3D,
+            n_echoes=3,
+            n_repetitions=2,
+            samples_per_readout=4,
+        )
+
+
+def _movie_echo_handler(samples, **method_changes):
+    method = {
+        "Method": MOVIE_ECHO,
+        "PVM_EncMatrix": list(MATRIX_3D),
+        "PVM_EncNReceivers": 1,
+        "PVM_NMovieFrames": 3,
+        "PVM_EchoTime": 1.5,
+        "EchoSpacing": 1.0,
+        **method_changes,
+    }
+    acqp = {
+        "ACQ_size": [8, 4, 2],
+        "NR": 2,
+        "GO_block_size": "Standard_KBlock_Format",
+        "GO_raw_data_format": "GO_32BIT_SGN_INT",
+        "BYTORDA": "little",
+        "ACQ_spatial_phase_1": PHASE_FRACTIONS,
+        "ACQ_spatial_phase_2": PARTITION_FRACTIONS,
+    }
+    return SimpleNamespace(
+        matrix=np.array(MATRIX_3D),
+        spatial_dimension="3D",
+        method=method,
+        acqp=acqp,
+        load_fid_file=lambda: samples.copy(),
+    )
+
+
+def test_3d_movie_echo_scan_is_transformed_in_three_dimensions(monkeypatch):
+    """Each readout of 4 int32 pairs is padded to a 1024-byte block."""
+    captured = {}
+
+    def finish(self, handler, kspace, dims, **kw):
+        captured.update(kw, kspace=kspace)
+        return xr.DataArray(kspace, dims=dims)
+
+    monkeypatch.setattr(BrukerBssfpRawRecoStrategy, "_finish_reconstruction", finish)
+    samples = _movie_echo_samples(padding=124)
+    handler = _movie_echo_handler(samples)
+    image = BrukerBssfpRawRecoStrategy().reconstruct(handler)
+
+    assert image.dims == (
+        "read_idx",
+        "phase_idx",
+        "slice_idx",
+        "echo_idx",
+        "repetition_idx",
+        "channel_idx",
+    )
+    assert captured["spatial_dims"] == ("read_idx", "phase_idx", "slice_idx")
+    np.testing.assert_allclose(image.echo_idx, [0.0015, 0.0025, 0.0035], atol=1e-15)
+    assert image.echo_idx.attrs["unit"] == "s"
+    np.testing.assert_array_equal(
+        image.isel(phase_idx=2, slice_idx=0, echo_idx=1, repetition_idx=1).squeeze(),
+        1000 + 10 + np.arange(4),
+    )
+    np.testing.assert_array_equal(handler.load_fid_file(), samples)
+
+
+def test_3d_movie_echo_reconstruction_is_repeatable(monkeypatch):
+    """Without FOV shift the finisher only transforms; no geometry is needed."""
+    monkeypatch.setattr(
+        "hypermri.reconstruction.strategies.bruker.cartesian._attach_image_geometry",
+        lambda data, handler: data,
+    )
+    samples = _movie_echo_samples(padding=124)
+    handler = _movie_echo_handler(samples)
+    strategy = BrukerBssfpRawRecoStrategy()
+    options = {"shift_xarray": False, "append_parameters": False}
+    first = strategy.reconstruct(handler, **options)
+    second = strategy.reconstruct(handler, **options)
+    xr.testing.assert_identical(first, second)
+    assert first.dtype == np.complex64
+
+
+@pytest.mark.parametrize(
+    ("changes", "match"),
+    [
+        ({"PVM_EncMatrix": [4, 2, 2]}, "fully sampled"),
+        ({"PVM_EncNReceivers": 2}, "one receiver"),
+        ({"EchoSpacing": None}, "EchoSpacing"),
+    ],
+)
+def test_unsupported_3d_movie_echo_scans_are_refused(changes, match):
+    handler = _movie_echo_handler(_movie_echo_samples(padding=124), **changes)
+    with pytest.raises(ValueError, match=match):
+        BrukerBssfpRawRecoStrategy().reconstruct(handler)
+
+
+def test_2d_movie_echo_scans_are_refused():
+    handler = _movie_echo_handler(_movie_echo_samples(padding=124))
+    handler.spatial_dimension = "2D"
+    with pytest.raises(ValueError, match="seq2d"):
+        BrukerBssfpRawRecoStrategy().reconstruct(handler)

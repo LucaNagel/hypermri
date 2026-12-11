@@ -32,6 +32,7 @@ from hypermri.visualization.data_sources import DataSourceCatalog
 from hypermri.visualization.state import OverlayState
 
 __all__ = [
+    "DISPLAY_RANGE_ATTR",
     "SpatialOverlayLayer",
     "active_overlay_source_catalog",
     "apply_overlay_start_state",
@@ -45,6 +46,10 @@ __all__ = [
     "prepare_overlay_value",
     "split_overlay_variable",
 ]
+
+#: Attribute of an overlay map that gives its default colour limits as
+#: (low, high) in overlay units, for maps whose extreme values are outliers.
+DISPLAY_RANGE_ATTR = "display_range"
 
 _FIT_AMPLITUDE_VARIABLE = "fit_amps"
 _FIT_FREQUENCY_VARIABLE = "fit_freqs"
@@ -71,8 +76,10 @@ class SpatialOverlayLayer:
         Scanner x/y/z coordinates in mm place the layer in scanner
         coordinate mode. Units are those of the overlay; not mutated.
     value_range : tuple of float or None
-        Finite (minimum, maximum) over the whole of ``data`` in overlay units,
-        magnitudes for complex samples (:func:`overlay_value_range`). Percentage
+        Default colour limits of ``data`` in overlay units: its
+        :data:`DISPLAY_RANGE_ATTR` attribute when set, else the finite
+        (minimum, maximum), magnitudes for complex samples
+        (:func:`overlay_value_range`). Percentage
         colour limits are fractions of this range; None leaves the colour
         limits unset.
     """
@@ -384,7 +391,7 @@ def apply_overlay_start_state(
 
 
 def overlay_value_range(data: xr.DataArray) -> tuple[float, float] | None:
-    """Return the finite value range of an overlay.
+    """Return the default colour limits of an overlay.
 
     Parameters
     ----------
@@ -395,9 +402,31 @@ def overlay_value_range(data: xr.DataArray) -> tuple[float, float] | None:
     Returns
     -------
     tuple of float or None
-        (minimum, maximum) in overlay units, or None when no sample is finite.
-        The whole array is read eagerly.
+        The :data:`DISPLAY_RANGE_ATTR` attribute of ``data`` when it is set,
+        else the finite (minimum, maximum), in overlay units; None when no
+        sample is finite. Without the attribute the whole array is read
+        eagerly.
+
+    Raises
+    ------
+    ValueError
+        If the :data:`DISPLAY_RANGE_ATTR` attribute is not two finite numbers
+        with the first below the second.
     """
+    if DISPLAY_RANGE_ATTR in data.attrs:
+        limits = np.asarray(data.attrs[DISPLAY_RANGE_ATTR], dtype=float)
+        if limits.shape != (2,) or not np.all(np.isfinite(limits)):
+            raise ValueError(
+                f"Overlay {data.name!r}: attribute {DISPLAY_RANGE_ATTR!r} must "
+                f"be two finite numbers (low, high); got "
+                f"{data.attrs[DISPLAY_RANGE_ATTR]!r}."
+            )
+        if not limits[0] < limits[1]:
+            raise ValueError(
+                f"Overlay {data.name!r}: attribute {DISPLAY_RANGE_ATTR!r} needs "
+                f"low below high; got {data.attrs[DISPLAY_RANGE_ATTR]!r}."
+            )
+        return float(limits[0]), float(limits[1])
     values = np.asarray(data.values)
     if np.iscomplexobj(values):
         values = np.abs(values)

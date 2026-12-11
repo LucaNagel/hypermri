@@ -27,6 +27,10 @@ from hypermri.visualization.ideal_tool import (
     run_ideal,
     set_ideal_option,
 )
+from hypermri.visualization.spatial_overlay import (
+    DISPLAY_RANGE_ATTR,
+    overlay_value_range,
+)
 
 SERIAL = ExecutionConfig(use_multiprocessing=False)
 FREQUENCIES_HZ = (0.0, 390.0)
@@ -113,6 +117,33 @@ def test_ideal_recovers_amplitudes_and_field_offset():
     assert "15 Hz" in summary
     # The shown data are not changed.
     xr.testing.assert_identical(data, _echoes())
+
+
+def test_field_offset_colour_limits_ignore_noise_voxels():
+    """Noise voxels fit to offsets of kHz; the default limits skip them.
+
+    The 1st and 99th percentile of 200 voxels between -100 and 100 Hz with
+    two outliers at +-5 kHz lie near +-100 Hz. The map values are unchanged.
+    """
+    offsets = np.concatenate([np.linspace(-100.0, 100.0, 198), [-5000.0, 5000.0]])
+    result = xr.Dataset(
+        {
+            "fit_amps": (
+                ("read_idx", "metabolite"),
+                np.ones((offsets.size, 1), dtype=complex),
+            ),
+            "field_offset": (("read_idx",), offsets),
+        },
+        coords={"metabolite": ["urea"]},
+    )
+    maps = ideal_maps(result)
+    low, high = maps["field_offset"].attrs[DISPLAY_RANGE_ATTR]
+    assert -110.0 < low < -90.0
+    assert 90.0 < high < 110.0
+    assert overlay_value_range(maps["field_offset"]) == (low, high)
+    np.testing.assert_array_equal(maps["field_offset"].values, offsets)
+    assert DISPLAY_RANGE_ATTR not in result["field_offset"].attrs
+    assert DISPLAY_RANGE_ATTR not in maps["urea"].attrs
 
 
 def test_options_use_entered_spacing_and_chosen_unknowns():

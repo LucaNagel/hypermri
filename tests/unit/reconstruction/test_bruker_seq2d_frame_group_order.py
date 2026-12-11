@@ -1169,7 +1169,9 @@ def test_multi_echo_bssfp_movie_frames_are_echoes_with_echo_times(
     ``FG_MOVIE``.  Like MGE echoes they are labelled ``echo_idx`` with the
     echo times ``PVM_EchoTime + k * EchoSpacing`` in s (here 1.5, 2.5 and
     3.5 ms), so the viewer shows an echo curve instead of a spectrum of
-    unknown bandwidth.  The method values are invented.
+    unknown bandwidth.  ParaVision sorts these lines in the wrong loop order,
+    so the axis carries a note that points to the raw reconstruction.  The
+    method values are invented.
     """
     scan_dir = tmp_path / "7"
     _write_scan(
@@ -1200,6 +1202,7 @@ def test_multi_echo_bssfp_movie_frames_are_echoes_with_echo_times(
     )
     assert data_array.echo_idx.attrs["unit"] == "s"
     assert data_array.echo_idx.attrs["long_name"] == "Echo time"
+    assert "reconstruct('raw')" in data_array.echo_idx.attrs["note"]
     np.testing.assert_array_equal(
         _labelled_frames(data_array, "echo_idx"), _expected_frames(3)
     )
@@ -1225,6 +1228,61 @@ def test_multi_echo_bssfp_movie_frames_need_their_echo_spacing(
     )
 
     with pytest.raises(ReconstructionError, match="EchoSpacing"):
+        _reconstruct(scan_dir)
+
+
+def _write_echo_image_scan(scan_dir, write_parameters, method_parameters):
+    """Write a ``<User:me_bssfp_jakob>`` scan with three FG_ECHO frames."""
+    _write_scan(
+        scan_dir,
+        write_parameters,
+        method_name="<User:me_bssfp_jakob>",
+        n_echoes=3,
+        frame_group_order=("echo", "slice"),
+        method_parameters=method_parameters,
+    )
+
+
+def test_multi_echo_bssfp_echo_images_get_echo_times(
+    tmp_path, write_paravision_parameters
+):
+    """The echoes of ``<User:me_bssfp_jakob>`` are labelled with echo times.
+
+    ParaVision stores them in ``FG_ECHO`` but lists only the first echo time
+    in ``visu_pars``, so the times ``PVM_EchoTime + k * EchoSpacing`` come
+    from the method file (here 0.5, 2.5 and 4.5 ms) and the viewer can read
+    the echo spacing for an IDEAL fit.  The method values are invented.
+    """
+    scan_dir = tmp_path / "7"
+    _write_echo_image_scan(
+        scan_dir,
+        write_paravision_parameters,
+        {"PVM_EchoTime": 0.5, "EchoSpacing": 2.0},
+    )
+
+    data_array = _reconstruct(scan_dir)
+
+    np.testing.assert_allclose(
+        data_array.echo_idx, [0.0005, 0.0025, 0.0045], rtol=0, atol=1e-15
+    )
+    assert data_array.echo_idx.attrs["unit"] == "s"
+    assert data_array.echo_idx.attrs["long_name"] == "Echo time"
+    np.testing.assert_array_equal(
+        _labelled_frames(data_array, "echo_idx"), _expected_frames(3)
+    )
+
+
+def test_multi_echo_bssfp_echo_images_must_match_their_count(
+    tmp_path, write_paravision_parameters
+):
+    scan_dir = tmp_path / "7"
+    _write_echo_image_scan(
+        scan_dir,
+        write_paravision_parameters,
+        {"PVM_NEchoImages": 2, "PVM_EchoTime": 0.5, "EchoSpacing": 2.0},
+    )
+
+    with pytest.raises(ReconstructionError, match="PVM_NEchoImages"):
         _reconstruct(scan_dir)
 
 
