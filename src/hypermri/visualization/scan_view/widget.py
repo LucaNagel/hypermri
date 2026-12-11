@@ -225,7 +225,8 @@ class ScanView(
     show_timeseries : bool, optional
         Show the time panel (the time course over repetitions). Default True.
     image_only : bool, optional
-        Show only the image panel, without the curve and time panels, for
+        Show only the image panel, without the curve and time panels,
+        overriding ``show_spectrum`` and ``show_timeseries``; for
         example for a second view of the same scan over another anatomy
         whose curve position follows the first view (:meth:`link_frames`).
         The selected voxel and the curve dimension are kept as usual.
@@ -284,7 +285,8 @@ class ScanView(
         two-dimensional spatial plane, if
         masks stored on the scan do not match its spatial grid, or if the
         overlay settings in ``state.overlay`` cannot be shown (see
-        :meth:`set_overlay`).
+        :meth:`set_overlay`), or if ``show_image``, ``show_spectrum`` and
+        ``show_timeseries`` are all False.
     """
 
     _esm = browser_script()
@@ -400,6 +402,12 @@ class ScanView(
                 )
                 if shown
             )
+            if not panels:
+                raise ValueError(
+                    "plot_scan: show_image, show_spectrum and show_timeseries "
+                    "are all False, so there is no panel to show. Set at least "
+                    "one of them to True."
+                )
         self._layout = browser_layout(panels=panels)
         self._data = data
         self._variables = dict(variables or {})

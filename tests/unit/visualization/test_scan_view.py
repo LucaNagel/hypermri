@@ -3146,6 +3146,28 @@ def test_image_only_view_has_only_the_image_panel():
     assert "curve" in plot_scan(_image("repetition_idx"))._layout["panels"]
 
 
+def test_show_toggles_choose_the_panels():
+    scan = _image("repetition_idx")
+    assert plot_scan(scan)._layout["panels"] == ["image", "curve", "time"]
+    view = plot_scan(scan, show_spectrum=False)
+    assert view._layout["panels"] == ["image", "time"]
+    view = plot_scan(scan, show_image=False, show_timeseries=False)
+    assert view._layout["panels"] == ["curve"]
+    # image_only overrides the curve and time toggles.
+    view = plot_scan(scan, show_spectrum=True, image_only=True)
+    assert view._layout["panels"] == ["image"]
+
+
+def test_hiding_every_panel_is_refused():
+    with pytest.raises(ValueError, match="at least one"):
+        plot_scan(
+            _image("repetition_idx"),
+            show_image=False,
+            show_spectrum=False,
+            show_timeseries=False,
+        )
+
+
 def test_linked_frames_show_the_same_repetition():
     first = plot_scan(_image("repetition_idx"))
     second = plot_scan(_image("repetition_idx"), image_only=True)

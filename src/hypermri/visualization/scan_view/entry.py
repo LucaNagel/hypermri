@@ -262,7 +262,9 @@ def plot_scan(
         an overlay with spectra lies off the grid of the data, or the overlay
         state asks for a difference mode, or a single-voxel scan shown with
         an anatomy has no voxel or slice geometry, an unsupported patient
-        position or an anatomy without scanner coordinates.
+        position or an anatomy without scanner coordinates, or
+        ``show_image``, ``show_spectrum`` and ``show_timeseries`` are all
+        False.
     TypeError
         If the resolved data are not an xarray.DataArray.
     ImportError
