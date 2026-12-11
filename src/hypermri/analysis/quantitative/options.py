@@ -154,8 +154,8 @@ class T2FitOptions:
     solver : str or None, optional
         ``"least_squares"`` (default) fits every voxel with bounded
         nonlinear least squares. ``"golden_section"`` fits every voxel at
-        once with a vectorized golden-section search; faster, but S0 is
-        clipped to zero instead of bounded during optimization.
+        once with a vectorized golden-section search; faster, with S0 the
+        magnitude of the closed-form fitted amplitude.
 
     Notes
     -----

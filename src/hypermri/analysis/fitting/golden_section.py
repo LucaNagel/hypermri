@@ -1,4 +1,4 @@
-"""General-purpose vectorized golden-section exponential-decay fitters.
+"""Vectorized golden-section exponential-decay fitters.
 
 Fits, independently for every "pixel" along the leading axes of an array:
 
@@ -7,14 +7,8 @@ Fits, independently for every "pixel" along the leading axes of an array:
 
 A golden-section search finds the decay rate; the linear parameters (scale,
 and offset if present) are solved in closed form at each candidate decay.
-``y`` is always treated as complex, so real (e.g. magnitude) input is fitted
-as the ordinary real least squares, with ``scale``/``offset`` coming back
-real too: the same code path handles magnitude and complex data.
-
-This module is deliberately plain: no signal thresholding, bounds beyond the
-search range, failure/NaN reporting or physical units. Callers needing those
-wrap these functions with their own weights and interpret the decay rate in
-their own units (e.g. 1/T2).
+``y`` is treated as complex; real input returns real ``scale``/``offset``.
+Weights and physical units are the caller's responsibility.
 """
 
 from __future__ import annotations
@@ -152,7 +146,7 @@ def _golden_section_minimize(sse_only, bounds, tol, n_pixels: int) -> np.ndarray
         low = np.where(take_left, low, left_probe)
         high = np.where(take_left, right_probe, high)
 
-        # Single new probe per pixel per iteration, same as the scalar version.
+        # One new probe per pixel per iteration; the other is reused.
         candidate = np.where(
             take_left,
             high - _INVPHI * (high - low),

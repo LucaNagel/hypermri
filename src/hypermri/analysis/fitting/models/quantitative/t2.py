@@ -225,24 +225,15 @@ def _fit_decay(signal, times_s, threshold, maximum_t2_s=_MAXIMUM_T2_S):
 def fit_t2_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Dataset:
     """Fit T2 for every voxel at once via a vectorized golden-section search.
 
-    Alternative to the default per-voxel :func:`_fit_decay` solver run by
-    :class:`~hypermri.analysis.fitting.voxelwise.VoxelwiseExecutor`, using
-    :func:`~hypermri.analysis.fitting.golden_section.fit_exponential_decay`
-    on the whole array at once. Same inputs/outputs and NaN-failure rule
-    (fewer than ``_MINIMUM_VALID_ECHOES`` valid echoes), except S0 is
-    clipped to zero instead of bounded during optimization, since the
-    closed-form linear solve has no inequality constraint. Echo times are
-    assumed already distinct overall (validated once, not per voxel); a
-    voxel's thresholded subset is not separately checked for having at
-    least two distinct times. The solver's lower T2 bound is the smallest
-    positive echo time: below that, the exponential basis is numerically
-    degenerate at every echo (an ill-conditioned closed-form scale), which
-    can mislead the golden-section search into the wrong bracket half.
+    Echoes below the signal threshold are excluded; a voxel with fewer than
+    ``_MINIMUM_VALID_ECHOES`` remaining is NaN. S0 is the magnitude of the
+    closed-form fitted amplitude. The decay search is bounded below by the
+    smallest positive echo time.
 
     Parameters
     ----------
     data : xarray.DataArray
-        Real or complex echo signal; only the magnitude is fitted.
+        Real or complex echo signal.
     params : dict
         Prepared T2 settings, as returned by
         :func:`prepare_t2_fit_params_dataset`.
@@ -250,7 +241,7 @@ def fit_t2_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Datase
     Returns
     -------
     xarray.Dataset
-        Same schema as the default solver's result.
+        t2 (ms), s0 and rss_t2 per voxel, with echo_times_s and fit metadata.
     """
     dim = params.get("dynamic_dim", "echo_idx")
     times_s = _echo_times(data, dim)
@@ -272,9 +263,9 @@ def fit_t2_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Datase
         weights=mask.astype(np.float64),
     )
     t2_s = 1.0 / decay
-    failed = (valid_count < _MINIMUM_VALID_ECHOES) | ~np.isfinite(t2_s)
+    failed = valid_count < _MINIMUM_VALID_ECHOES
     t2_ms = np.where(failed, np.nan, t2_s * _MILLISECONDS_PER_SECOND)
-    s0 = np.where(failed, np.nan, np.clip(np.real(scale), 0.0, None))
+    s0 = np.where(failed, np.nan, np.abs(scale))
     rss_t2 = np.where(failed, np.nan, rss)
 
     coords = {
