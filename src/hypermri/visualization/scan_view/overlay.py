@@ -24,6 +24,7 @@ from hypermri.visualization.spatial_overlay import (
     SpatialOverlayLayer,
     active_overlay_source_catalog,
     load_overlay_source,
+    overlay_default_range,
     overlay_value_range,
     split_overlay_variable,
 )
@@ -70,8 +71,10 @@ class _Overlay:
 
         Arguments left at None keep their current value in ``state.overlay``.
         Choosing another layer or metabolite, or another range mode, resets
-        the colour range to the whole value range of the layer (0-100 % or
-        the layer's minimum and maximum). The map is recomputed once.
+        the colour range to the layer's default (its median plus and minus
+        twice the median, clamped to its minimum and maximum; see
+        :func:`~hypermri.visualization.spatial_overlay.overlay_default_range`).
+        The map is recomputed once.
 
         Parameters
         ----------
@@ -192,8 +195,8 @@ class _Overlay:
         DICOM series, read on first use). The key is stored in
         ``state.overlay.data_source``. If the shown layer does not exist in
         the new source, its first drawable layer is shown. The colour range
-        is reset to the whole value range and the overlay slice follows the
-        map again. The plane is recomputed once.
+        is reset to the layer's default (see :meth:`set_overlay`) and the
+        overlay slice follows the map again. The plane is recomputed once.
 
         Parameters
         ----------
@@ -289,7 +292,7 @@ class _Overlay:
         if overlay.active_variable not in drawable:
             overlay.active_variable = own_layers[0]
         _follow_map(self.state.overlay)
-        overlay.vmin, overlay.vmax = self._full_overlay_range()
+        overlay.vmin, overlay.vmax = self._default_overlay_range()
 
     def _overlay_names(self) -> list[str]:
         """Return the layers this view can draw."""
@@ -488,7 +491,7 @@ class _Overlay:
             overlay.range_mode = range_mode
             layer_changed = True
         if layer_changed:
-            overlay.vmin, overlay.vmax = self._full_overlay_range()
+            overlay.vmin, overlay.vmax = self._default_overlay_range()
         if vmin is not None or vmax is not None:
             low = overlay.vmin if vmin is None else vmin
             high = overlay.vmax if vmax is None else vmax
@@ -503,6 +506,20 @@ class _Overlay:
         if layer is None or layer.value_range is None:
             return 0.0, 1.0
         return layer.value_range
+
+    def _default_overlay_range(self) -> tuple[float, float]:
+        """Return the default colour limits of the layer in the current range mode.
+
+        The default is the median of the layer's finite values, plus and
+        minus twice the median, clamped to the layer's value range
+        (:func:`~hypermri.visualization.spatial_overlay.overlay_default_range`);
+        the layer's full value range stays the slider's limits
+        (:meth:`_full_overlay_range`).
+        """
+        layer = self._overlay_layer(require_visible=False)
+        data = None if layer is None else layer.data
+        value_range = None if layer is None else layer.value_range
+        return overlay_default_range(data, value_range, self.state.overlay.range_mode)
 
     def _overlay_layer(
         self, *, require_visible: bool = True

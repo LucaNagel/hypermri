@@ -499,7 +499,8 @@ class _Tools:
         """Show fit result maps as the overlay ``name`` and redraw.
 
         The overlay replaces an earlier one of the same name; ``variable``
-        becomes the shown overlay map with its full value range.
+        becomes the shown overlay map with its default colour range (see
+        :meth:`ScanView.set_overlay`).
         """
         overlays, _ = normalize_overlays(
             {name: result},
@@ -512,7 +513,7 @@ class _Tools:
         overlay.active_variable = f"{name}_{variable}"
         overlay.visible = True
         _follow_map(overlay)
-        overlay.vmin, overlay.vmax = self._full_overlay_range()
+        overlay.vmin, overlay.vmax = self._default_overlay_range()
         self._render()
         self._controls = self._current_controls()
         self._update_fit_curves(force=True)
