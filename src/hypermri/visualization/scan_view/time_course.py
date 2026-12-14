@@ -28,6 +28,7 @@ _import_optional("anywidget")
 _import_optional("cmap")
 
 from hypermri.visualization.scan_view.options import (  # noqa: E402
+    SPATIAL_DIMS,
     SPECTRAL_DIM,
     _as_float,
     _checked_time_window,
@@ -42,22 +43,24 @@ class _TimeCourse:
     def set_time_course_range(
         self, low: float | None = None, high: float | None = None
     ) -> None:
-        """Choose the spectral range averaged for the time course panel.
+        """Choose the curve range averaged for the time course panel.
 
-        The time course panel appears when the curve panel shows spectra and
-        the data have a further dimension with several entries, normally
-        ``repetition_idx``. It shows, for the selected voxel and optionally
-        inside a mask, the mean of the displayed spectral values (the chosen
-        complex part, after line broadening) over this range at every entry of
+        The time course panel appears when the curve panel shows a curve
+        (spectra, or for example the echoes) and the data have a further
+        dimension with several entries, normally ``repetition_idx``. It shows,
+        for the selected voxel and optionally inside a mask, the mean of the
+        displayed curve values (the chosen complex part, after line
+        broadening for spectra) over this range at every entry of
         :attr:`time_course_dim`. Without a range it shows the value at the
-        selected spectral point and follows that point.
+        selected curve point and follows that point.
 
         Parameters
         ----------
         low, high : float or None, optional
-            Range limits in the displayed spectral unit (ppm or Hz), in either
-            order and inclusive. Each limit is moved to the nearest spectral
-            point. Both None follow the selected spectral point again.
+            Range limits in the unit of the curve axis (ppm or Hz for
+            spectra, seconds for echo times), in either order and inclusive.
+            Each limit is moved to the nearest curve point. Both None follow
+            the selected curve point again.
 
         Raises
         ------
@@ -67,8 +70,8 @@ class _TimeCourse:
 
         Notes
         -----
-        The range is stored as spectral indices in
-        ``state.spectral.time_course_range``, so it stays at the same spectral
+        The range is stored as curve indices in
+        ``state.spectral.time_course_range``, so it stays at the same curve
         points when the spectral unit changes. Only the time course is
         recomputed; the curve block is not.
 
@@ -83,7 +86,7 @@ class _TimeCourse:
         elif low is None or high is None:
             raise ValueError(
                 "set_time_course_range needs both limits, or neither to follow "
-                f"the selected spectral point; got low={low!r}, high={high!r}."
+                f"the selected curve point; got low={low!r}, high={high!r}."
             )
         else:
             for name, value in (("low", low), ("high", high)):
@@ -104,7 +107,7 @@ class _TimeCourse:
 
         The mask curve is the coverage-weighted mean of the voxel time courses
         over the shown plane (:func:`~hypermri.visualization.mask_editing.plane_masked_mean`),
-        i.e. of the same spectral range mean as the voxel curve. Voxels of the
+        i.e. of the same curve range mean as the voxel curve. Voxels of the
         mask in other slices are not included. It follows later mask edits,
         range and plane changes.
 
@@ -131,15 +134,20 @@ class _TimeCourse:
         ----------
         dim : str
             A dimension with more than one entry that is neither shown as
-            image nor spectral, such as ``"repetition_idx"``.
+            image nor the curve axis, such as ``"repetition_idx"``.
 
         Raises
         ------
         ValueError
-            If no time course panel is shown or ``dim`` is not one of the
-            dimensions offered for it.
+            If ``dim`` is not one of the dimensions offered for the time
+            course, for example because the curve panel shows no curve.
+
+        Notes
+        -----
+        A spatial dimension, such as ``"slice_idx"`` of a spectroscopic
+        scan, is never chosen by default; this call shows its time course
+        panel even when the panel is absent before.
         """
-        self._require_time_course("set_time_course_dim")
         _, choices = self._chosen_time_dim()
         if dim not in choices:
             raise ValueError(
@@ -230,31 +238,41 @@ class _TimeCourse:
         if self._time_dim is None:
             raise ValueError(
                 f"{operation} needs the time course panel, which is shown only "
-                "when the curve panel shows spectra and another dimension "
+                "when the curve panel shows a curve and another dimension "
                 "(such as repetition_idx) has several entries."
             )
 
     def _chosen_time_dim(self) -> tuple[str | None, list[str]]:
         """Return the time course dimension and the dimensions offered for it.
 
-        Only spectra get a time course. Dimensions the display processing
-        reduces to one entry (combined channels, averaged repetitions) are not
-        offered. ``state.spectral.time_course_dim`` is used while it is
-        offered, then ``repetition_idx``, then the first offered dimension.
+        Every curve gets a time course: a spectrum, or a curve along another
+        dimension such as the echoes. Image-only views have none. The curve
+        dimension itself and dimensions the display processing reduces to
+        one entry (combined channels, averaged repetitions) are not offered;
+        nor are spatial dimensions for curves other than spectra, so that a
+        three-dimensional multi-echo image does not get a course over its
+        slices. ``state.spectral.time_course_dim`` is used while it is
+        offered, then ``repetition_idx``, then the first offered
+        non-spatial dimension. A spatial dimension, such as the slices of a
+        spectroscopic scan, is shown only after it was chosen explicitly;
+        without such a choice the time course panel is then absent.
         """
-        if self._curve_dim != SPECTRAL_DIM:
+        if self._curve_dim is None:
             return None, []
         reduced = self._reduced_dims()
+        if self._curve_dim != SPECTRAL_DIM:
+            reduced |= set(SPATIAL_DIMS)
         plane = displayed_spatial_dims(self._data, self.state.spatial.slicing_dim)
         choices = [
             dim
             for dim in curve_dim_choices(self._data, plane)
-            if dim != SPECTRAL_DIM and dim not in reduced
+            if dim not in (SPECTRAL_DIM, self._curve_dim) and dim not in reduced
         ]
         for dim in (self.state.spectral.time_course_dim, "repetition_idx"):
             if dim in choices:
                 return dim, choices
-        return (choices[0] if choices else None), choices
+        default = next((dim for dim in choices if dim not in SPATIAL_DIMS), None)
+        return default, choices
 
     def _time_view(self, choices: list[str]) -> dict[str, Any] | None:
         """Describe the time axis for the browser, or None without time course.
@@ -302,11 +320,11 @@ class _TimeCourse:
         }
 
     def _time_range(self) -> tuple[int, int, bool]:
-        """Return the averaged spectral index range and whether it follows the point."""
+        """Return the averaged curve index range and whether it follows the point."""
         n_curve = self._curve_x.size
         saved = self.state.spectral.time_course_range
         if saved is None:
-            index = int(self.state.spectral.selected_spectral_index or 0)
+            index = self._other_index(self._curve_dim)
             index = min(max(index, 0), n_curve - 1)
             return index, index, True
         first, last = sorted(min(max(int(value), 0), n_curve - 1) for value in saved)

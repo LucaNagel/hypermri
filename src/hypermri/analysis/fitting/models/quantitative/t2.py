@@ -3,8 +3,9 @@
 Unweighted nonlinear least squares fits signal space without an offset. Every
 finite echo magnitude above threshold participates; at least three valid echoes
 and two distinct echo times are required. Calculation uses float64 and seconds.
-T2 is bounded above, by default at 5 seconds (option ``maximum_t2_ms``). Only
-the returned T2 map and that option use ms.
+T2 is bounded above, by default at 5 seconds (option ``maximum_t2_ms``), and
+may be bounded below (option ``minimum_t2_ms``, default no bound above 0).
+Only the returned T2 map and those options use ms.
 No fit uncertainty is estimated.
 """
 
@@ -38,6 +39,7 @@ def _validate_options(params):
     allowed = {
         "signal_threshold",
         "maximum_t2_ms",
+        "minimum_t2_ms",
         "dynamic_dim",
         "use_multiprocessing",
         "number_of_cpu_cores",
@@ -66,6 +68,18 @@ def _validate_options(params):
     ):
         raise ValueError(
             f"T2 maximum_t2_ms must be a finite positive time in ms; got {maximum!r}."
+        )
+    minimum = params.get("minimum_t2_ms")
+    if minimum is not None and (
+        isinstance(minimum, bool)
+        or not isinstance(minimum, Real)
+        or not np.isfinite(minimum)
+        or minimum < 0
+        or minimum >= maximum
+    ):
+        raise ValueError(
+            "T2 minimum_t2_ms must be a finite time in ms, not negative and below "
+            f"maximum_t2_ms ({maximum!r} ms); got {minimum!r}."
         )
     dim = params.get("dynamic_dim", "echo_idx")
     if not isinstance(dim, str) or not dim:
@@ -128,12 +142,13 @@ def prepare_t2_fit_params_dataset(
         seconds, contain at least three finite nonnegative times and at least
         two distinct times. Remaining dimensions identify independent voxels.
     fit_params : dict or xarray.Dataset or None, optional
-        Signal threshold, upper T2 bound ``maximum_t2_ms`` (ms), dynamic_dim,
-        ``solver`` (``"least_squares"`` or ``"golden_section"``) and shared
-        worker settings. None retains model defaults (threshold 1e-5,
-        maximum 5000 ms, echo_idx, least_squares). Prepared attributes are
-        copied. Unknown settings fail explicitly. No input or option mutation
-        occurs.
+        Signal threshold, upper T2 bound ``maximum_t2_ms`` (ms), optional
+        lower T2 bound ``minimum_t2_ms`` (ms), ``solver``
+        (``"least_squares"`` or ``"golden_section"``), dynamic_dim and shared
+        worker settings. None retains model defaults (threshold 1e-5, maximum
+        5000 ms, no lower bound, least_squares, echo_idx). Prepared attributes
+        are copied. Unknown settings fail explicitly. No input or option
+        mutation occurs.
     return_params_info : bool, optional
         Return None after validation instead of preparing a Dataset.
 
@@ -168,14 +183,19 @@ def prepare_t2_fit_params_dataset(
         ),
         "solver": params.get("solver") or "least_squares",
     }
+    if params.get("minimum_t2_ms") is not None:
+        attrs["minimum_t2_ms"] = float(params["minimum_t2_ms"])
     copy_execution_params(params, attrs)
     return xr.Dataset(attrs=attrs)
 
 
-def _fit_decay(signal, times_s, threshold, maximum_t2_s=_MAXIMUM_T2_S):
+def _fit_decay(
+    signal, times_s, threshold, maximum_t2_s=_MAXIMUM_T2_S, minimum_t2_s=0.0
+):
     """Fit float64 seconds; normalize signal scale only for solver conditioning.
 
-    ``maximum_t2_s`` is the upper T2 bound of the solver in seconds.
+    ``maximum_t2_s`` and ``minimum_t2_s`` are the upper and lower T2 bounds
+    of the solver in seconds; a lower bound of 0 means T2 only stays positive.
     """
     magnitude = np.abs(np.asarray(signal)).astype(np.float64)
     valid = np.isfinite(magnitude) & (magnitude > threshold)
@@ -190,8 +210,11 @@ def _fit_decay(signal, times_s, threshold, maximum_t2_s=_MAXIMUM_T2_S):
     slope = np.linalg.lstsq(
         np.column_stack((np.ones(times.size), times)), np.log(normalized), rcond=None
     )[0][1]
-    fallback_t2 = min(max(np.ptp(times), np.max(times), 0.001), maximum_t2_s)
-    initial_t2 = min(-1.0 / slope, maximum_t2_s) if slope < 0 else fallback_t2
+    lowest_t2 = max(minimum_t2_s, np.finfo(float).tiny)
+    fallback_t2 = min(max(np.ptp(times), np.max(times), 0.001, lowest_t2), maximum_t2_s)
+    initial_t2 = (
+        min(max(-1.0 / slope, lowest_t2), maximum_t2_s) if slope < 0 else fallback_t2
+    )
     decay = np.exp(-times / initial_t2)
     if np.sum(decay**2) == 0:
         initial_t2 = fallback_t2
@@ -201,7 +224,7 @@ def _fit_decay(signal, times_s, threshold, maximum_t2_s=_MAXIMUM_T2_S):
         result = least_squares(
             lambda params: params[0] * np.exp(-times / params[1]) - normalized,
             [initial_s0, initial_t2],
-            bounds=([0.0, np.finfo(float).tiny], [np.inf, maximum_t2_s]),
+            bounds=([0.0, lowest_t2], [np.inf, maximum_t2_s]),
             x_scale="jac",
             ftol=1e-10,
             xtol=1e-10,
@@ -250,12 +273,16 @@ def fit_t2_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Datase
 
     axis = data.dims.index(dim)
     voxel_dims = [d for d in data.dims if d != dim]
-    magnitude = np.abs(np.moveaxis(np.asarray(data.values), axis, -1)).astype(np.float64)
+    magnitude = np.abs(np.moveaxis(np.asarray(data.values), axis, -1)).astype(
+        np.float64
+    )
     mask = np.isfinite(magnitude) & (magnitude > threshold)
     valid_count = np.count_nonzero(mask, axis=-1)
 
     positive_times = times_s[times_s > 0]
-    minimum_t2_s = float(positive_times.min()) if positive_times.size else _MINIMUM_DECAY_T2_S
+    minimum_t2_s = (
+        float(positive_times.min()) if positive_times.size else _MINIMUM_DECAY_T2_S
+    )
     decay, scale, rss = fit_exponential_decay(
         times_s,
         magnitude,
@@ -309,6 +336,11 @@ def _attach_metadata(result, data, params):
         fit_uncertainty="not calculated",
         minimum_valid_echoes=_MINIMUM_VALID_ECHOES,
         maximum_t2_s=maximum_t2_s(params),
+        **(
+            {"minimum_t2_s": minimum_t2_s(params)}
+            if params.get("minimum_t2_ms") is not None
+            else {}
+        ),
         fit_objective="unweighted magnitude signal RSS; no offset",
     )
 
@@ -319,6 +351,15 @@ def maximum_t2_s(params) -> float:
         float(params.get("maximum_t2_ms", _MAXIMUM_T2_S * _MILLISECONDS_PER_SECOND))
         / _MILLISECONDS_PER_SECOND
     )
+
+
+def minimum_t2_s(params) -> float:
+    """Return the lower T2 bound in seconds of prepared or supplied settings.
+
+    0 when ``minimum_t2_ms`` is missing or None (T2 only stays positive).
+    """
+    minimum = params.get("minimum_t2_ms")
+    return 0.0 if minimum is None else float(minimum) / _MILLISECONDS_PER_SECOND
 
 
 def monoexponential_t2_model(
@@ -374,12 +415,29 @@ def monoexponential_t2_model(
     )
 
 
-def _describe_params():
+def get_t2_params_info() -> dict[str, object]:
+    """Describe the options, results and equation of the T2 model.
+
+    Returns
+    -------
+    dict
+        ``required_fit_params`` and ``optional_fit_params`` map option names
+        to descriptions with units, ``output_parameters`` maps result
+        variables to descriptions with units, and ``model_equation`` is
+        :data:`MODEL_EQUATION` (echo time in s, T2 in ms). A new dictionary
+        is returned on every call; no data are read.
+
+    Examples
+    --------
+    >>> get_t2_params_info()["model_equation"]
+    's0 * exp(-echo_time_s / (t2 / 1000))'
+    """
     return {
         "required_fit_params": {},
         "optional_fit_params": {
             "signal_threshold": "Minimum included magnitude in signal units (default 1e-5).",
             "maximum_t2_ms": "Upper T2 bound in ms (default 5000 ms).",
+            "minimum_t2_ms": "Lower T2 bound in ms (default none: T2 > 0).",
             "dynamic_dim": "Echo coordinate in seconds (default echo_idx).",
         },
         "output_parameters": {

@@ -153,7 +153,7 @@ The menu "under" of a view lays it under another view while they are shown,
 for example an anatomy under the CSI map; "none" shows both again.
 Masks drawn meanwhile also reach the hidden image. The slider
 "anatomy" above the upper view then chooses the slice of the anatomy below,
-also for a CSI with a single slice; "follow map" lets it follow the map again.
+also for a CSI with a single slice.
 
 For a whole session, {func}`~hypermri.visualization.study_view.plot_study`
 adds the scan table above the viewer; ticking a scan shows it, and the menu
@@ -165,14 +165,14 @@ from hypermri.visualization.study_view import plot_study
 plot_study(study)
 ```
 
-## Fit tool
+## Spectral fit tool
 
-The fit tool fits the spectrum of the selected voxel or mask with the model of
+The spectral fit tool ("spectral fit" in the tool menu) fits the spectrum of the selected voxel or mask with the model of
 {doc}`spectroscopy_fitting` and draws the fitted lines over the data:
 
 ```python
 view = csi.plot(anatomy=rare)
-view.tool = "fit"
+view.tool = "spectral_fit"
 ```
 
 Choose metabolites and start values in the tool, run the fit, and keep a

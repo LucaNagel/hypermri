@@ -33,7 +33,7 @@ from hypermri.utils.coordinates.image_shifts import (
 )
 from hypermri.utils.system.logging import init_default_logger
 
-from ...axes import _echo_frequency_axes
+from ...axes import _echo_frequency_axes, echo_axis_attrs
 from .._common import _create_inversion_idx_coordinate, debug_log_recon_strategy
 from ..base import BaseRecoStrategy, _has_spectral_axis
 from ._block_padding import _strip_block_padding
@@ -131,10 +131,14 @@ def _raw_fourier_axes(spatial_dimension):
 def _transpose_raw_spatial_axes(kspace, n_inversion_time, mge):
     """Order labelled k-space as acquisition/read/phase/slice/.../channel.
 
-    MGE omits absent dimensions; raw RARE preserves fat/water and inversion
-    axes. Values, coordinates and dtype are preserved by the transpose.
+    MGE places its echoes on ``echo_idx`` after the slices (EPSI keeps its
+    spectral samples on ``acquisition_idx``) and omits absent dimensions;
+    raw RARE preserves fat/water and inversion axes. Values, coordinates and
+    dtype are preserved by the transpose.
     """
     order = ["acquisition_idx", "read_idx", "phase_idx", "slice_idx"]
+    if mge:
+        order.append("echo_idx")
     if not mge and "waterfat_idx" in kspace.dims:
         order.append("waterfat_idx")
     order.append("repetition_idx")
@@ -387,12 +391,16 @@ def _reshape_2d_multislice_lines(fid, handler, *, line_shape, label):
     )
 
 
+_MGE_MONOPOLAR_ECHO_MODES = frozenset({"positiveEchoes", "positiveReadOutEchoes"})
+
+
 def _mge_readout_is_bipolar(handler):
     """Return whether every second MGE echo is read with reversed gradient.
 
     ParaVision MGE records ``EchoAcqMode``: ``allEchoes`` acquires echoes
     under alternating read gradients, so echoes 1, 3, 5, ... arrive with
-    reversed read order; ``positiveEchoes`` uses flyback gradients and keeps
+    reversed read order; ``positiveEchoes`` (ParaVision 360) and
+    ``positiveReadOutEchoes`` (ParaVision 7) use flyback gradients and keep
     every echo in the same order. A missing parameter means a monopolar
     readout, as in MGE versions without the bipolar option.
 
@@ -413,13 +421,14 @@ def _mge_readout_is_bipolar(handler):
     """
     method = getattr(handler, "method", None) or {}
     mode = method.get("EchoAcqMode")
-    if mode is None or str(mode) == "positiveEchoes":
+    if mode is None or str(mode) in _MGE_MONOPOLAR_ECHO_MODES:
         return False
     if str(mode) == "allEchoes":
         return True
     raise ValueError(
-        f"Unsupported Bruker MGE EchoAcqMode {mode!r}: expected 'allEchoes' or "
-        "'positiveEchoes'. Use scan.reconstruct('seq2d') for the scanner images."
+        f"Unsupported Bruker MGE EchoAcqMode {mode!r}: expected 'allEchoes', "
+        "'positiveEchoes' or 'positiveReadOutEchoes'. Use "
+        "scan.reconstruct('seq2d') for the scanner images."
     )
 
 
@@ -1532,9 +1541,14 @@ class BrukerRawRecoStrategy(BaseRecoStrategy):
 
 
 class BrukerMGERawRecoStrategy(BrukerRawRecoStrategy):
+    """Reconstruction strategy for Bruker MGE raw data.
+
+    The echoes form the ``echo_idx`` dimension, labelled with the echo times
+    in seconds. :func:`hypermri.reconstruction.echoes_to_acquisition` moves
+    them to ``acquisition_idx`` for spectroscopic analysis.
     """
-    Reconstruction strategy for Bruker MGE raw data.
-    """
+
+    ECHO_DIM: ClassVar[str] = "echo_idx"
 
     accepted_options: ClassVar[frozenset[str]] = (
         BrukerRawRecoStrategy.accepted_options - {"fov_shift_source"}
@@ -1557,7 +1571,8 @@ class BrukerMGERawRecoStrategy(BrukerRawRecoStrategy):
     ):
         """Reconstruct raw MGE fid data into k-space and spatial domain arrays.
 
-        Specialized for MGE: the echoes form the ``acquisition_idx`` dimension.
+        Specialized for MGE: the echoes form the ``echo_idx`` dimension
+        (``acquisition_idx`` for EPSI, see :attr:`ECHO_DIM`).
         The stages and the arguments are those of
         :meth:`BrukerRawRecoStrategy.reco_rawdata`.
 
@@ -1605,8 +1620,8 @@ class BrukerMGERawRecoStrategy(BrukerRawRecoStrategy):
         xr.DataArray
             The spatial-domain reconstruction when ``set_data`` is True;
             otherwise the k-space xarray. Dimensions follow
-            acquisition/read/phase/slice/repetition/channel, with echoes on
-            acquisition and absent axes omitted. Coordinate units and direction
+            acquisition/read/phase/slice/echo/repetition/channel, with the
+            echoes on :attr:`ECHO_DIM` and absent axes omitted. Coordinate units and direction
             follow the handler; spatial storage dtype follows ``data_precision``.
 
         Raises
@@ -1686,13 +1701,21 @@ class BrukerMGERawRecoStrategy(BrukerRawRecoStrategy):
         return echo_times_ms
 
     def _label_raw_kspace(self, handler, kspace):
-        """Build raw k-space labels; MGE additionally prepares echo metadata."""
+        """Label raw MGE k-space with the echoes on :attr:`ECHO_DIM`.
+
+        On ``echo_idx`` the echo coordinate holds the echo times in seconds;
+        on ``acquisition_idx`` (EPSI) it holds them in milliseconds next to
+        ``acquisition_time_s``. The echo frequency axes are coordinates along
+        ``acquisition_idx`` and attributes otherwise, so that
+        :func:`hypermri.reconstruction.echoes_to_acquisition` can attach them.
+        """
+        echo_dim = self.ECHO_DIM
         dims = [
             "unused_idx",  # The '1' dimension
             "repetition_idx",
             "slice_idx",
             "phase_idx",
-            "acquisition_idx",  # Mapping echo to acquisition
+            echo_dim,
             "channel_idx",
             "read_idx",
         ]
@@ -1718,10 +1741,14 @@ class BrukerMGERawRecoStrategy(BrukerRawRecoStrategy):
                 handler.rps_grid_mm[1],
                 {"unit": "mm"},
             ),
-            "acquisition_idx": (
-                "acquisition_idx",
-                echo_times_ms,
-                {"unit": "ms"},
+            echo_dim: (
+                (echo_dim, echo_times_ms, {"unit": "ms"})
+                if echo_dim == "acquisition_idx"
+                else (
+                    echo_dim,
+                    echo_times_ms / 1000.0,
+                    echo_axis_attrs("s"),
+                )
             ),
             "channel_idx": (
                 "channel_idx",
@@ -1739,10 +1766,11 @@ class BrukerMGERawRecoStrategy(BrukerRawRecoStrategy):
             handler, data=kspace, dims=dims, coords=coords
         )
 
-        kspace_xarray = kspace_xarray.assign_coords(
-            acquisition_time_s=("acquisition_idx", echo_times_ms / 1000.0)
-        )
-        kspace_xarray["acquisition_time_s"].attrs["unit"] = "s"
+        if echo_dim == "acquisition_idx":
+            kspace_xarray = kspace_xarray.assign_coords(
+                acquisition_time_s=("acquisition_idx", echo_times_ms / 1000.0)
+            )
+            kspace_xarray["acquisition_time_s"].attrs["unit"] = "s"
         kspace_xarray.attrs["sampling_time_axis_s"] = echo_times_ms / 1000.0
         for unit, axis in echo_axes.items():
             kspace_xarray = assign_frequency_axis(kspace_xarray, axis, unit)

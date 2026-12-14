@@ -29,6 +29,15 @@ function sliceControls(v) {
       items.push(labelled("other metabolite", other));
     }
   }
+  if (controls.echoes_as_spectrum !== undefined) {
+    // Multi-echo data: the echo train of each voxel as FID and spectrum.
+    const echoes = element("input");
+    echoes.type = "checkbox";
+    echoes.checked = controls.echoes_as_spectrum;
+    echoes.title = "Show the echoes of each voxel as an FID and its spectrum instead of the signal over the echo times";
+    echoes.addEventListener("change", () => sendControls(v, { echoes_as_spectrum: echoes.checked }));
+    items.push(labelled("echoes as spectrum", echoes));
+  }
   if (v.view.view_plane_options.length > 1) {
     // Three-dimensional images: the dimension perpendicular to the image.
     const plane = select(v.view.view_plane_options, controls.view_plane);
@@ -62,7 +71,7 @@ function sliceControls(v) {
       const indices = v.model.get("_controls").indices ?? {};
       return indices[dim] === index ? null : { indices: { ...indices, [dim]: index } };
     });
-    const group = labelled(dim, slider);
+    const group = labelledDim(v.view.dim_labels?.[dim], dim, slider);
     group.append(value);
     items.push(group);
   }
@@ -89,7 +98,7 @@ function curvePositionSlider(v) {
   slider.addEventListener("input", () => choose(v, { k: Number(slider.value) }));
   v.curvePosition = { slider, value };
   syncCurvePositionSlider(v);
-  const group = labelled(dim, slider);
+  const group = labelledDim(v.view.dim_labels?.[dim], dim, slider);
   group.append(value);
   return group;
 }
@@ -196,6 +205,14 @@ function processingControls(v) {
     const group = labelled("repetitions", mode);
     group.append(from, to);
     items.push(numberEntry(group));
+    const spreads = v.view.repetition_spreads ?? [];
+    if (spreads.length) {
+      const spread = select(spreads, processing.repetition_spread);
+      spread.title =
+        "Spread of the averaged repetitions in the curve panel: none, a band of one standard deviation, or the band and every repetition as points";
+      spread.addEventListener("change", () => send({ repetition_spread: spread.value }));
+      items.push(labelled("spread", spread));
+    }
   }
   if (processing.combine_channels !== undefined) {
     const combine = element("input");

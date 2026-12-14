@@ -139,7 +139,7 @@ plugins and profiling log. :func:`hypermri.visualization.plot` and
 
 Options of the earlier viewer raise a ValueError that names their
 replacement: masks and fits are tools of the returned view
-(``view.tool = "masks"`` or ``"fit"``), and display settings are passed as
+(``view.tool = "masks"`` or ``"spectral_fit"``), and display settings are passed as
 a ``PlotState`` in ``PlotOptions.state``. ``scan.create_mask()`` and
 ``scan.interactive_fit()`` open the view with that tool selected. Saved
 view settings remain readable.

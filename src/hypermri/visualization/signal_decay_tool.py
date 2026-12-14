@@ -16,8 +16,16 @@ filter for the acquired points and a spatial k-space filter:
   (:func:`~hypermri.analysis.spectroscopy.suggest_signal_end`).
 * The filter settings are those of
   :meth:`~hypermri.sequences.base_spectroscopy.BaseSpectroscopy.filter_signal`
-  along the acquired points (``filter_axis=1``). The view can show the data
-  reconstructed with the filter or without it.
+  along the acquired points (``filter_axis=1``). The view shows the data
+  reconstructed with the filter, without it, or their difference (filtered
+  minus original) in map, k-space, spectrum and FID. The curve panel can
+  add the curve of the other data set at the selected voxel as reference
+  and the residual (shown minus reference), drawn as the fit residual
+  (:func:`signal_decay_reference_curves`).
+* Beside the decay curve, two histograms show the filter residual
+  (filtered minus original) of all voxels of the repetition: its magnitude
+  with the fitted Rayleigh density and its real and imaginary parts with the
+  fitted Gaussian density. Pure noise follows both with the same width.
 * "Confirm" writes ``signal_end`` and ``filter_params`` to the scan. The
   acquired data are never changed.
 
@@ -39,6 +47,7 @@ from hypermri.analysis.spatial_filtering import SpatialFilterOptions
 from hypermri.analysis.spectroscopy.signal_decay import (
     _band_limits,
     signal_decay_curves,
+    signal_decay_residual_distributions,
 )
 
 if TYPE_CHECKING:
@@ -48,12 +57,15 @@ __all__ = [
     "DECAY_CURVES",
     "FILTER_OPTIONS",
     "FILTER_TYPES",
+    "SHOWN_DATA",
     "SPATIAL_FILTERS",
     "SignalDecayState",
     "confirm_signal_decay",
     "new_signal_decay_state",
     "set_signal_decay_option",
     "signal_decay_filter_params",
+    "signal_decay_reference_curves",
+    "signal_decay_reference_name",
     "signal_decay_settings",
 ]
 
@@ -62,6 +74,16 @@ FILTER_TYPES = ("None", "Exponential", "Hamming", "Hann")
 
 #: Spatial k-space filters: none, Gaussian or Fermi (widths in cycles/mm).
 SPATIAL_FILTERS = ("none", "gaussian", "fermi")
+
+#: Data the view shows: reconstructed with the filter, without it, or the
+#: complex difference filtered minus original.
+SHOWN_DATA = ("filtered", "original", "difference")
+
+# Colours of the reference curve and of the residual in the curve panel; the
+# residual matches the fit residual of render_data.add_fit_residual_overlay.
+_REFERENCE_COLOUR = "#ff7f0e"
+_RESIDUAL_COLOUR = "dimgray"
+_RESIDUAL_ZERO_COLOUR = "darkgray"
 
 #: Decay curve name -> (per-point quantity, shown curve) of
 #: :func:`~hypermri.analysis.spectroscopy.signal_decay.signal_decay_curves`.
@@ -147,9 +169,17 @@ class SignalDecayState:
     subtract_tail : bool
         Subtract the tail fit of the unfiltered curve from both curves (for
         display only).
-    show_filtered : bool
-        Show the data reconstructed with the filter in the view, instead of
-        the unfiltered data.
+    shown_data : str
+        Data shown in map, k-space, spectrum and FID, one of
+        :data:`SHOWN_DATA`: reconstructed with the filter, without it, or
+        the complex difference filtered minus original.
+    show_reference : bool
+        Draw the curve of the other data set (the original while the
+        filtered data are shown and vice versa) at the selected voxel in the
+        curve panel. Not drawn while the difference is shown.
+    show_residual : bool
+        Draw the shown curve minus the reference curve below both, as the
+        fit residual. Not drawn while the difference is shown.
     message : str
         Last result or error shown below the inputs.
     """
@@ -171,7 +201,9 @@ class SignalDecayState:
     bands_hz: str = ""
     show_tail: bool = True
     subtract_tail: bool = False
-    show_filtered: bool = True
+    shown_data: str = "filtered"
+    show_reference: bool = False
+    show_residual: bool = False
     message: str = ""
 
 
@@ -235,8 +267,8 @@ def set_signal_decay_option(state: SignalDecayState, name: str, value: Any) -> N
         If the name is unknown or the value is outside its range: an index
         outside ``0 ... n_points - 1``, a negative decay constant, a flip
         angle outside [0, 90] degrees, a filter width that is not positive,
-        an unknown filter or curve name, or bands that are not ``low:high``
-        ranges. The state is unchanged then.
+        an unknown filter, curve or shown-data name, or bands that are not
+        ``low:high`` ranges. The state is unchanged then.
     """
     if name in ("signal_end", "center_position"):
         number = _number(name, value)
@@ -267,6 +299,8 @@ def set_signal_decay_option(state: SignalDecayState, name: str, value: Any) -> N
         state.filter_type = _choice(name, value, FILTER_TYPES)
     elif name == "spatial_filter":
         state.spatial_filter = _choice(name, value, SPATIAL_FILTERS)
+    elif name == "shown_data":
+        state.shown_data = _choice(name, value, SHOWN_DATA)
     elif name == "curve":
         state.curve = _choice(name, value, tuple(DECAY_CURVES))
     elif name == "bands_hz":
@@ -278,7 +312,8 @@ def set_signal_decay_option(state: SignalDecayState, name: str, value: Any) -> N
         "apply_flipangle_correction",
         "show_tail",
         "subtract_tail",
-        "show_filtered",
+        "show_reference",
+        "show_residual",
     ):
         setattr(state, name, bool(value))
     else:
@@ -359,8 +394,14 @@ def signal_decay_settings(
         list of ``{"name", "y"}`` over the acquired points ``0 ...`` (named
         "Original", "Filtered" and "Tail fit"; non-finite values are None)
         and ``"curve_error"`` when the curves cannot be computed, for
-        example for band power without dwell time. The message names the
-        suggestion, or why there is none, unless another message is set.
+        example for band power without dwell time. ``"residual"`` holds
+        the histograms of the filter residual (filtered minus original) of
+        all voxels of the repetition with their fitted Rayleigh and Gaussian
+        densities, from
+        :func:`~hypermri.analysis.spectroscopy.signal_decay.signal_decay_residual_distributions`
+        (arrays as lists), or ``{"error": message}`` when there is none,
+        for example without a filter. The message names the suggestion, or
+        why there is none, unless another message is set.
     """
     settings: dict[str, Any] = {
         **{
@@ -372,6 +413,7 @@ def signal_decay_settings(
         "curves": [],
         "suggested_end": None,
         "curve_error": "",
+        "residual": _residual_distributions(prepared, repetition_index, filter_error),
     }
     quantity, shown = DECAY_CURVES[state.curve]
     unit = prepared.original.attrs.get("units", "a.u.")
@@ -425,6 +467,105 @@ def signal_decay_settings(
     return settings
 
 
+def signal_decay_reference_name(state: SignalDecayState) -> str | None:
+    """Return the data set the curve panel compares the shown curve with.
+
+    Parameters
+    ----------
+    state : SignalDecayState
+        Choices of the view.
+
+    Returns
+    -------
+    str or None
+        ``"original"`` while the filtered data are shown, ``"filtered"``
+        while the original data are shown, None while the difference is
+        shown or neither reference nor residual is switched on.
+    """
+    if not (state.show_reference or state.show_residual):
+        return None
+    return {"filtered": "original", "original": "filtered"}.get(state.shown_data)
+
+
+def signal_decay_reference_curves(
+    state: SignalDecayState,
+    x: np.ndarray,
+    shown: np.ndarray,
+    reference: np.ndarray,
+) -> list[dict[str, Any]]:
+    """Return the reference curve and residual of one voxel for the curve panel.
+
+    Parameters
+    ----------
+    state : SignalDecayState
+        Choices of the view; ``show_reference`` and ``show_residual`` choose
+        the curves and :func:`signal_decay_reference_name` names the
+        reference.
+    x : numpy.ndarray
+        Curve axis of the panel (frequency, FID time or acquired point), in
+        the unit the panel shows.
+    shown, reference : numpy.ndarray
+        Curves of the shown and of the reference data at the same voxel on
+        ``x``, processed alike (complex part, unit, FFT, k-space), as the
+        panel draws them.
+
+    Returns
+    -------
+    list of dict
+        Curves as ``{"name", "y", "color"}`` (``"x"`` and ``"dash"`` for the
+        dashed two-point zero line of the residual), values as JSON floats
+        with None for non-finite ones: the reference named after its data
+        set, then the residual ``shown - reference``, shifted below both
+        curves with the shift in its name
+        (:func:`~hypermri.visualization.render_data.shifted_residual`), and
+        its zero line. Empty without a reference; no residual when it has no
+        finite sample.
+
+    Raises
+    ------
+    ValueError
+        If ``x``, ``shown`` and ``reference`` differ in length.
+    """
+    from hypermri.visualization.render_data import shifted_residual
+
+    name = signal_decay_reference_name(state)
+    x = np.ravel(np.asarray(x, dtype=float))
+    shown = np.ravel(np.asarray(shown, dtype=float))
+    reference = np.ravel(np.asarray(reference, dtype=float))
+    if not x.shape == shown.shape == reference.shape:
+        raise ValueError(
+            f"Signal decay reference: the curve axis has {x.size} points, the "
+            f"shown curve {shown.size} and the reference {reference.size}."
+        )
+    if name is None:
+        return []
+    label = name.capitalize()
+    curves: list[dict[str, Any]] = []
+    if state.show_reference:
+        curves.append(
+            {"name": label, "y": _json_values(reference), "color": _REFERENCE_COLOUR}
+        )
+    shifted = shifted_residual(shown, reference) if state.show_residual else None
+    if shifted is not None:
+        values, offset = shifted
+        other = state.shown_data.capitalize()
+        curves += [
+            {
+                "name": f"Residual ({other} − {label}), shifted by {offset:.3g}",
+                "y": _json_values(values),
+                "color": _RESIDUAL_COLOUR,
+            },
+            {
+                "name": "Residual zero",
+                "x": _json_values(np.array([np.nanmin(x), np.nanmax(x)])),
+                "y": [offset, offset],
+                "color": _RESIDUAL_ZERO_COLOUR,
+                "dash": "dash",
+            },
+        ]
+    return curves
+
+
 def confirm_signal_decay(state: SignalDecayState, prepared: _SignalDecayData) -> str:
     """Write the chosen signal end and filter to the scan.
 
@@ -456,6 +597,27 @@ def confirm_signal_decay(state: SignalDecayState, prepared: _SignalDecayData) ->
         f"Confirmed: signal_end {state.signal_end} and the {state.filter_type} "
         "filter are stored on the scan (signal_end, filter_params)."
     )
+
+
+def _residual_distributions(
+    prepared: _SignalDecayData, repetition_index: int, filter_error: str | None
+) -> dict[str, Any]:
+    """Return the residual histograms for the browser, or why there are none."""
+    if filter_error is not None:
+        return {"error": "Residual: the filter could not be applied."}
+    try:
+        result = signal_decay_residual_distributions(
+            prepared.original_matrix,
+            prepared.filtered_matrix,
+            n_repetitions=prepared.n_repetitions,
+            repetition_index=int(repetition_index),
+        )
+    except ValueError as error:
+        return {"error": str(error)}
+    return {
+        name: _json_values(value) if isinstance(value, np.ndarray) else value
+        for name, value in result.items()
+    }
 
 
 def _spatial_filter(state: SignalDecayState) -> SpatialFilterOptions | None:

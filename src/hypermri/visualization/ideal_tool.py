@@ -11,8 +11,10 @@ The tool is offered when the curve axis is ``echo_idx``. The user enters the
 component names and frequencies; the echo spacing comes from the echo axis
 (coordinate in s or ms, equally spaced) or is entered in ms. The fit itself
 is :func:`~hypermri.analysis.quantitative.fit_ideal`; this module only keeps
-the settings, checks them and prepares what the browser shows. It builds no
-widgets.
+the settings, checks them and prepares what the browser shows. Every run
+is kept as an :class:`IdealRun` in the fit history of the view
+(:class:`~hypermri.visualization.fit_history.FitHistory`);
+:func:`restore_ideal_run` brings back its settings. It builds no widgets.
 """
 
 from __future__ import annotations
@@ -25,17 +27,22 @@ import xarray as xr
 
 from hypermri.analysis.fitting.execution import ExecutionConfig
 from hypermri.analysis.quantitative import IDEALFitOptions, fit_ideal
+from hypermri.visualization.fit_history import kept_settings, restore_settings
+from hypermri.visualization.spatial_overlay import DISPLAY_RANGE_ATTR
 
 __all__ = [
     "ECHO_DIM",
     "FIELD_OFFSET_VARIABLE",
+    "IdealRun",
     "IdealToolState",
     "echo_spacing_from_axis",
     "ideal_maps",
     "ideal_offered",
     "ideal_options",
+    "ideal_run",
     "ideal_settings",
     "ideal_summary",
+    "restore_ideal_run",
     "run_ideal",
     "set_ideal_option",
 ]
@@ -45,6 +52,10 @@ ECHO_DIM = "echo_idx"
 
 #: Result variable of the field offset map in Hz.
 FIELD_OFFSET_VARIABLE = "field_offset"
+
+# Percentiles of the field-offset map that set its default colour limits:
+# noise voxels fit to offsets of several kHz and would hide the field map.
+_FIELD_OFFSET_DISPLAY_PERCENTILES = (1.0, 99.0)
 
 # Factor from a unit of the echo coordinate to seconds.
 _SECONDS_PER_UNIT = {"s": 1.0, "ms": 1e-3}
@@ -338,7 +349,11 @@ def ideal_maps(result: xr.Dataset) -> xr.Dataset:
         One magnitude map per component, named after the component, in the
         signal units of the data, and ``field_offset`` in Hz when it was
         fitted. All maps have the voxel dimensions of ``result``; scalar
-        leftover coordinates are dropped.
+        leftover coordinates are dropped. ``field_offset`` carries the 1st
+        and 99th percentile of its finite values as
+        :data:`~hypermri.visualization.spatial_overlay.DISPLAY_RANGE_ATTR`,
+        so that the viewer's default colour limits ignore noise voxels; the
+        values themselves are unchanged.
     """
     amplitudes = result["fit_amps"]
     maps = {
@@ -346,9 +361,21 @@ def ideal_maps(result: xr.Dataset) -> xr.Dataset:
         for name in amplitudes.coords["metabolite"].values
     }
     if FIELD_OFFSET_VARIABLE in result:
-        maps[FIELD_OFFSET_VARIABLE] = result[FIELD_OFFSET_VARIABLE]
+        maps[FIELD_OFFSET_VARIABLE] = _with_display_range(result[FIELD_OFFSET_VARIABLE])
     scalars = [name for name, coord in result.coords.items() if coord.ndim == 0]
     return xr.Dataset(maps).drop_vars(scalars, errors="ignore")
+
+
+def _with_display_range(field_offset: xr.DataArray) -> xr.DataArray:
+    """Return the field-offset map with percentile colour limits attached."""
+    values = np.asarray(field_offset.values, dtype=float)
+    finite = values[np.isfinite(values)]
+    if finite.size == 0:
+        return field_offset
+    low, high = np.percentile(finite, _FIELD_OFFSET_DISPLAY_PERCENTILES)
+    if not low < high:
+        return field_offset
+    return field_offset.assign_attrs({DISPLAY_RANGE_ATTR: (float(low), float(high))})
 
 
 def ideal_summary(result: xr.Dataset) -> str:
@@ -411,3 +438,71 @@ def ideal_settings(
         "complex": bool(np.iscomplexobj(data)),
         "message": state.message,
     }
+
+
+@dataclass(frozen=True)
+class IdealRun:
+    """One run of the IDEAL tool, kept in the fit history of a view.
+
+    Attributes
+    ----------
+    number : int
+        Position in the history, counted from 1.
+    settings : IdealToolState
+        Copy of the settings the run used, with an empty ``message``.
+    result : xarray.Dataset
+        Result of :func:`run_ideal`. Kept, not copied; every run returns a
+        new Dataset.
+    """
+
+    number: int
+    settings: IdealToolState
+    result: xr.Dataset
+
+    @property
+    def label(self) -> str:
+        """Short button text: number and the separated components."""
+        names = ", ".join(str(name) for name in self.result.coords["metabolite"].values)
+        return f"{self.number} IDEAL · {names}"
+
+    @property
+    def description(self) -> str:
+        """Longer text for a tooltip: number and summary of the run."""
+        return f"Fit {self.number}: {ideal_summary(self.result)}"
+
+
+def ideal_run(state: IdealToolState, number: int, result: xr.Dataset) -> IdealRun:
+    """Return a history entry of an IDEAL run with a copy of the settings.
+
+    Parameters
+    ----------
+    state : IdealToolState
+        Settings the run used. Not modified; a copy without ``message`` is
+        kept.
+    number : int
+        Position of the run in the history, counted from 1.
+    result : xarray.Dataset
+        Result of :func:`run_ideal`. Kept, not copied.
+
+    Returns
+    -------
+    IdealRun
+        The new history entry.
+    """
+    return IdealRun(number, kept_settings(state), result)
+
+
+def restore_ideal_run(state: IdealToolState, run: IdealRun) -> None:
+    """Give the tool the settings of an earlier IDEAL run.
+
+    Parameters
+    ----------
+    state : IdealToolState
+        Tool state; every field is replaced by the run's setting, and
+        ``message`` names the run.
+    run : IdealRun
+        History entry. Not modified.
+    """
+    restore_settings(
+        state, run.settings, f"Showing fit {run.number}; its settings are back."
+    )

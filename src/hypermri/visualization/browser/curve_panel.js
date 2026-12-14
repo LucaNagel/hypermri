@@ -4,7 +4,9 @@
 // panel; clicking the curve moves it. The panel is hidden for an image
 // without a curve dimension (image only). With fit results, the fitted
 // spectrum of the selected voxel (`_fit_curves`, computed by Python as in
-// plot) is drawn over the measured one.
+// plot) is drawn over the measured one. In the signal-decay tool, the curve
+// of the other data set at the selected voxel and the residual
+// (`_reference_curves`) are drawn the same way.
 //
 // With a time panel, dragging along the spectrum chooses the spectral range
 // averaged for the time course (shown as a red band); a double-click returns
@@ -107,8 +109,68 @@ function drawRoiMean(v) {
 // Fitted curves of the selected voxel, and the residual below them; none
 // while Python still computes them for a newly selected voxel. A curve with
 // its own `x` (the residual zero line) is drawn on that axis.
-function fitTraces(v, row, column) {
-  const fit = v.fitCurves;
+// Spread of the averaged repetitions in the shown part (for example the
+// magnitude of every repetition): their mean as dotted line, a band of plus
+// and minus one standard deviation around it and, for "std + points", every
+// repetition of the range as points. Drawn below the mean curve, which is the
+// shown part of the complex mean and can lie below the mean of magnitudes.
+function spreadTraces(v, row, column) {
+  const spread = spreadValues(v, row, column);
+  if (!spread) return [];
+  const view = v.view;
+  const { first, last } = view.spread;
+  const finite = (value) => (Number.isFinite(value) ? value : null);
+  const band = (sign) => spread.mean.map((value, k) => finite(value + sign * spread.std[k]));
+  const traces = [
+    {
+      type: "scatter",
+      mode: "lines",
+      x: view.curve_x,
+      y: band(-1),
+      line: { width: 0 },
+      showlegend: false,
+      hoverinfo: "skip",
+    },
+    {
+      type: "scatter",
+      mode: "lines",
+      x: view.curve_x,
+      y: band(1),
+      fill: "tonexty",
+      fillcolor: "rgba(31, 119, 180, 0.2)",
+      line: { width: 0 },
+      name: `± std (rep. ${first}–${last})`,
+      hoverinfo: "skip",
+    },
+    {
+      type: "scatter",
+      mode: "lines",
+      x: view.curve_x,
+      y: spread.mean.map(finite),
+      line: { width: 1, dash: "dot", color: "rgba(31, 119, 180, 0.8)" },
+      name: `mean of rep. ${first}–${last}`,
+      hovertemplate: `mean: %{y:.4g}<extra></extra>`,
+    },
+  ];
+  spread.repetitions.forEach((values, index) => {
+    traces.push({
+      type: "scatter",
+      mode: "markers",
+      x: view.curve_x,
+      y: values.map(finite),
+      marker: { size: 4, color: "rgba(31, 119, 180, 0.45)" },
+      name: "repetitions",
+      legendgroup: "repetitions",
+      showlegend: index === 0,
+      hovertemplate: `rep. ${first + index}: %{y:.4g}<extra></extra>`,
+    });
+  });
+  return traces;
+}
+
+// Traces of a curve set `{row, column, x, curves}` from Python
+// (`_fit_curves`, `_reference_curves`) when it belongs to the selected voxel.
+function curveSetTraces(fit, row, column) {
   if (!fit.curves || fit.row !== row || fit.column !== column) return [];
   return fit.curves.map((curve) => ({
     type: "scatter",
@@ -121,10 +183,10 @@ function fitTraces(v, row, column) {
   }));
 }
 
-// While the fit tool is open: the frequency search range of every table
+// While the spectral fit tool is open: the frequency search range of every table
 // line as a band in the line's colour (fitLineColour), in the shown unit.
 function searchBandShapes(v) {
-  if (v.model.get("tool") !== "fit" || !v.view.spectroscopic) return [];
+  if (v.model.get("tool") !== "spectral_fit" || !v.view.spectroscopic) return [];
   const controls = v.model.get("_controls");
   if (controls.processing?.show_fid) return [];
   const settings = v.model.get("_fit_tool") || {};
@@ -150,6 +212,45 @@ function searchBandShapes(v) {
   });
 }
 
+// While the spectral fit tool is open and "fitted peaks" is on in Review: a
+// vertical line at the fitted frequency of every line in the selected voxel
+// (`_fit_table`), in the colour of its table row and labelled with its name.
+// Empty without a fit or without a frequency in the shown unit.
+function fittedPeakShapes(v) {
+  if (!v.fitShowPeaks) return [];
+  if (v.model.get("tool") !== "spectral_fit" || !v.view.spectroscopic) return [];
+  const controls = v.model.get("_controls");
+  if (controls.processing?.show_fid) return [];
+  const key = controls.spec_unit === "ppm" ? "freq_ppm" : "freq_hz";
+  const rows = (v.model.get("_fit_table") || {}).rows || [];
+  const peaks = (v.model.get("_fit_tool") || {}).peaks || [];
+  return rows.flatMap((row, index) => {
+    const position = row[key];
+    if (!Number.isFinite(position)) return [];
+    const colour = fitResultColour(peaks, row.line, index);
+    return [
+      {
+        type: "line",
+        xref: "x",
+        yref: "paper",
+        x0: position,
+        x1: position,
+        y0: 0,
+        y1: 1,
+        line: { color: colour, width: 1.5, dash: "dash" },
+        label: { text: row.line, textposition: "end", font: { size: 10, color: colour } },
+      },
+    ];
+  });
+}
+
+// The fit tool's marks in the spectrum: the fitted peaks when shown, else
+// the search ranges, so the two never clutter the spectrum together.
+function fitToolShapes(v) {
+  const fitted = fittedPeakShapes(v);
+  return fitted.length ? fitted : searchBandShapes(v);
+}
+
 // With the interleaved metabolites split, the curve of the metabolite the
 // slider does not select at the same voxel (`_other_metabolite`, as in plot).
 function otherMetaboliteTraces(v, row, column) {
@@ -173,6 +274,11 @@ function onOtherMetabolite(v) {
   if (v.Plotly) drawCurvePanel(v);
 }
 
+function onReferenceCurves(v) {
+  v.referenceCurves = v.model.get("_reference_curves") || {};
+  if (v.Plotly) drawCurvePanel(v);
+}
+
 function onFitCurves(v) {
   v.fitCurves = v.model.get("_fit_curves") || {};
   if (v.Plotly) drawCurvePanel(v);
@@ -181,7 +287,7 @@ function onFitCurves(v) {
 function drawCurvePanel(v) {
   const panel = v.panels.curve;
   if (!panel) return;
-  const shown = v.view.curve_dim !== null;
+  const shown = panelShown(v, "curve");
   panel.style.display = shown ? "" : "none";
   if (!shown) return;
   if (v.roiMean.mask) {
@@ -223,12 +329,14 @@ function drawCurvePanel(v) {
           line: { color: "#d62728", width: 1.5 },
         },
       ];
+  const mean = curveValues(v, row, column);
   const traces = [
+    ...spreadTraces(v, row, column),
     {
       type: "scatter",
       mode: "lines",
       x: view.curve_x,
-      y: curveValues(v, row, column),
+      y: mean,
       // Next to the other metabolite, name the one the slider selects.
       name: v.otherMetabolite.y
         ? `metabolite_idx ${v.model.get("_controls").indices?.metabolite_idx ?? 0}`
@@ -236,12 +344,13 @@ function drawCurvePanel(v) {
       line: { width: 1.3, color: "#1f77b4" },
       hovertemplate: `%{x:.4g} ${view.curve_label}<br>%{y:.4g}<extra></extra>`,
     },
-    ...fitTraces(v, row, column),
+    ...curveSetTraces(v.referenceCurves, row, column),
+    ...curveSetTraces(v.fitCurves, row, column),
     ...otherMetaboliteTraces(v, row, column),
   ];
-  // Hover labels follow the display switch "tooltips"; the fit tool reads values
+  // Hover labels follow the display switch "tooltips"; the spectral fit tool reads values
   // from its table instead.
-  if (!v.model.get("_display").show_tooltips || v.model.get("tool") === "fit") {
+  if (!v.model.get("_display").show_tooltips || v.model.get("tool") === "spectral_fit") {
     hideHoverLabels(traces);
   }
   const axes = curveAxes(v, traces);
@@ -265,7 +374,11 @@ function drawCurvePanel(v) {
       plot_bgcolor: "rgba(0,0,0,0)",
       font: { color: textColour(v), size: 11 },
       hovermode: "x",
-      showlegend: v.fitCurves.curves !== undefined || v.otherMetabolite.y !== undefined,
+      showlegend:
+        v.fitCurves.curves !== undefined ||
+        v.referenceCurves.curves !== undefined ||
+        v.otherMetabolite.y !== undefined ||
+        Boolean(v.view.spread?.width),
       legend: { orientation: "h", y: 1.0, yanchor: "bottom", x: 1, xanchor: "right" },
       xaxis: { title: { text: view.curve_label }, showgrid: showGrid(v), ...axes.xaxis },
       yaxis: {
@@ -277,7 +390,7 @@ function drawCurvePanel(v) {
       shapes: [
         ...positionLine,
         ...rangeShapes,
-        ...searchBandShapes(v),
+        ...fitToolShapes(v),
       ],
       // Dragging chooses the time course range; the drawn box is not kept.
       dragmode: view.time ? "select" : "zoom",

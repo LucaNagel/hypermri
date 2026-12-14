@@ -50,7 +50,20 @@ FID starts at 0 s. Vendor handlers, sequences and analysis all read the axis
 from this module.
 
 .. automodule:: hypermri.reconstruction.axes
-   :members: get_freq_axis, center_freq_axis, frequency_axes, processed_sampling_axis, resolve_cut_off, apply_processed_axis_metadata
+   :members: get_freq_axis, center_freq_axis, frequency_axes, processed_sampling_axis, resolve_cut_off, apply_processed_axis_metadata, echo_axis_attrs
+
+MGE echoes as an FID
+--------------------
+
+MGE reconstructions keep their echoes on ``echo_idx``, labelled with the echo
+times in seconds, like every other multi-echo image. EPSI keeps its echoes on
+``acquisition_idx``, because they are the spectral samples of each voxel.
+:func:`~hypermri.reconstruction.layout.echoes_to_acquisition` (or the scan
+method ``echoes_as_fid``) moves MGE echoes to ``acquisition_idx`` with
+acquisition times and frequency axes, for the spectrum view of the plotter and
+for spectral fitting.
+
+.. autofunction:: hypermri.reconstruction.layout.echoes_to_acquisition
 
 CSI acquisition description
 ---------------------------
@@ -129,8 +142,10 @@ Siemens ``set_seq2d_rps_xarray`` accepts keyword-only ``data_precision`` and
 defaults to float32 storage through the same conversion policy.
 
 Frequency axes describe spectroscopy samples and MGE echoes; other imaging
-arrays carry no spectral axes. MGE echo timing and frequency metadata are built
-from the echo times without overwriting readout acquisition metadata. Handler
+arrays carry no spectral axes. MGE echo times label ``echo_idx`` in seconds;
+the echo frequency axes are stored in the attributes ``freq_axis_hz`` and
+``freq_axis_ppm`` until the echoes are moved to ``acquisition_idx``. They are
+built without overwriting readout acquisition metadata. Handler
 frequency accessors calculate their axes from current acquired parameters.
 
 Failed preprocessing, FOV phase shifts, transforms and scanner reconstruction
@@ -285,8 +300,11 @@ rejected.
 
 Custom 3D BSSFP raw encoding and simultaneous 2D EPI slice/echo loops remain
 unsupported until their acquired order and numerical references are validated.
-Raw errors propagate through ``scan.data`` and the default plot path. Select
-scanner images explicitly when they are the intended source::
+Raw errors propagate through ``scan.data`` and ``scan.primary_data``. The
+default plot path, ``scan.plot()``, then shows the scanner reconstruction with
+a warning that names the raw error, and raises the error only when the scan
+has no scanner reconstruction. Select scanner images explicitly when they are
+the intended source::
 
    scanner_images = scan.reconstruct("seq2d")
    viewer = scan.plot(scanner_images)

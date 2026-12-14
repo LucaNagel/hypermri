@@ -13,6 +13,8 @@ their dimensions, coordinates and units; none of them needs the viewer.
   :doc:`analysis/physiology`, :doc:`analysis/denoising` and
   :doc:`analysis/spatial_filtering` for images, contrast-agent curves,
   breathing and temperature traces, and noise reduction.
+- :doc:`analysis/repetitions`: the mean over repetitions that a fit of
+  averaged repetitions fits.
 
 .. toctree::
    :maxdepth: 2
@@ -23,5 +25,6 @@ their dimensions, coordinates and units; none of them needs the viewer.
    analysis/denoising
    analysis/fitting
    analysis/physiology
+   analysis/repetitions
    analysis/spectroscopy
    analysis/spatial_filtering

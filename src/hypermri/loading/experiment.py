@@ -480,8 +480,10 @@ class MRIExperiment(StandardizedMRIMixin):
         data : xarray.DataArray, xarray.Dataset or None, optional
             Labelled samples or maps of this scan, for example
             ``scan.scanner_data`` (scanner reconstruction) or
-            ``scan.fit_results``. None shows ``self.primary_data``. Not
-            modified.
+            ``scan.fit_results``. None shows ``self.primary_data``; if the
+            raw reconstruction fails, the scanner reconstruction
+            ``self.scanner_data`` is shown with a warning that names the
+            failure. Not modified.
         options : PlotOptions or None, optional
             Display settings.
         **option_values
@@ -504,6 +506,15 @@ class MRIExperiment(StandardizedMRIMixin):
             the viewer cannot show.
         ImportError
             If the optional visualization dependencies are unavailable.
+        ReconstructionError
+            If the raw reconstruction fails and the scan has no scanner
+            reconstruction to show instead.
+
+        Warns
+        -----
+        UserWarning
+            When the scanner reconstruction replaces a failed raw
+            reconstruction.
 
         Examples
         --------
@@ -926,9 +937,9 @@ class MRIExperiment(StandardizedMRIMixin):
         noise: xr.DataArray | None = None,
         **option_values: Any,
     ):
-        """Show these spectra in the browser viewer with the fit tool open.
+        """Show these spectra in the browser viewer with the spectral fit tool open.
 
-        In the fit tool the lines are chosen in the spectrum, all voxels are
+        In the spectral fit tool the lines are chosen in the spectrum, all voxels are
         fitted, and single voxels are refitted or reviewed. Fits are stored on
         the scan (``fit_results_review`` and ``fit_params_review``, see
         :func:`~hypermri.visualization.fit_tool.store_fit_on_scan`).
@@ -961,7 +972,7 @@ class MRIExperiment(StandardizedMRIMixin):
         Returns
         -------
         ScanView
-            The viewer. Nothing is fitted until the fit tool is run.
+            The viewer. Nothing is fitted until the spectral fit tool is run.
 
         Raises
         ------
@@ -1004,7 +1015,7 @@ class MRIExperiment(StandardizedMRIMixin):
         if fit_params is not None:
             store_fit_on_scan(self, fit_params, fit_results, data)
         view = plot(data, options, scan=self)
-        view.tool = "fit"
+        view.tool = "spectral_fit"
         return view
 
     def _create_metadata(self) -> ExperimentMetadata:

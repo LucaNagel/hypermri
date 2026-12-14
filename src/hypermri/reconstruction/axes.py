@@ -21,6 +21,7 @@ from hypermri.compatibility import assign_frequency_axis
 __all__ = [
     "apply_processed_axis_metadata",
     "center_freq_axis",
+    "echo_axis_attrs",
     "frequency_axes",
     "get_freq_axis",
     "processed_sampling_axis",
@@ -222,6 +223,35 @@ def center_freq_axis(
     return translated - np.max(translated) / 2.0
 
 
+def echo_axis_attrs(unit: str) -> dict[str, str]:
+    """Return the attributes of an ``echo_idx`` coordinate.
+
+    Every reconstruction that labels echoes takes the coordinate attributes
+    from here, so that plots show the same axis name for all of them.
+
+    Parameters
+    ----------
+    unit : str
+        Unit of the echo coordinate values: ``'s'`` or ``'ms'`` for echo
+        times, ``'index'`` for plain echo numbers.
+
+    Returns
+    -------
+    dict of str to str
+        ``unit`` and ``long_name``. ``long_name`` is ``'Echo time'`` for time
+        units and ``'Echo'`` for ``'index'``; plots use it as axis label. A new
+        dictionary is returned on every call.
+
+    Examples
+    --------
+    >>> echo_axis_attrs("s")
+    {'unit': 's', 'long_name': 'Echo time'}
+    >>> echo_axis_attrs("index")
+    {'unit': 'index', 'long_name': 'Echo'}
+    """
+    return {"unit": unit, "long_name": "Echo" if unit == "index" else "Echo time"}
+
+
 def _label_cpmg_echo_train(data, handler):
     """Label CPMG echo trains identically without changing spectral samples.
 
@@ -246,10 +276,20 @@ def _label_cpmg_echo_train(data, handler):
     times = np.asarray(method.get("EffectiveTE", []), dtype=float).ravel()
     size = data.sizes["echo_idx"]
     if times.size == size:
-        data = data.assign_coords(echo_idx=("echo_idx", times / 1000.0, {"unit": "s"}))
+        data = data.assign_coords(
+            echo_idx=(
+                "echo_idx",
+                times / 1000.0,
+                echo_axis_attrs("s"),
+            )
+        )
     elif "echo_idx" not in data.coords:
         data = data.assign_coords(
-            echo_idx=("echo_idx", np.arange(size), {"unit": "index"})
+            echo_idx=(
+                "echo_idx",
+                np.arange(size),
+                echo_axis_attrs("index"),
+            )
         )
     order = ("acquisition_idx", "echo_idx", "channel_idx", "repetition_idx")
     for dim in order[2:]:

@@ -165,22 +165,18 @@ def test_snapshot_saves_every_anatomy_slice_and_keeps_the_view(metabolites_only)
     choices = state["_saved_choices"]
     assert choices["anatomy"] is True and choices["dims"] == []
     by_slice = {choice["anatomy"]: choice for choice in choices["choices"]}
-    assert sorted(by_slice, key=str) == [0, 1, 2, 3, 4, None]
+    # Every anatomy slice; "follow map" is no browser choice any more.
+    assert sorted(by_slice) == [0, 1, 2, 3, 4]
     # Each choice carries what the notebook slider would show: the drawn
     # anatomy slice, the controls and, for this stacked map, the map slice
     # nearest to it (anatomy z = -4..4 mm, map z = 0, 4, 8 mm).
     for slice_, choice in by_slice.items():
         assert {"_anatomy", "_controls", "_view"} <= set(choice["traits"])
-        # Following the map at z = 4 mm draws anatomy slice 4 as well.
-        expected = 4 if slice_ is None else slice_
         view_trait = _decoded(choices, choice, "_view")
-        assert view_trait["anatomy"]["slice_index"] == expected
+        assert view_trait["anatomy"]["slice_index"] == slice_
     assert _decoded(choices, by_slice[4], "_controls")["indices"]["slice_idx"] == 1
-    assert _decoded(choices, by_slice[None], "_controls")["anatomy"] == {"slice": None}
     assert _decoded(choices, by_slice[4], "_anatomy") == before["anatomy"]
     assert _decoded(choices, by_slice[0], "_anatomy") != before["anatomy"]
-    # "Follow map" and slice 4 draw the same anatomy plane, stored once.
-    assert by_slice[None]["traits"]["_anatomy"] == by_slice[4]["traits"]["_anatomy"]
     # Parts of the view trait that no slice changes are stored once.
     shapes = {choice["traits"]["_view"]["shape"] for choice in by_slice.values()}
     assert len(shapes) == 1
@@ -224,13 +220,13 @@ def test_snapshot_saves_every_anatomy_slice_for_every_metabolite(metabolites_onl
         (choice["anatomy"], choice["indices"]["metabolite_idx"])
         for choice in choices["choices"]
     }
-    assert keys == {(s, m) for s in (None, 0, 1, 2, 3, 4) for m in (0, 1)}
+    assert keys == {(s, m) for s in (0, 1, 2, 3, 4) for m in (0, 1)}
     by_key = {
         (choice["anatomy"], choice["indices"]["metabolite_idx"]): choice["traits"]
         for choice in choices["choices"]
     }
     # The anatomy plane does not depend on the metabolite, so both share it.
-    for slice_ in (None, 0, 4):
+    for slice_ in (0, 4):
         assert by_key[(slice_, 0)]["_anatomy"] == by_key[(slice_, 1)]["_anatomy"]
     # Anatomy slices 0 and 1 (z = -4, -2 mm) both move the map to its slice
     # at z = 0 mm, so they share the map plane of each metabolite.

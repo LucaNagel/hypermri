@@ -12,6 +12,7 @@ from hypermri.reconstruction.precision import convert_for_storage
 from hypermri.utils.coordinates.image_shifts import shift_image
 from hypermri.utils.system.logging import init_default_logger
 
+from ..base import _has_spectral_axis
 from ._encoding import _encoding_step_positions
 from .geometry import _attach_image_geometry
 from .raw import BrukerRawRecoStrategy
@@ -106,7 +107,8 @@ class BrukerCartesianRawRecoStrategy(BrukerRawRecoStrategy):
                 if candidate.size >= size:
                     values = candidate[:size] / 1000.0
                     unit = "s"
-            elif dim == "acquisition_idx":
+            elif dim == "acquisition_idx" and _has_spectral_axis(handler):
+                # Imaging frames on this axis are not ADC samples.
                 candidate = np.asarray(
                     getattr(handler, "sampling_time_axis_s", [])
                 ).reshape(-1)

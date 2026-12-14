@@ -10,6 +10,7 @@ fits no signal, changes no acquired data and retains no reconstruction/fit cache
 from __future__ import annotations
 
 from copy import deepcopy
+from numbers import Real
 
 import numpy as np
 import xarray as xr
@@ -62,6 +63,7 @@ def get_t1_params_info() -> dict[str, object]:
             "rel_bounds_B": "Dimensionless scalar r gives (-r, r)*max(abs(signal)); a pair is multiplied directly by that magnitude. Overrides bounds_B. Default: None",
             "auto_calc_rel_bound": "Use the existing inversion-recovery heuristic for relative A/B bounds, overriding supplied relative bounds. Default: False",
             "inversion_imperfection": "Dimensionless inversion-imperfection setting used by automatic bounds. Default: 0.1",
+            "signal_threshold": "Minimum included absolute signal in input signal units; samples at or below it, or not finite, are left out. Default: None (every sample)",
             "regularization_alpha": "Positive dimensionless ridge coefficient for all fitted coefficients when bounds are unbounded; any finite bound selects bounded least squares instead. Non-positive values retain ordinary least squares. Default: 0.0",
             "use_multiprocessing": "Enable parallel processing. Default: True",
             "number_of_cpu_cores": "Number of CPU cores for parallel processing (-1 uses all). Default: -1",
@@ -97,8 +99,8 @@ def prepare_t1_fit_params_dataset(
         500 trials from 0.01 to 10 s. ``dynamic_dim`` selects the sample coordinate;
         ``inversion_times_ms`` can supply explicit ms metadata. ``fit_baseline``
         defaults to False. Supported weighting, absolute/relative A/B bounds,
-        automatic bounds, inversion imperfection and ridge regularization are
-        described by :func:`get_t1_params_info` and copied only when supplied.
+        automatic bounds, inversion imperfection, ridge regularization and the
+        signal threshold are described by :func:`get_t1_params_info` and copied only when supplied.
         Omitted scientific settings remain owned by the solver. Worker settings
         follow the shared execution contract. The mapping is not modified.
     return_params_info : bool, optional
@@ -118,8 +120,8 @@ def prepare_t1_fit_params_dataset(
     Raises
     ------
     TypeError, ValueError
-        If trial-grid values cannot be converted to a numerical float64 array.
-        The solver checks applicable coefficient bounds during fitting.
+        If trial-grid values cannot be converted to a numerical float64 array,
+        or ``signal_threshold`` is not a finite nonnegative number. The solver checks applicable coefficient bounds during fitting.
 
     Notes
     -----
@@ -175,8 +177,24 @@ def prepare_t1_fit_params_dataset(
     ):
         if name in fit_params:
             attrs[name] = deepcopy(fit_params[name])
+    if "signal_threshold" in fit_params:
+        attrs["signal_threshold"] = _signal_threshold(fit_params["signal_threshold"])
     copy_execution_params(fit_params, attrs)
     return xr.Dataset(attrs=attrs)
+
+
+def _signal_threshold(value: object) -> float:
+    """Return a supplied T1 signal threshold after checking it."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, Real)
+        or not np.isfinite(value)
+        or value < 0
+    ):
+        raise ValueError(
+            f"T1 signal_threshold must be a finite nonnegative number; got {value!r}."
+        )
+    return float(value)
 
 
 def _find_t1_bounds(
@@ -244,7 +262,9 @@ def fit_t1_inversion_recovery_helper(
     ``inversion_times_ms`` and ``t1_values_ms`` use milliseconds. The returned
     ``"t1"`` value therefore also uses milliseconds. Public callers normally
     provide ``t1_values_s`` to :func:`hypermri.analysis.fitting.fit`; that grid
-    is converted exactly once by the T1 parameter preparation step.
+    is converted exactly once by the T1 parameter preparation step. With
+    ``signal_threshold`` in ``fit_params``, only finite samples whose absolute
+    value exceeds it are fitted.
     """
     fit_params = fit_params or {}
 
@@ -253,6 +273,20 @@ def fit_t1_inversion_recovery_helper(
     fit_baseline = fit_params.get("fit_baseline", fit_baseline)
     signal = fit_params.get("signal", signal)
     signal = np.asarray(signal).squeeze()
+    nan_param_val = np.nan + 0j * np.nan if np.iscomplexobj(signal) else np.nan
+
+    if "signal_threshold" in fit_params:
+        inversion_times_ms = np.asarray(inversion_times_ms, dtype=float).squeeze()
+        keep = np.isfinite(signal) & (np.abs(signal) > fit_params["signal_threshold"])
+        if np.count_nonzero(keep) < (3 if fit_baseline else 2):
+            return {
+                "t1": np.nan,
+                "A": nan_param_val,
+                "B": nan_param_val,
+                "rss_t1": np.nan,
+            }
+        signal = signal[keep]
+        inversion_times_ms = inversion_times_ms[keep]
 
     reg_alpha = fit_params.get("regularization_alpha", 0.0)
 
@@ -276,8 +310,6 @@ def fit_t1_inversion_recovery_helper(
 
     rss_values = []
     coeffs_for_t1_values = []
-
-    nan_param_val = np.nan + 0j * np.nan if np.iscomplexobj(signal) else np.nan
 
     for t1_guess in t1_values_ms:
         if t1_guess <= 0:

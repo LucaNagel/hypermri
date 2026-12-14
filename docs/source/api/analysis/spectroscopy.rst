@@ -161,7 +161,7 @@ that level marks the end of measurable signal. In the viewer, choose
 ``bands_hz`` to ``CSI.plot_signal_decay``.
 
 .. automodule:: hypermri.analysis.spectroscopy.signal_decay
-   :members: signal_decay_curves, spectral_band_power, csi_order_indices
+   :members: signal_decay_curves, signal_decay_residual_distributions, spectral_band_power, csi_order_indices
 
 CSI peak detection without controls (Beta)
 ------------------------------------------

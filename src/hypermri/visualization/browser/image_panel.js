@@ -14,7 +14,7 @@ function formatPosition(value) {
 
 function mapColourLimits(v, z, settings = v.model.get("_map_range")) {
   if (settings.range_mode !== "Percentage") return [settings.vmin, settings.vmax];
-  const [low, high] = v.percentReference === "map" ? finiteRange(z.flat()) : planeRange(v);
+  const [low, high] = finiteRange(z.flat());
   const span = high - low;
   return [low + (settings.vmin / 100) * span, low + (settings.vmax / 100) * span];
 }
@@ -721,10 +721,11 @@ function drawImagePanel(v) {
   const panel = v.panels.image;
   if (!panel) return;
   // A single voxel has no map; with an anatomy it shows the voxel outline.
-  const outlined = Boolean(v.view.outline?.kind);
-  panel.style.display = v.view.single_voxel && !outlined ? "none" : "";
+  const shown = panelShown(v, "image");
+  panel.style.display = shown ? "" : "none";
+  if (!shown) return;
   if (v.view.single_voxel) {
-    if (outlined) drawOutlinePanel(v);
+    drawOutlinePanel(v);
     return;
   }
   const view = v.view;

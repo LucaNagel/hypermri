@@ -170,7 +170,7 @@
   background: var(--hm-border);
 }
 
-.hm-csi-section-spectrum th { background: var(--hm-fit-freq); }
+.hm-csi-section-curve th { background: var(--hm-fit-freq); }
 .hm-csi-section-map th { background: var(--hm-fit-run); }
 .hm-csi-section-anatomy th { background: var(--hm-fit-new); }
 .hm-csi-section-overlay th { background: var(--hm-fit-options); }
@@ -553,6 +553,24 @@
   opacity: 0.5;
 }
 
+/* A setting without effect (fitCellOverride in controls_fit.js) shows the
+   reason in place of its input. */
+.hm-csi-fit-overridden {
+  display: inline-block;
+  font-style: italic;
+  opacity: 0.6;
+  text-align: center;
+  cursor: help;
+}
+
+/* A typed start value replaced by the earlier fit in most voxels stays
+   editable but fades, with a dashed frame in the colour of the seed group. */
+.hm-csi-fit-table input.hm-csi-fit-fallback {
+  opacity: 0.5;
+  font-style: italic;
+  border: 1px dashed rgba(44, 160, 44, 0.8);
+}
+
 /* Result table of the selected voxel: numbers right-aligned in tabular
    digits; a value is tinted by its bound status. */
 .hm-csi-fit-results-holder {
@@ -683,6 +701,14 @@
   gap: 4px 12px;
 }
 
+/* "show" and one checkbox per panel (controls_panels.js). */
+.hm-csi-panel-head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
 /* The label's own display would otherwise override the hidden attribute. */
 .hm-csi-parameter-head [hidden] {
   display: none;
@@ -706,8 +732,29 @@
 }
 
 /* Decay curves of the signal-decay tool, below its inputs. */
-.hm-csi-decay-plot {
+.hm-csi-decay-plots {
+  display: flex;
+  flex-wrap: wrap;
   flex-basis: 100%;
+  gap: 8px;
+}
+
+.hm-csi-decay-plot {
+  flex: 3 1 420px;
   min-width: 320px;
   max-width: 720px;
+}
+
+/* Residual histograms (magnitude, real/imag) beside the decay curve. */
+.hm-csi-residual-plot {
+  flex: 2 1 360px;
+  min-width: 300px;
+  max-width: 560px;
+}
+
+/* Fitted equation of the quantitative fit tool. */
+.hm-csi-fit-formula {
+  font-family: var(--jp-code-font-family, monospace);
+  font-size: 0.95em;
+  white-space: nowrap;
 }

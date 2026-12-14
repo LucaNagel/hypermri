@@ -241,6 +241,66 @@ class _DataChoice:
             self._show_data(data)
         self._controls = self._current_controls()
 
+    def set_echoes_as_spectrum(self, as_spectrum: bool) -> None:
+        """Show multi-echo data as spectra or with the echoes as curve.
+
+        Only available when :func:`plot_scan` was given data with an
+        ``echo_idx`` of at least two echo times in seconds, as in MGE scans.
+        As spectrum, the echo train of each voxel is an FID along
+        ``acquisition_idx``
+        (:func:`~hypermri.reconstruction.layout.echoes_to_acquisition`), and
+        the curve panel shows its spectrum; with the echoes as curve, the
+        curve panel shows the signal over the echo times, as the T2 and
+        IDEAL tools need. Choosing the spectral fit tool shows the echoes as
+        spectrum and choosing the curve-fit or IDEAL tool shows them as
+        curve; each switch closes an open tool of the other kind. The curve
+        dimension is chosen again; slider
+        indices are kept where the shown data have the dimension and
+        clipped to its size; masks, overlay and anatomy are kept. The scan's
+        data are not modified.
+
+        Parameters
+        ----------
+        as_spectrum : bool
+            True shows the echoes as spectrum, False along ``echo_idx``.
+
+        Returns
+        -------
+        None
+            ``state`` is updated in place and a new block is sent.
+
+        Raises
+        ------
+        ValueError
+            If the view offers no echo spectrum, or spectra were aligned by
+            the spectral fit tool (undo the alignment first).
+
+        Examples
+        --------
+        >>> view = plot_scan(mge_scan)  # echoes as curve  # doctest: +SKIP
+        >>> view.set_echoes_as_spectrum(True)  # doctest: +SKIP
+        """
+        if self._echo_spectrum is None:
+            raise ValueError(
+                "ScanView.set_echoes_as_spectrum: this view offers no echo "
+                "spectrum; it needs data with an echo_idx of at least two echo "
+                "times in seconds."
+            )
+        if self._before_alignment is not None:
+            raise ValueError(
+                "ScanView.set_echoes_as_spectrum: the spectra are aligned; "
+                "undo the alignment in the spectral fit tool first."
+            )
+        data = self._echo_spectrum[1 if as_spectrum else 0]
+        if data is not self._data:
+            self._show_data(data)
+        if not as_spectrum and self.tool == "spectral_fit":
+            self.tool = ""
+        if as_spectrum and self.tool in ("quantitative_fit", "ideal"):
+            self.tool = ""
+        self._send_fit_tool()
+        self._controls = self._current_controls()
+
     def set_view_plane(self, slicing_dim: str) -> None:
         """Show the image plane perpendicular to another spatial dimension.
 
@@ -425,35 +485,42 @@ class _DataChoice:
         self,
         spatial_filter: SpatialFilterOptions | None | str = "current",
         kspace: bool | None = None,
+        data: xr.DataArray | None = None,
     ) -> xr.DataArray:
         """Return the data the map and curves show (see :meth:`set_kspace`).
 
         Without filter and in image space this is the data of the view
-        itself. The last result is kept until the data, the filter or the
-        space changes.
+        itself. The last result for the data of the view is kept until the
+        data, the filter or the space changes. ``data`` processes other
+        data with the same dimensions alike (not kept), for example the
+        reference reconstruction of the signal-decay tool.
         """
         if isinstance(spatial_filter, str):
             spatial_filter = self._spatial_filter
         if kspace is None:
             kspace = self._kspace_shown()
+        own = data is None
+        source = self._data if own else data
         if spatial_filter is None and not kspace:
-            return self._data
+            return source
         cache = self._shown_data_cache
         if (
-            cache is not None
+            own
+            and cache is not None
             and cache[0] is self._data
             and cache[1:3] == (spatial_filter, kspace)
         ):
             return cache[3]
         try:
-            shown = self._data
+            shown = source
             if spatial_filter is not None:
                 shown = apply_spatial_filter(shown, spatial_filter)
             if kspace:
                 shown = spatial_to_kspace(shown)
         except (TypeError, ValueError) as error:
             raise ValueError(f"ScanView.set_kspace: {error}") from error
-        self._shown_data_cache = (self._data, spatial_filter, kspace, shown)
+        if own:
+            self._shown_data_cache = (self._data, spatial_filter, kspace, shown)
         return shown
 
     def _kspace_view(self) -> dict[str, Any]:

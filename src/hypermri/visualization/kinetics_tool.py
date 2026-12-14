@@ -1,6 +1,6 @@
 """State and steps of the "kinetics" tool of the browser viewer.
 
-After the fit tool has fitted the spectra of a dynamic acquisition, the
+After the spectral fit tool has fitted the spectra of a dynamic acquisition, the
 fitted amplitudes of pyruvate and lactate in every voxel form two curves
 along the repetitions. The kinetics tool fits the pyruvate-to-lactate
 conversion rate kPL (in 1/s) to these curves with
@@ -11,8 +11,11 @@ The tool is offered when a spectral fit exists whose ``fit_amps`` run along
 recognised as pyruvate and lactate
 (:func:`~hypermri.analysis.spectroscopy.pyruvate_and_lactate_names`). The
 user may choose other lines, the model, the flip angles and optional fixed
-values. This module only keeps the settings, checks them and prepares what
-the browser shows; it builds no widgets.
+values. Every run is kept as a :class:`KineticsRun` in the fit history of
+the view (:class:`~hypermri.visualization.fit_history.FitHistory`);
+:func:`restore_kinetics_run` brings back its settings. This module only
+keeps the settings, checks them and prepares what the browser shows; it
+builds no widgets.
 """
 
 from __future__ import annotations
@@ -28,16 +31,20 @@ from hypermri.analysis.spectroscopy.conversion_kinetics import (
     fit_pyruvate_lactate_kinetics,
     pyruvate_and_lactate_names,
 )
+from hypermri.visualization.fit_history import kept_settings, restore_settings
 
 __all__ = [
     "TIME_DIM",
+    "KineticsRun",
     "KineticsToolState",
     "kinetics_maps",
     "kinetics_model_courses",
     "kinetics_offered",
+    "kinetics_run",
     "kinetics_settings",
     "kinetics_summary",
     "kinetics_table",
+    "restore_kinetics_run",
     "run_kinetics",
     "set_kinetics_option",
 ]
@@ -116,7 +123,7 @@ def kinetics_offered(fit_results: xr.Dataset | None) -> bool:
     Parameters
     ----------
     fit_results : xarray.Dataset or None
-        Result of the fit tool. Not modified.
+        Result of the spectral fit tool. Not modified.
 
     Returns
     -------
@@ -515,7 +522,7 @@ def kinetics_settings(
     state : KineticsToolState
         Tool settings. Not modified.
     fit_results : xarray.Dataset or None
-        Result of the fit tool. Not modified.
+        Result of the spectral fit tool. Not modified.
     scan_flip_angle_deg : float or None, optional
         Flip angle of the scan in degrees, shown for empty flip angles.
     axis_has_time : bool, optional
@@ -552,3 +559,94 @@ def kinetics_settings(
         "axis_has_time": bool(axis_has_time),
         "message": state.message,
     }
+
+
+@dataclass(frozen=True)
+class KineticsRun:
+    """One run of the kinetics tool, kept in the fit history of a view.
+
+    A kinetics run belongs to the spectral fit whose amplitudes it fitted;
+    showing it again also needs that spectral fit.
+
+    Attributes
+    ----------
+    number : int
+        Position in the history, counted from 1.
+    settings : KineticsToolState
+        Copy of the settings the run used, with an empty ``message``.
+    fit_results : xarray.Dataset
+        Spectral fit result the run fitted. Kept, not copied.
+    result : xarray.Dataset
+        Result of :func:`run_kinetics`. Kept, not copied.
+    pyruvate_name, lactate_name : str
+        Lines of ``fit_results`` used as pyruvate and lactate.
+    """
+
+    number: int
+    settings: KineticsToolState
+    fit_results: xr.Dataset
+    result: xr.Dataset
+    pyruvate_name: str
+    lactate_name: str
+
+    @property
+    def label(self) -> str:
+        """Short button text: number, model and the two lines."""
+        model = self.settings.model.replace("_", " ")
+        return f"{self.number} {model} · {self.pyruvate_name} → {self.lactate_name}"
+
+    @property
+    def description(self) -> str:
+        """Longer text for a tooltip: number and summary of the run."""
+        return f"Fit {self.number}: {kinetics_summary(self.result)}"
+
+
+def kinetics_run(
+    state: KineticsToolState,
+    number: int,
+    fit_results: xr.Dataset,
+    result: xr.Dataset,
+    pyruvate_name: str,
+    lactate_name: str,
+) -> KineticsRun:
+    """Return a history entry of a kinetics run with a copy of the settings.
+
+    Parameters
+    ----------
+    state : KineticsToolState
+        Settings the run used. Not modified; a copy without ``message`` is
+        kept.
+    number : int
+        Position of the run in the history, counted from 1.
+    fit_results : xarray.Dataset
+        Spectral fit result the run fitted. Kept, not copied.
+    result : xarray.Dataset
+        Result of :func:`run_kinetics`. Kept, not copied.
+    pyruvate_name, lactate_name : str
+        Lines used as pyruvate and lactate, as :func:`run_kinetics` returns
+        them.
+
+    Returns
+    -------
+    KineticsRun
+        The new history entry.
+    """
+    return KineticsRun(
+        number, kept_settings(state), fit_results, result, pyruvate_name, lactate_name
+    )
+
+
+def restore_kinetics_run(state: KineticsToolState, run: KineticsRun) -> None:
+    """Give the tool the settings of an earlier kinetics run.
+
+    Parameters
+    ----------
+    state : KineticsToolState
+        Tool state; every field is replaced by the run's setting, and
+        ``message`` names the run.
+    run : KineticsRun
+        History entry. Not modified.
+    """
+    restore_settings(
+        state, run.settings, f"Showing fit {run.number}; its settings are back."
+    )

@@ -14,10 +14,18 @@ import numpy as np
 import xarray as xr
 
 from hypermri.analysis.fitting.execution import ExecutionConfig
-from hypermri.analysis.fitting.models.quantitative import adc, b1, ideal, t1, t2
+from hypermri.analysis.fitting.models.quantitative import (
+    adc,
+    adc_biexponential,
+    b1,
+    ideal,
+    t1,
+    t2,
+)
 from hypermri.analysis.fitting.voxelwise import VoxelwiseExecutor
 
 from .options import (
+    ADCBiexponentialFitOptions,
     ADCFitOptions,
     B1FitOptions,
     IDEALFitOptions,
@@ -39,12 +47,19 @@ def _fit_adc_voxel(signal, dynamic_coords, fit_params, indices):
     ), indices
 
 
+def _fit_adc_biexp_voxel(signal, dynamic_coords, fit_params, indices):
+    return adc_biexponential.fit_adc_biexponential_voxel(
+        signal, dynamic_coords, fit_params
+    ), indices
+
+
 def _fit_t2_voxel(signal, dynamic_coords, fit_params, indices):
     return t2._fit_decay(
         signal,
         dynamic_coords,
         fit_params["signal_threshold"],
         t2.maximum_t2_s(fit_params),
+        t2.minimum_t2_s(fit_params),
     ), indices
 
 
@@ -59,6 +74,7 @@ def _fit_b1_voxel(signal, dynamic_coords, fit_params, indices):
 _QUANTITATIVE_VOXELS = {
     "t1": _fit_t1_voxel,
     "adc": _fit_adc_voxel,
+    "adc_biexp": _fit_adc_biexp_voxel,
     "b1": _fit_b1_voxel,
     "t2": _fit_t2_voxel,
 }
@@ -99,7 +115,8 @@ def _fit_prepared_quantitative_maps(data, model_id, fit_params):
     executor = VoxelwiseExecutor()
     module = _QUANTITATIVE_MODELS[model_id][0]
     if model_id == "ideal":
-        fitted = ideal.fit_ideal_dataset(data, params)[0]
+        fitted, _, model_equation, _ = ideal.fit_ideal_dataset(data, params)
+        fitted.attrs["model_equation"] = model_equation
     elif model_id == "b1" and params.get("use_region_growing", False):
         fitted = b1.fit_b1_region_growing_dataset(data, params, executor)
     elif model_id == "t2" and params.get("solver") == "golden_section":
@@ -116,15 +133,18 @@ def _fit_prepared_quantitative_maps(data, model_id, fit_params):
                 {
                     "t1": "inversion_idx",
                     "adc": "bvalue_idx",
+                    "adc_biexp": "bvalue_idx",
                     "b1": "rfpower_idx",
                     "t2": "echo_idx",
                 }[model_id],
             ),
             model_name=module.RESULT_MODEL_NAME,
-            model_equation=t2.MODEL_EQUATION if model_id == "t2" else None,
+            model_equation=module.MODEL_EQUATION,
         )
     if model_id == "t2":
         t2._attach_metadata(fitted, data, params)
+    elif model_id == "adc_biexp":
+        adc_biexponential.attach_adc_biexp_metadata(fitted, data)
     from hypermri import __version__
 
     fitted.attrs["fit_prepared_options"] = deepcopy(params)
@@ -219,9 +239,10 @@ def fit_adc(
         coordinate supplies b-values in s/mm². Remaining dimensions identify voxels.
         Complex input is fitted by magnitude; labels/order and acquired values remain.
     fit_params : ADCFitOptions or dict or xarray.Dataset or None, optional
-        Supplied threshold/axis/execution settings or prepared attributes. The
-        threshold has input signal units. None retains the model's defaults;
-        mappings are prepared once and Datasets are treated as prepared.
+        Supplied threshold/axis/execution settings, optional ADC bounds in
+        mm²/s or prepared attributes. The threshold has input signal units.
+        None retains the model's defaults; mappings are prepared once and
+        Datasets are treated as prepared.
     return_params_info : bool, optional
         Return None after existing preparation/validation, without fitting.
 
@@ -230,8 +251,9 @@ def fit_adc(
     xarray.Dataset or None
         Float64 ``adc`` in mm²/s, ``s0`` in input signal units and ``rss_adc``
         in squared log-magnitude units, in non-dynamic input dimension order.
-        Too few valid samples, deficient designs and negative diffusion estimates
-        retain existing NaN behavior. No new status or uncertainty is inferred.
+        Too few valid samples, deficient designs and (without bounds) negative
+        diffusion estimates retain existing NaN behavior; with bounds the ADC
+        lies within them. No new status or uncertainty is inferred.
         Existing coordinates/reconstruction metadata/provenance remain; prepared
         options and package version are recorded in two additional attributes.
         Calls are eager, deterministic and cache-free.
@@ -256,6 +278,56 @@ def fit_adc(
     >>> result = fit_adc(data, ADCFitOptions(signal_threshold=1e-5))  # doctest: +SKIP
     """
     return _fit_quantitative_maps(data, "adc", fit_params, return_params_info)
+
+
+def fit_adc_biexponential(
+    data: xr.DataArray,
+    fit_params: ADCBiexponentialFitOptions | dict | xr.Dataset | None = None,
+    return_params_info: bool = False,
+) -> xr.Dataset | None:
+    """Fit a fast and a slow diffusion component in every voxel.
+
+    The model is
+    ``S(b) = s0 * (f_fast * exp(-b * adc_fast) + (1 - f_fast) * exp(-b * adc_slow))``,
+    fitted by bounded nonlinear least squares in magnitude signal space; see
+    :mod:`hypermri.analysis.fitting.models.quantitative.adc_biexponential`.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        Signal with ``bvalue_idx`` (or supplied ``dynamic_dim``), whose
+        coordinate holds at least four distinct b-values in s/mm². Remaining
+        dimensions identify voxels. Complex input is fitted by magnitude.
+        Not modified.
+    fit_params : ADCBiexponentialFitOptions or dict or xarray.Dataset or None, optional
+        ADC ranges in mm²/s, signal threshold, axis and worker settings, or
+        prepared attributes. None uses the default ranges (slow 0 to 0.003,
+        fast 0.003 to 0.2 mm²/s).
+    return_params_info : bool, optional
+        Return None after checking the settings, without fitting.
+
+    Returns
+    -------
+    xarray.Dataset or None
+        Float64 ``adc_slow`` and ``adc_fast`` in mm²/s, ``f_fast`` (0 to 1),
+        ``s0`` in input signal units and ``rss_adc_biexp`` in squared signal
+        units, in non-dynamic input dimension order. Voxels with fewer than
+        four valid samples or a failed fit are NaN. Prepared options and
+        package version are recorded in the attributes. Eager, deterministic
+        and cache-free.
+
+    Raises
+    ------
+    TypeError
+        If the option container type is unsupported.
+    ValueError
+        If settings are unknown or invalid or the b-values are too few.
+
+    Examples
+    --------
+    >>> result = fit_adc_biexponential(data)  # doctest: +SKIP
+    """
+    return _fit_quantitative_maps(data, "adc_biexp", fit_params, return_params_info)
 
 
 def fit_t2(
@@ -445,6 +517,11 @@ def fit_ideal(
 _QUANTITATIVE_MODELS = {
     "t1": (t1, fit_t1, T1FitOptions),
     "adc": (adc, fit_adc, ADCFitOptions),
+    "adc_biexp": (
+        adc_biexponential,
+        fit_adc_biexponential,
+        ADCBiexponentialFitOptions,
+    ),
     "b1": (b1, fit_b1, B1FitOptions),
     "ideal": (ideal, fit_ideal, IDEALFitOptions),
     "t2": (t2, fit_t2, T2FitOptions),
@@ -458,4 +535,11 @@ def _find_quantitative_model(name):
     return None
 
 
-__all__ = ["fit_t1", "fit_adc", "fit_b1", "fit_ideal", "fit_t2"]
+__all__ = [
+    "fit_t1",
+    "fit_adc",
+    "fit_adc_biexponential",
+    "fit_b1",
+    "fit_ideal",
+    "fit_t2",
+]

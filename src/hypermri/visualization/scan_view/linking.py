@@ -17,6 +17,7 @@ import xarray as xr
 
 from hypermri._optional import _import_optional
 from hypermri.utils.coordinates.grids import assign_xyz_coordinates, has_xyz_coordinates
+from hypermri.visualization.data_sources import plotted_scan_data
 from hypermri.visualization.geometry import (
     _spatial_dim_resolution_mm,
     view_plane_for_anatomy,
@@ -351,7 +352,11 @@ class _Linking:
         choices = view_plane_choices(self._data)
         if anatomy is None or len(choices) < 2:
             return
-        samples = anatomy if isinstance(anatomy, xr.DataArray) else anatomy.primary_data
+        samples = (
+            anatomy
+            if isinstance(anatomy, xr.DataArray)
+            else plotted_scan_data(anatomy, "ScanView.show_anatomy_plane")
+        )
         if not has_xyz_coordinates(samples) and not isinstance(anatomy, xr.DataArray):
             samples = assign_xyz_coordinates(samples, scan=anatomy)
         if not has_xyz_coordinates(samples):
@@ -415,8 +420,8 @@ class _Linking:
             if dim not in self._spatial_dims
         )
         indices.update(chosen)
-        if plane_moved and self._model._uses_xyz_coordinates(self.state):
-            self._follow_map_with_layers()
+        if plane_moved:
+            self._map_plane_moved()
         # Python sends the new selection (and slice) with the next block.
         self._render()
 

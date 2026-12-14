@@ -7,6 +7,7 @@ import pytest
 import xarray as xr
 from test_csi_raw import describe_from_parameters
 
+from hypermri.reconstruction.axes import _label_cpmg_echo_train
 from hypermri.reconstruction.precision import convert_for_storage
 from hypermri.reconstruction.selection import RECONSTRUCTIONS, find_reconstruction
 from hypermri.reconstruction.strategies._spectroscopy import FidSpectroRecoStrategy
@@ -929,6 +930,29 @@ def test_bruker_spectro_reorder_keeps_cpmg_echo_axis():
     fid = BrukerSpectroRecoStrategy().reorder_reshape_fid(handler)
 
     assert fid.shape == (256, 1, 1, 12, 1, 1)
+
+
+@pytest.mark.parametrize(
+    ("effective_te_ms", "expected"),
+    [
+        ([10.0, 20.0, 30.0], ([0.01, 0.02, 0.03], "s", "Echo time")),
+        ([], ([0, 1, 2], "index", "Echo")),
+    ],
+)
+def test_cpmg_echo_coordinate_has_unit_and_long_name(effective_te_ms, expected):
+    """CPMG echoes are labelled by EffectiveTE (s) or, without it, by index."""
+    data = xr.DataArray(
+        np.zeros((4, 3), dtype=complex), dims=("acquisition_idx", "phase_idx")
+    )
+    handler = SimpleNamespace(
+        type="CPMG", method={"Method": "<CPMG>", "EffectiveTE": effective_te_ms}
+    )
+
+    labelled = _label_cpmg_echo_train(data, handler)
+
+    values, unit, long_name = expected
+    np.testing.assert_allclose(labelled.echo_idx.values, values, rtol=0, atol=1e-15)
+    assert labelled.echo_idx.attrs == {"unit": unit, "long_name": long_name}
 
 
 def _small_spectroscopy_handler(cut_off: int = 2) -> SimpleNamespace:

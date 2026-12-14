@@ -104,7 +104,9 @@ def fit_exponential_decay_with_offset(
 
     with np.errstate(invalid="ignore"):
         decay_fit = _golden_section_minimize(sse_only, bounds, tol, y_flat.shape[0])
-        sse_fit, scale_fit, offset_fit = _sse_scale_and_offset(decay_fit, x, y_flat, w_flat)
+        sse_fit, scale_fit, offset_fit = _sse_scale_and_offset(
+            decay_fit, x, y_flat, w_flat
+        )
     return (
         decay_fit.reshape(pixel_shape),
         scale_fit.reshape(pixel_shape),
@@ -117,9 +119,9 @@ def _flat_weights(weights, y_shape: tuple[int, ...]) -> np.ndarray:
     """Return weights broadcast to `y_shape` and flattened like the pixel batch."""
     if weights is None:
         return np.ones(y_shape[-1], dtype=np.float64)
-    return np.broadcast_to(
-        np.asarray(weights, dtype=np.float64), y_shape
-    ).reshape(-1, y_shape[-1])
+    return np.broadcast_to(np.asarray(weights, dtype=np.float64), y_shape).reshape(
+        -1, y_shape[-1]
+    )
 
 
 def _golden_section_minimize(sse_only, bounds, tol, n_pixels: int) -> np.ndarray:

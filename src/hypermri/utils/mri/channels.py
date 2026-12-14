@@ -419,6 +419,12 @@ def _combine_channels_adaptive(
     if spatial_dimension == "3D":
         is_3d = True
 
+    # The 2D path aligns phases slice by slice; data without a slice
+    # dimension is treated as a single slice and returned without it.
+    added_slice_dim = not is_3d and "slice_idx" not in data.dims
+    if added_slice_dim:
+        data = data.expand_dims("slice_idx")
+
     working_data = data.copy()
 
     if target_domain == "k-space" and original_domain == "spatial":
@@ -427,7 +433,7 @@ def _combine_channels_adaptive(
         working_data = _transform_kspace_to_spatial(working_data, is_3d=is_3d)
 
     n_channels = working_data.sizes["channel_idx"]
-    n_slices = working_data.n_slices
+    n_slices = working_data.sizes.get("slice_idx", 1)
 
     if is_3d:
         if auto_reference:
@@ -541,7 +547,7 @@ def _combine_channels_adaptive(
             mean_magnitudes = np.abs(working_data).mean(dim=dims_to_reduce)
             # Get the per-slice reference channel:
             reference_channel = []
-            for s in range(data.n_slices):
+            for s in range(n_slices):
                 reference_channel.append(
                     int(mean_magnitudes.isel(slice_idx=s).argmax(dim="channel_idx"))
                 )
@@ -560,7 +566,7 @@ def _combine_channels_adaptive(
             vals_flat = vals_transposed.reshape(-1, n_slices, n_channels)
             phased_vals_flat = np.zeros_like(vals_flat, dtype=complex)
 
-            for s in range(data.n_slices):
+            for s in range(n_slices):
                 # Handle auto_reference (list) vs explicit reference_channel (int)
                 ref_c = (
                     reference_channel[s]
@@ -703,6 +709,8 @@ def _combine_channels_adaptive(
         result = _create_result_array(working_data, combined_vals, "adaptive")
 
     result.attrs["reference_channel"] = reference_channel
+    if added_slice_dim:
+        result = result.squeeze("slice_idx", drop=True)
 
     if target_domain != original_domain:
         if original_domain == "spatial":

@@ -3,8 +3,9 @@
 Every viewer shows labelled data in up to two panels: an image of two spatial
 dimensions and a curve along one further dimension (a spectrum along
 ``acquisition_idx``, or a curve along echoes, repetitions, b-values and so on).
-The functions here decide which dimensions fill these panels. They only look
-at dimension names and sizes; they read no samples and change nothing.
+The functions here decide which dimensions fill these panels and how a
+dimension is named on screen. They only look at dimension names, sizes and
+coordinate attributes; they read no samples and change nothing.
 
 The browser viewer and the render data preparation (``PlotDataModel``) both
 use these functions, so the choice offered in a menu is the choice that is
@@ -28,12 +29,15 @@ Examples
 
 import xarray as xr
 
+from hypermri.visualization.geometry import get_spatial_dim_label
+
 __all__ = [
     "CURVE_DIM_PREFERENCE",
     "PLANE_DIMS_BY_SLICING_DIM",
     "SPATIAL_DIMS",
     "curve_dim_choices",
     "default_curve_dim",
+    "dimension_label",
     "displayed_spatial_dims",
     "view_plane_choices",
 ]
@@ -166,3 +170,49 @@ def default_curve_dim(data: xr.DataArray, spatial_dims: list[str]) -> str | None
         if dim in choices:
             return dim
     return choices[0] if choices else None
+
+
+def dimension_label(data: xr.DataArray | None, dim: str | None) -> str | None:
+    """Return the name a viewer shows for a dimension.
+
+    Controls such as the slice slider show this name and keep the dimension
+    name itself as hover text, so ``slice_idx`` reads as its ``long_name``,
+    for example ``"Slice"``.
+
+    Parameters
+    ----------
+    data : xarray.DataArray or None
+        Labelled data; only the attributes of the coordinate named ``dim``
+        are read.
+    dim : str or None
+        Dimension name, for example ``"slice_idx"``.
+
+    Returns
+    -------
+    str or None
+        The ``long_name`` attribute of the coordinate ``dim`` when it is set
+        and not empty; otherwise ``"Read"``, ``"Phase"`` or ``"Slice"`` for
+        the spatial dimensions of :data:`SPATIAL_DIMS`
+        (:func:`~hypermri.visualization.geometry.get_spatial_dim_label`) and
+        ``dim`` itself for other dimensions; None when ``dim`` is None.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import xarray as xr
+    >>> data = xr.DataArray(np.zeros((3, 2)), dims=("slice_idx", "echo_idx"))
+    >>> dimension_label(data, "slice_idx")
+    'Slice'
+    >>> dimension_label(data, "echo_idx")
+    'echo_idx'
+    >>> data = data.assign_coords(echo_idx=("echo_idx", [0, 1], {"long_name": "Echo"}))
+    >>> dimension_label(data, "echo_idx")
+    'Echo'
+    """
+    if dim is None:
+        return None
+    if data is not None and dim in data.coords:
+        long_name = data.coords[dim].attrs.get("long_name")
+        if long_name:
+            return str(long_name)
+    return get_spatial_dim_label(dim) if dim in SPATIAL_DIMS else dim

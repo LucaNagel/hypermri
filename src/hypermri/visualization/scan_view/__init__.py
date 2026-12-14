@@ -21,9 +21,9 @@ such as fit results above it, matched to the shown plane in scanner
 coordinates (:mod:`hypermri.visualization.spatial_overlay`).
 
 Tools (``ScanView.tool``): "masks" draws polygon or freehand masks, stored in
-``scan.masks`` (:mod:`hypermri.visualization.mask_editing`); "fit" fits all
+``scan.masks`` (:mod:`hypermri.visualization.mask_editing`); "spectral_fit" fits all
 voxels with a Lorentz or Voigt lineshape and reviews single voxels
-(:mod:`hypermri.visualization.fit_tool`); further tools fit curves, show
+(:mod:`hypermri.visualization.fit_tool`); "quantitative_fit" fits ADC, T2 or T1 maps; further tools, show
 signal decay and run IDEAL separation where the data allow it.
 
 View settings can be saved on the scan and are restored by the next view

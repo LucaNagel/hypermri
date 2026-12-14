@@ -3,7 +3,8 @@
 // curve axis is the echoes (echo_idx). The user enters component names and
 // frequencies in Hz; the echo spacing comes from the echo axis unless it is
 // entered in ms. After the run, the overlay "ideal" holds one magnitude map
-// per component and the field offset map in Hz.
+// per component and the field offset map in Hz. The row "History" has one
+// button per run; a click shows that run again with its settings.
 //
 // Python owns the settings and checks them (`_ideal_tool`, see
 // hypermri.visualization.ideal_tool). Every input goes to Python as a
@@ -79,6 +80,7 @@ function idealControls(v) {
         "run",
         [labelled("echo spacing ms", spacing), labelled("field offset", offset), labelled("Theta", theta), run],
       ],
+      ["History", "run", fitHistoryItems(v, settings, sendIdeal)],
       ["Save", "run", saveFitItems(v, "ideal", settings.fitted)],
     ]),
     messageRow,

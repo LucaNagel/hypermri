@@ -55,6 +55,9 @@ the files are plain JavaScript sharing one module scope.
 Adding a tool
 -------------
 
+:doc:`adding_fit_model` walks through a new fit model from the analysis
+function to the viewer.
+
 1. Write the scientific operation in ``hypermri.analysis`` with a NumPy
    docstring and tests on synthetic data.
 2. Write the tool's settings and results as plain functions in a
@@ -69,6 +72,13 @@ Adding a tool
    step 2, and report a ``ValueError`` in the tool instead of raising it.
 5. List the control group in ``CONTROL_GROUPS`` and ``TOOLS`` and the file in
    ``BROWSER_PARTS``.
+6. A fitting tool keeps every run: a frozen run dataclass with ``label`` and
+   ``description`` and a copy of the settings
+   (:func:`~hypermri.visualization.fit_history.kept_settings`), recorded in a
+   :class:`~hypermri.visualization.fit_history.FitHistory` of the view. The
+   tool sends ``"history": history.browser_items()``, answers the action
+   ``"show_run"`` and shows the row ``["History", "run",
+   fitHistoryItems(v, settings, send<Name>)]``.
 
 Saved snapshots
 ---------------

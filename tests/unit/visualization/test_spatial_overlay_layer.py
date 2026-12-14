@@ -17,6 +17,7 @@ import xarray as xr
 
 from hypermri.visualization.render_data import PlotDataModel
 from hypermri.visualization.spatial_overlay import (
+    DISPLAY_RANGE_ATTR,
     active_overlay_source_catalog,
     apply_overlay_start_state,
     default_overlay_variable,
@@ -135,6 +136,21 @@ def test_value_range_uses_finite_magnitudes():
     assert overlay_value_range(no_finite) is None
 
 
+def test_value_range_prefers_the_declared_display_range():
+    values = xr.DataArray(
+        np.array([-4000.0, 10.0, 20.0, 5000.0]),
+        attrs={DISPLAY_RANGE_ATTR: (5.0, 25.0)},
+    )
+    assert overlay_value_range(values) == (5.0, 25.0)
+
+
+@pytest.mark.parametrize("limits", [(1.0,), (1.0, np.nan), (2.0, 1.0), (1.0, 1.0)])
+def test_value_range_rejects_an_invalid_display_range(limits):
+    values = xr.DataArray(np.ones(3), name="map", attrs={DISPLAY_RANGE_ATTR: limits})
+    with pytest.raises(ValueError, match=DISPLAY_RANGE_ATTR):
+        overlay_value_range(values)
+
+
 class _ReconstructedScan:
     """Invented scan with hypermri, scanner and DICOM reconstructions.
 
@@ -244,5 +260,8 @@ def test_primary_slice_for_overlay_slice_in_scanner_coordinates():
         )
         is None
     )
+    # In rps the same index counts without slice coordinates, clipped to the
+    # primary slices.
     state.spatial.coordinate_mode = "rps"
-    assert match(2) is None
+    assert match(1) == ("slice_idx", 1, None)
+    assert match(5) == ("slice_idx", primary.sizes["slice_idx"] - 1, None)

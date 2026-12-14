@@ -32,12 +32,14 @@ from hypermri.visualization.data_sources import DataSourceCatalog
 from hypermri.visualization.state import OverlayState
 
 __all__ = [
+    "DISPLAY_RANGE_ATTR",
     "SpatialOverlayLayer",
     "active_overlay_source_catalog",
     "apply_overlay_start_state",
     "default_overlay_variable",
     "load_overlay_source",
     "normalize_overlays",
+    "overlay_default_range",
     "overlay_source_catalogs",
     "overlay_value_range",
     "overlay_variable_names",
@@ -45,6 +47,10 @@ __all__ = [
     "prepare_overlay_value",
     "split_overlay_variable",
 ]
+
+#: Attribute of an overlay map that gives its default colour limits as
+#: (low, high) in overlay units, for maps whose extreme values are outliers.
+DISPLAY_RANGE_ATTR = "display_range"
 
 _FIT_AMPLITUDE_VARIABLE = "fit_amps"
 _FIT_FREQUENCY_VARIABLE = "fit_freqs"
@@ -71,8 +77,10 @@ class SpatialOverlayLayer:
         Scanner x/y/z coordinates in mm place the layer in scanner
         coordinate mode. Units are those of the overlay; not mutated.
     value_range : tuple of float or None
-        Finite (minimum, maximum) over the whole of ``data`` in overlay units,
-        magnitudes for complex samples (:func:`overlay_value_range`). Percentage
+        Default colour limits of ``data`` in overlay units: its
+        :data:`DISPLAY_RANGE_ATTR` attribute when set, else the finite
+        (minimum, maximum), magnitudes for complex samples
+        (:func:`overlay_value_range`). Percentage
         colour limits are fractions of this range; None leaves the colour
         limits unset.
     """
@@ -384,7 +392,7 @@ def apply_overlay_start_state(
 
 
 def overlay_value_range(data: xr.DataArray) -> tuple[float, float] | None:
-    """Return the finite value range of an overlay.
+    """Return the default colour limits of an overlay.
 
     Parameters
     ----------
@@ -395,9 +403,31 @@ def overlay_value_range(data: xr.DataArray) -> tuple[float, float] | None:
     Returns
     -------
     tuple of float or None
-        (minimum, maximum) in overlay units, or None when no sample is finite.
-        The whole array is read eagerly.
+        The :data:`DISPLAY_RANGE_ATTR` attribute of ``data`` when it is set,
+        else the finite (minimum, maximum), in overlay units; None when no
+        sample is finite. Without the attribute the whole array is read
+        eagerly.
+
+    Raises
+    ------
+    ValueError
+        If the :data:`DISPLAY_RANGE_ATTR` attribute is not two finite numbers
+        with the first below the second.
     """
+    if DISPLAY_RANGE_ATTR in data.attrs:
+        limits = np.asarray(data.attrs[DISPLAY_RANGE_ATTR], dtype=float)
+        if limits.shape != (2,) or not np.all(np.isfinite(limits)):
+            raise ValueError(
+                f"Overlay {data.name!r}: attribute {DISPLAY_RANGE_ATTR!r} must "
+                f"be two finite numbers (low, high); got "
+                f"{data.attrs[DISPLAY_RANGE_ATTR]!r}."
+            )
+        if not limits[0] < limits[1]:
+            raise ValueError(
+                f"Overlay {data.name!r}: attribute {DISPLAY_RANGE_ATTR!r} needs "
+                f"low below high; got {data.attrs[DISPLAY_RANGE_ATTR]!r}."
+            )
+        return float(limits[0]), float(limits[1])
     values = np.asarray(data.values)
     if np.iscomplexobj(values):
         values = np.abs(values)
@@ -405,6 +435,55 @@ def overlay_value_range(data: xr.DataArray) -> tuple[float, float] | None:
     if finite.size == 0:
         return None
     return float(np.min(finite)), float(np.max(finite))
+
+
+def overlay_default_range(
+    data: xr.DataArray,
+    value_range: tuple[float, float] | None,
+    range_mode: str,
+) -> tuple[float, float]:
+    """Return the default overlay colour limits, in ``range_mode`` units.
+
+    The default covers the median of ``data``'s finite values plus and minus
+    twice the median, clamped to ``value_range`` so a long tail does not
+    stretch the default colour scale. ``range_mode`` ``"Percentage"``
+    expresses this as 0-100 of ``value_range``; ``"Min/Max"`` returns it
+    directly in overlay units.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        Overlay samples as for :func:`overlay_value_range`.
+    value_range : tuple of float or None
+        Finite (minimum, maximum) of ``data``, as from
+        :func:`overlay_value_range`; None when no sample is finite.
+    range_mode : {"Percentage", "Min/Max"}
+        ``state.overlay.range_mode``.
+
+    Returns
+    -------
+    tuple of float
+        (vmin, vmax) in the units ``range_mode`` implies.
+    """
+    if value_range is None:
+        return (0.0, 100.0) if range_mode == "Percentage" else (0.0, 1.0)
+    low, high = value_range
+    values = np.asarray(data.values)
+    if np.iscomplexobj(values):
+        values = np.abs(values)
+    finite = values[np.isfinite(values)]
+    default_low, default_high = value_range
+    if finite.size:
+        median = float(np.median(finite))
+        bounds = sorted((median - 2 * median, median + 2 * median))
+        default_low = float(np.clip(bounds[0], low, high))
+        default_high = float(np.clip(bounds[1], low, high))
+    if range_mode != "Percentage":
+        return default_low, default_high
+    span = high - low
+    if span <= 0:
+        return 0.0, 100.0
+    return (default_low - low) / span * 100.0, (default_high - low) / span * 100.0
 
 
 def overlay_source_catalogs(

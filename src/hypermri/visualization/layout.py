@@ -15,8 +15,9 @@ inputs, :data:`CONTROL_GROUPS`). From top to bottom:
   ``"curve"`` (the spectrum of the selected voxel) and ``"time"`` (its time
   course over repetitions, shown only when there are several).
 * **Below the plots** (:data:`BELOW_PLOTS`) sit the control groups that work
-  on the plots, by default the ``"tool"`` menu and the "show parameters"
-  checkbox (:data:`CONTROL_GROUPS` ``"parameters"``), then a status line.
+  on the plots, by default the checkboxes that show or hide each panel
+  (:data:`CONTROL_GROUPS` ``"panels"``), the ``"tool"`` menu and the "show
+  parameters" checkbox (``"parameters"``), then a status line.
 
 To move a control group, move its name between these tuples. Nothing else
 needs to change: the browser code builds exactly the groups listed here.
@@ -39,7 +40,7 @@ Examples
 >>> browser_layout()["panels"]
 ['image', 'curve', 'time']
 >>> browser_layout()["tools"]
-['masks', 'fit', 'curve_fit', 'ideal', 'kinetics', 'signal_decay']
+['masks', 'spectral_fit', 'quantitative_fit', 'ideal', 'kinetics', 'signal_decay']
 >>> browser_layout(
 ...     top_bar=["slices"], option_sections=[("Map", ["display"])],
 ...     below_plots=[], tools=[],
@@ -106,8 +107,8 @@ CONTROL_GROUPS = {
     ),
     "tool": "menu that chooses which tool (plugin) shows its inputs",
     "masks": "drawing, styling and ROI mean of masks (a tool)",
-    "fit": "peak table, lineshape and fit run of all voxels (a tool)",
-    "curve_fit": (
+    "spectral_fit": "peak table, lineshape and fit run of all voxels (a tool)",
+    "quantitative_fit": (
         "ADC, T2 or T1 fit of all voxels along the curve axis, chosen by the "
         "axis (a tool)"
     ),
@@ -117,7 +118,7 @@ CONTROL_GROUPS = {
     ),
     "kinetics": (
         "pyruvate-to-lactate conversion rate kPL fitted to the amplitudes of "
-        "the fit tool over the repetitions (a tool, only after a fit with "
+        "the spectral fit tool over the repetitions (a tool, only after a fit with "
         "pyruvate and lactate)"
     ),
     "signal_decay": (
@@ -126,6 +127,10 @@ CONTROL_GROUPS = {
         "only in plot_signal_decay)"
     ),
     "time_course": "dimension, spectral range and mask mean of the time panel",
+    "panels": (
+        "checkboxes that show or hide the image, curve and time panels "
+        "(ScanView.hidden_panels; only when the data offer two or more)"
+    ),
     "parameters": (
         "checkbox that shows the measurement parameters of the scan "
         "(get_parameters) as a filterable table"
@@ -140,7 +145,8 @@ TOP_BAR = ("slices", "layers")
 
 #: Sections of the collapsible "Plot options" panel: (title, control groups).
 OPTION_SECTIONS = (
-    ("Spectrum", ("spectrum", "curve_scale")),
+    # Titled "Spectrum" in the browser while the curve is a spectrum.
+    ("Curve", ("spectrum", "curve_scale")),
     ("Map", ("colour_range", "display")),
     ("k-space", ("kspace",)),
     ("Anatomy", ("anatomy",)),
@@ -150,11 +156,18 @@ OPTION_SECTIONS = (
 )
 
 #: Control groups below the plots, from left to right.
-BELOW_PLOTS = ("tool", "parameters")
+BELOW_PLOTS = ("panels", "tool", "parameters")
 
 #: Tools (plugins) offered in the ``"tool"`` menu, in menu order. Each is a
 #: control group that is shown only while it is chosen, right after the menu.
-TOOLS = ("masks", "fit", "curve_fit", "ideal", "kinetics", "signal_decay")
+TOOLS = (
+    "masks",
+    "spectral_fit",
+    "quantitative_fit",
+    "ideal",
+    "kinetics",
+    "signal_decay",
+)
 
 #: JavaScript files in ``browser/``, in the order they are joined. Helpers
 #: come first; ``viewer.js`` builds the page and exports ``render``.
@@ -180,6 +193,7 @@ BROWSER_PARTS = (
     "controls_tool.js",
     "controls_time.js",
     "controls_parameters.js",
+    "controls_panels.js",
     "time_panel.js",
     "viewer.js",
 )

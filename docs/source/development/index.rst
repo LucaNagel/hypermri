@@ -12,6 +12,7 @@ Guidance for contributors maintaining HyperMRI.
    sequence_walkthrough
    testing
    tutorial_authoring
+   adding_fit_model
    csi_fitter_validation
    release
    viewer_development

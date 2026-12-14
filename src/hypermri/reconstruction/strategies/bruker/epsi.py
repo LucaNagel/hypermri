@@ -221,6 +221,7 @@ class BrukerEpsiRawRecoStrategy(BrukerMGERawRecoStrategy):
     accepted_options: ClassVar[frozenset[str]] = (
         BrukerMGERawRecoStrategy.accepted_options
     )
+    ECHO_DIM: ClassVar[str] = "acquisition_idx"
 
     def _echo_times_ms(self, handler):
         """Return the spectral sample times of the interleaved FID in ms.
