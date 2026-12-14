@@ -315,3 +315,130 @@ def signal_decay_curves(
         result[name] = curve - tail if subtract_tail and tail.size else curve
         result[name + "_tail"] = np.zeros_like(tail) if subtract_tail else tail
     return result
+
+
+def signal_decay_residual_distributions(
+    original: np.ndarray,
+    filtered: np.ndarray,
+    *,
+    n_repetitions: int = 1,
+    repetition_index: int = 0,
+    n_bins: int = 60,
+    upper_quantile: float = 0.995,
+) -> dict[str, np.ndarray | float | int]:
+    """Histogram the filter residual with fitted Rayleigh and Gaussian densities.
+
+    The residual is the complex difference filtered minus original of the
+    acquired samples of one repetition: what the filter removes, with the
+    opposite sign. If it holds only noise, its magnitude follows a Rayleigh
+    density and its real and imaginary parts a Gaussian density with the
+    same width. Samples the filter left unchanged (residual exactly zero,
+    for example before ``signal_end``) are excluded, because they would
+    form a spike at zero that is not noise.
+
+    Parameters
+    ----------
+    original, filtered : numpy.ndarray
+        Complex (FID sample, acquired k-space point) matrices of equal shape
+        in signal units, with repetitions as contiguous equal blocks along
+        the second axis (as for :func:`signal_decay_curves`). Not mutated.
+    n_repetitions : int, optional
+        Positive number of repetition blocks.
+    repetition_index : int, optional
+        Zero-based repetition whose samples are used.
+    n_bins : int, optional
+        Number of histogram bins for each of the two histograms; at least 1.
+    upper_quantile : float, optional
+        Quantile in (0, 1] of the magnitude and of the absolute real and
+        imaginary parts that ends the histogram ranges, so that a few
+        large values do not compress the bins. Samples outside are counted
+        in ``n_outside`` and still enter the fitted widths.
+
+    Returns
+    -------
+    dict
+        ``n_samples`` (int, changed samples used), ``n_unchanged`` (int),
+        ``magnitude_centers`` and ``magnitude_density`` (float64, length
+        ``n_bins``; density in inverse signal units over ``[0, upper]``),
+        ``rayleigh_sigma`` (float, maximum-likelihood scale
+        ``sqrt(sum(|r|**2) / (2 N))`` in signal units), ``part_centers``
+        with ``real_density`` and ``imag_density`` (float64, length
+        ``n_bins`` over the symmetric range ``[-upper, upper]``),
+        ``gaussian_mean`` and ``gaussian_sigma`` (float, sample mean and
+        standard deviation of the real and imaginary parts together, in
+        signal units) and ``n_outside`` (int, magnitudes beyond the
+        magnitude range). Densities are normalised over all used samples,
+        so they compare directly with the fitted densities.
+
+    Raises
+    ------
+    ValueError
+        If the shapes differ, no sample was changed by the filter, the bin
+        count or quantile is invalid, or the repetition selection is invalid.
+
+    Notes
+    -----
+    Eager and deterministic; all statistics use float64 arithmetic.
+
+    Examples
+    --------
+    >>> rng = np.random.default_rng(0)
+    >>> noise = rng.normal(size=(64, 64)) + 1j * rng.normal(size=(64, 64))
+    >>> result = signal_decay_residual_distributions(noise, np.zeros_like(noise))
+    >>> round(result["rayleigh_sigma"], 1), round(result["gaussian_sigma"], 1)
+    (1.0, 1.0)
+    """
+    if np.shape(original) != np.shape(filtered):
+        raise ValueError(
+            "Signal decay residual: the filtered matrix has the shape "
+            f"{np.shape(filtered)}, the original {np.shape(original)}."
+        )
+    if int(n_bins) < 1 or not 0 < upper_quantile <= 1:
+        raise ValueError(
+            "Signal decay residual needs n_bins >= 1 and 0 < upper_quantile <= 1, "
+            f"got {n_bins!r} and {upper_quantile!r}."
+        )
+    residual = _repetition_block(filtered, n_repetitions, repetition_index).astype(
+        np.complex128
+    ) - _repetition_block(original, n_repetitions, repetition_index).astype(
+        np.complex128
+    )
+    residual = residual.ravel()
+    finite = np.isfinite(residual)
+    changed = residual[finite & (residual != 0)]
+    if changed.size == 0:
+        raise ValueError(
+            "Signal decay residual: the filter changed no sample, so there is "
+            "no residual to histogram."
+        )
+    magnitude = np.abs(changed)
+    parts = np.concatenate([changed.real, changed.imag])
+    magnitude_upper = float(np.quantile(magnitude, upper_quantile))
+    part_upper = float(np.quantile(np.abs(parts), upper_quantile))
+    if magnitude_upper <= 0:
+        magnitude_upper = float(np.max(magnitude))
+    if part_upper <= 0:
+        part_upper = float(np.max(np.abs(parts)))
+    n_bins = int(n_bins)
+
+    def density(values, low, high):
+        counts, edges = np.histogram(values, bins=n_bins, range=(low, high))
+        width = edges[1] - edges[0]
+        return (edges[:-1] + edges[1:]) / 2, counts / (values.size * width)
+
+    magnitude_centers, magnitude_density = density(magnitude, 0.0, magnitude_upper)
+    part_centers, real_density = density(changed.real, -part_upper, part_upper)
+    _, imag_density = density(changed.imag, -part_upper, part_upper)
+    return {
+        "n_samples": int(changed.size),
+        "n_unchanged": int(np.count_nonzero(finite) - changed.size),
+        "magnitude_centers": magnitude_centers,
+        "magnitude_density": magnitude_density,
+        "rayleigh_sigma": float(np.sqrt(np.sum(magnitude**2) / (2 * changed.size))),
+        "part_centers": part_centers,
+        "real_density": real_density,
+        "imag_density": imag_density,
+        "gaussian_mean": float(np.mean(parts)),
+        "gaussian_sigma": float(np.std(parts)),
+        "n_outside": int(np.count_nonzero(magnitude > magnitude_upper)),
+    }
