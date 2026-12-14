@@ -22,6 +22,7 @@ from hypermri.visualization.colormap_policy import (
 from hypermri.visualization.data_sources import DataSourceCatalog
 from hypermri.visualization.spatial_overlay import (
     SpatialOverlayLayer,
+    _increasing_limits,
     active_overlay_source_catalog,
     load_overlay_source,
     overlay_default_range,
@@ -505,7 +506,7 @@ class _Overlay:
         layer = self._overlay_layer(require_visible=False)
         if layer is None or layer.value_range is None:
             return 0.0, 1.0
-        return layer.value_range
+        return _increasing_limits(*layer.value_range)
 
     def _default_overlay_range(self) -> tuple[float, float]:
         """Return the default colour limits of the layer in the current range mode.

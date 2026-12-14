@@ -23,6 +23,7 @@ from hypermri.visualization.spatial_overlay import (
     default_overlay_variable,
     load_overlay_source,
     normalize_overlays,
+    overlay_default_range,
     overlay_source_catalogs,
     overlay_value_range,
     overlay_variable_names,
@@ -265,3 +266,22 @@ def test_primary_slice_for_overlay_slice_in_scanner_coordinates():
     state.spatial.coordinate_mode = "rps"
     assert match(1) == ("slice_idx", 1, None)
     assert match(5) == ("slice_idx", primary.sizes["slice_idx"] - 1, None)
+
+
+@pytest.mark.parametrize(
+    "values, limits, percent",
+    [
+        ([0.0, 2.0, 3.0, 20.0], (0.0, 7.5), (0.0, 37.5)),
+        ([0.0, 0.0, 0.0, 8.0], (0.0, 8.0), (0.0, 100.0)),
+        ([-4.0, 0.0, 0.0, 8.0], (-4.0, 8.0), (0.0, 100.0)),
+        ([0.0, 0.0], (0.0, 1.0), (0.0, 100.0)),
+        ([5.0, 5.0], (5.0, 10.0), (0.0, 100.0)),
+        ([-5.0, -5.0], (-5.0, 0.0), (0.0, 100.0)),
+    ],
+    ids=["median", "mostly-zero", "zero-median", "zeros", "constant", "negative"],
+)
+def test_default_range_is_never_empty(values, limits, percent):
+    data = xr.DataArray(values, dims="x")
+    value_range = overlay_value_range(data)
+    assert overlay_default_range(data, value_range, "Values") == limits
+    assert overlay_default_range(data, value_range, "Percentage") == percent

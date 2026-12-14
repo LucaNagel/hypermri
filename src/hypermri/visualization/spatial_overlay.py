@@ -437,6 +437,13 @@ def overlay_value_range(data: xr.DataArray) -> tuple[float, float] | None:
     return float(np.min(finite)), float(np.max(finite))
 
 
+def _increasing_limits(low: float, high: float) -> tuple[float, float]:
+    """Return the limits, with ``high`` raised when a constant map makes them equal."""
+    if low < high:
+        return low, high
+    return low, low + (abs(low) or 1.0)
+
+
 def overlay_default_range(
     data: xr.DataArray,
     value_range: tuple[float, float] | None,
@@ -447,8 +454,11 @@ def overlay_default_range(
     The default covers the median of ``data``'s finite values plus and minus
     twice the median, clamped to ``value_range`` so a long tail does not
     stretch the default colour scale. ``range_mode`` ``"Percentage"``
-    expresses this as 0-100 of ``value_range``; ``"Min/Max"`` returns it
-    directly in overlay units.
+    expresses this as 0-100 of ``value_range``; ``"Values"`` returns it
+    directly in overlay units. Where this leaves no range, as for a map that
+    is mostly zeros (median 0), the default is the whole ``value_range``. A
+    constant map starts at its value and ends at twice its value (at 1 for
+    0, at 0 for a negative value).
 
     Parameters
     ----------
@@ -457,13 +467,14 @@ def overlay_default_range(
     value_range : tuple of float or None
         Finite (minimum, maximum) of ``data``, as from
         :func:`overlay_value_range`; None when no sample is finite.
-    range_mode : {"Percentage", "Min/Max"}
+    range_mode : {"Percentage", "Values"}
         ``state.overlay.range_mode``.
 
     Returns
     -------
     tuple of float
-        (vmin, vmax) in the units ``range_mode`` implies.
+        (vmin, vmax) in the units ``range_mode`` implies, always with vmin
+        below vmax.
     """
     if value_range is None:
         return (0.0, 100.0) if range_mode == "Percentage" else (0.0, 1.0)
@@ -478,8 +489,10 @@ def overlay_default_range(
         bounds = sorted((median - 2 * median, median + 2 * median))
         default_low = float(np.clip(bounds[0], low, high))
         default_high = float(np.clip(bounds[1], low, high))
+    if not default_low < default_high:
+        default_low, default_high = low, high
     if range_mode != "Percentage":
-        return default_low, default_high
+        return _increasing_limits(default_low, default_high)
     span = high - low
     if span <= 0:
         return 0.0, 100.0

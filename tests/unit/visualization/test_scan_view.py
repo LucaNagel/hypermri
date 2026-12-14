@@ -1803,7 +1803,8 @@ def test_overlay_controls_change_layer_metabolite_range_and_visibility():
     assert view._controls["overlay"]["vmax"] == 100.0
 
     view.set_overlay("overlay_fit_freqs", range_mode="Values")
-    assert (view.state.overlay.vmin, view.state.overlay.vmax) == (0.0, 0.0)
+    # A constant map of zeros still gets a range with vmin below vmax.
+    assert (view.state.overlay.vmin, view.state.overlay.vmax) == (0.0, 1.0)
     np.testing.assert_array_equal(_overlay_plane(view), 0.0)
 
     view.set_overlay_opacity(0.3)
