@@ -186,24 +186,37 @@ A model along the curve axis: the quantitative fit tool
    are in ``visualization/curve_fit_tool.py``:
 
    #. Add a ``CurveModel`` to ``CURVE_MODELS``. Its curve dimension selects
-      the model, so each dimension has at most one model:
+      the model; a dimension with a second model offers it through a
+      setting, as ``ADC_MODELS`` does for b-values:
 
       .. code-block:: python
 
-         CurveModel("t2", "T2 (echo decay)", "echo_idx", "s", "t2", "ms", 3)
+         CurveModel(
+             "t2",
+             "T2 (echo decay)",
+             "echo_idx",
+             "s",
+             "t2",
+             "ms",
+             3,
+             "S(TE) = S0 · exp(−TE / T2)",
+             "Nonlinear least squares of the magnitude.",
+         )
 
       The fields are key, label, curve dimension, required unit of its
-      coordinate, result variable shown as map, unit of that map, and the
-      minimum number of points.
+      coordinate, result variable shown as map, unit of that map, the
+      minimum number of points, the fitted formula and the fit method; the
+      browser shows the formula in the row "Model".
    #. Add a branch for the key to ``run_curve_fit`` (call ``fit_<id>`` with
       its options) and to ``model_signal`` (call the model function of
       step 1, which draws the fitted curve over the voxel's data).
    #. Add the table columns to ``_TABLE_COLUMNS``.
    #. If the model has a setting the user should change, add it to
-      ``CurveFitState`` and ``set_curve_fit_option``, add its input to
+      ``CurveFitState`` and ``_OPTION_KINDS``, add its input to
       ``browser/controls_curve_fit.js`` under ``settings.model ===
       "<id>"``, and show it in ``CurveFitRun.label`` so the fit history
-      tells runs apart. T2 does this for ``maximum_t2_ms``.
+      tells runs apart. T2 does this for ``minimum_t2_ms`` and
+      ``maximum_t2_ms``.
    #. Extend ``tests/unit/visualization/test_curve_fit_tool.py``: the model
       is selected for its dimension, ``run_curve_fit`` recovers a known
       parameter, ``model_signal`` reproduces the data and a wrong coordinate

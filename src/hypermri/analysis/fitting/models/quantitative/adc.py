@@ -1,9 +1,22 @@
-"""Mono-exponential ADC fitting model."""
+"""Mono-exponential ADC fitting model.
+
+The fit is a log-linear regression ``ln|S| = ln(s0) - b * adc`` of the
+magnitude samples above the signal threshold. Without ADC bounds it is an
+ordinary least-squares fit and a negative ADC is reported as NaN. With a
+lower or upper ADC bound (``minimum_adc_mm2_per_s``,
+``maximum_adc_mm2_per_s``) the same regression is solved with the ADC
+bounded (:func:`scipy.optimize.lsq_linear`); a missing lower bound is then
+0 and a missing upper bound infinite, so the ADC is never negative and a
+voxel at a bound reports the bound.
+"""
 
 from __future__ import annotations
 
+from numbers import Real
+
 import numpy as np
 import xarray as xr
+from scipy.optimize import lsq_linear
 
 from hypermri.analysis.fitting.execution import copy_execution_params
 
@@ -21,6 +34,8 @@ def get_adc_params_info() -> dict[str, object]:
         },
         "optional_fit_params": {
             "signal_threshold": "Minimum signal value to include in fit (avoids log(0)). Default: 1e-5",
+            "minimum_adc_mm2_per_s": "Lower ADC bound in mm^2/s; selects the bounded regression. Default: none",
+            "maximum_adc_mm2_per_s": "Upper ADC bound in mm^2/s; selects the bounded regression. Default: none",
             "use_multiprocessing": "Enable parallel processing. Default: True",
             "number_of_cpu_cores": "Number of CPU cores for parallel processing (-1 uses all). Default: -1",
         },
@@ -56,8 +71,59 @@ def prepare_adc_fit_params_dataset(
             "b_values": fit_params.get("b_values", data.coords.get(dynamic_dim, None)),
         }
     )
+    bounds = adc_bounds(fit_params)
+    if bounds is not None:
+        attrs["minimum_adc_mm2_per_s"], attrs["maximum_adc_mm2_per_s"] = bounds
     copy_execution_params(fit_params, attrs)
     return xr.Dataset(attrs=attrs)
+
+
+def adc_bounds(fit_params: dict) -> tuple[float, float] | None:
+    """Return the ADC bounds of supplied or prepared settings after checking them.
+
+    Parameters
+    ----------
+    fit_params : dict
+        Settings; ``minimum_adc_mm2_per_s`` and ``maximum_adc_mm2_per_s`` are
+        read, None or missing meaning no bound. Not modified.
+
+    Returns
+    -------
+    tuple of float or None
+        ``(lower, upper)`` in mm²/s, with 0 for a missing lower and infinity
+        for a missing upper bound; None when neither bound is given, which
+        keeps the unbounded regression.
+
+    Raises
+    ------
+    ValueError
+        If a bound is not a number, the lower bound is negative or not
+        finite, or the lower bound is not below the upper bound.
+    """
+    lower = fit_params.get("minimum_adc_mm2_per_s")
+    upper = fit_params.get("maximum_adc_mm2_per_s")
+    if lower is None and upper is None:
+        return None
+    for name, value in (
+        ("minimum_adc_mm2_per_s", lower),
+        ("maximum_adc_mm2_per_s", upper),
+    ):
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, Real)
+        ):
+            raise ValueError(f"ADC {name} must be a number in mm²/s; got {value!r}.")
+    lower = 0.0 if lower is None else float(lower)
+    upper = np.inf if upper is None else float(upper)
+    if not (np.isfinite(lower) and lower >= 0):
+        raise ValueError(
+            f"ADC minimum_adc_mm2_per_s must be finite and not negative; got {lower!r}."
+        )
+    if not upper > lower:
+        raise ValueError(
+            "ADC maximum_adc_mm2_per_s must be larger than minimum_adc_mm2_per_s; "
+            f"got {lower!r} and {upper!r} mm²/s."
+        )
+    return lower, upper
 
 
 def fit_adc_monoexponential_helper(
@@ -66,8 +132,13 @@ def fit_adc_monoexponential_helper(
     signal_threshold: float = 1e-5,
     fit_params: dict | None = None,
 ):
-    """Fit ADC using a mono-exponential model via log-linear regression."""
+    """Fit ADC using a mono-exponential model via log-linear regression.
+
+    ADC bounds in ``fit_params`` select the bounded regression, see the
+    module docstring and :func:`adc_bounds`.
+    """
     fit_params = fit_params or {}
+    bounds = adc_bounds(fit_params)
     b_values = fit_params.get("b_values", b_values)
     signal_threshold = fit_params.get("signal_threshold", signal_threshold)
     signal = fit_params.get("signal", signal)
@@ -85,6 +156,19 @@ def fit_adc_monoexponential_helper(
     ).T
 
     try:
+        if bounds is not None:
+            if np.linalg.matrix_rank(design) < 2:
+                return {"adc": np.nan, "s0": np.nan, "rss_adc": np.nan}
+            coeffs = lsq_linear(
+                design,
+                log_signal_filt,
+                bounds=([-np.inf, bounds[0]], [np.inf, bounds[1]]),
+                method="bvls",
+            ).x
+            predicted = design @ coeffs
+            rss = np.sum((log_signal_filt - predicted) ** 2)
+            return {"adc": coeffs[1], "s0": np.exp(coeffs[0]), "rss_adc": rss}
+
         coeffs, _, rank, _ = np.linalg.lstsq(design, log_signal_filt, rcond=None)
 
         if rank < 2:
