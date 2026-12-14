@@ -83,7 +83,8 @@ function curveFitOption(v, settings, name, label, title, optional = false, width
 }
 
 // The fitted equation, with the fit method as hover text, and for b-values
-// the choice between the mono- and the biexponential ADC model.
+// the choice between the mono- and the biexponential ADC model, for echo
+// times the choice of the T2 solver.
 function curveFitModelItems(v, settings) {
   const items = [];
   if (settings.model === "adc" || settings.model === "adc_biexp") {
@@ -96,6 +97,20 @@ function curveFitModelItems(v, settings) {
       sendCurveFit(v, "option", { name: "adc_model", value: choice.value }),
     );
     items.push(labelled("ADC model", choice));
+  }
+  if (settings.model === "t2") {
+    const solver = select(
+      [
+        ["Least squares", "least_squares"],
+        ["Golden section", "golden_section"],
+      ],
+      settings.solver,
+    );
+    solver.title = "Golden section fits all voxels at once and is faster";
+    solver.addEventListener("change", () =>
+      sendCurveFit(v, "option", { name: "solver", value: solver.value }),
+    );
+    items.push(labelled("solver", solver));
   }
   const formula = element("code", "hm-csi-fit-formula", settings.formula || "");
   formula.title = settings.method || "";

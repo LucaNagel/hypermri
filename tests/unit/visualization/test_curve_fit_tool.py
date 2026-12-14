@@ -450,3 +450,15 @@ def test_signal_threshold_reaches_the_t1_fit():
     result = run_curve_fit(data, model, state, execution=SERIAL)
     assert np.all(np.isnan(result["t1"].values))
     assert "threshold 100" in curve_fit_run(state, 1, model, result).label
+
+
+def test_t2_solver_setting_reaches_the_fit_and_the_history():
+    state = CurveFitState()
+    set_curve_fit_option(state, "solver", "golden_section")
+    data = _t2_signal(80.0)
+    model = curve_model(data, "echo_idx")
+    result = run_curve_fit(data, model, state, SERIAL)
+    assert result.attrs["fit_prepared_options"]["solver"] == "golden_section"
+    assert "golden section" in curve_fit_run(state, 1, model, result).label
+    with pytest.raises(ValueError, match="solver"):
+        set_curve_fit_option(state, "solver", "newton")
