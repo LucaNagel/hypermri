@@ -371,9 +371,11 @@ def fit_t2(
     Notes
     -----
     ``solver="golden_section"`` fits every voxel at once with a vectorized
-    golden-section search instead of per-voxel bounded least squares; faster,
-    with S0 the magnitude of the closed-form fitted amplitude.
-    Otherwise uses unweighted nonlinear least squares, no offset, all echoes, S0 >= 0 and
+    golden-section search of the same squared residuals; faster. Its lower T2
+    bound is ``minimum_t2_ms`` or, without one, the first positive echo time,
+    recorded as minimum_t2_s. The default solver is described below.
+
+    Uses unweighted nonlinear least squares, no offset, all echoes, S0 >= 0 and
     0 < T2 <= maximum_t2_ms (default 5000 ms); S0 has no finite upper bound.
     The bound is applied during optimization and recorded as maximum_t2_s in
     result attributes. A voxel whose T2 lies at the bound decays more slowly

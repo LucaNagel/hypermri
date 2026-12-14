@@ -206,8 +206,9 @@ class T2FitOptions:
         voxels at the bound decay more slowly than the bound allows.
     minimum_t2_ms : float or None, optional
         Lower bound of the fitted T2 in ms, finite, not negative and below
-        ``maximum_t2_ms``. None only keeps T2 positive. Voxels at the bound
-        decay faster than the bound allows.
+        ``maximum_t2_ms``. None only keeps T2 positive; with
+        ``solver="golden_section"`` None or 0 uses the first positive echo
+        time. Voxels at the bound decay faster than the bound allows.
     dynamic_dim : str or None, optional
         Echo dimension with a one-dimensional coordinate in seconds. None uses
         ``"echo_idx"``. Scan fitting requires that standard dimension.
@@ -216,8 +217,8 @@ class T2FitOptions:
     solver : str or None, optional
         ``"least_squares"`` (default) fits every voxel with bounded
         nonlinear least squares. ``"golden_section"`` fits every voxel at
-        once with a vectorized golden-section search; faster, with S0 the
-        magnitude of the closed-form fitted amplitude.
+        once with a vectorized golden-section search of the same squared
+        residuals between ``minimum_t2_ms`` and ``maximum_t2_ms``; faster.
 
     Notes
     -----

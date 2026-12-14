@@ -544,8 +544,8 @@ def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
         New value, in the unit of the setting: converted to bool for
         ``fit_baseline``, to an int for ``t1_steps``, kept as text for
         ``adc_model`` and ``solver`` and converted to float otherwise. None
-        or an empty text clears an optional setting (a bound, the threshold or an end
-        of the sample window).
+        or an empty text clears an optional setting (a bound, the threshold
+        or an end of the sample window).
 
     Raises
     ------
