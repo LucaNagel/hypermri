@@ -7,6 +7,7 @@ voxel. No scanner data or metadata are used.
 
 import copy
 import re
+from dataclasses import asdict
 from importlib.resources import files as resource_files
 from types import SimpleNamespace
 
@@ -32,6 +33,8 @@ from hypermri.visualization.state_persistence import (
 pytest.importorskip("anywidget")
 from cmap import Colormap  # noqa: E402
 
+from hypermri.visualization.curve_fit_tool import CurveFitState  # noqa: E402
+from hypermri.visualization.fit_tool import voxel_fit_table  # noqa: E402
 from hypermri.visualization.layout import (  # noqa: E402
     BROWSER_PARTS,
     browser_layout,
@@ -4496,9 +4499,7 @@ def test_curve_fit_tool_follows_the_curve_axis():
     assert view._curve_fit_tool["offered"] is True
     assert view._curve_fit_tool["model"] == "adc"
     assert plot_scan(_image(extra="repetition_idx"))._curve_fit_tool == {
-        "fit_baseline": False,
-        "maximum_t2_ms": 5000.0,
-        "message": "",
+        **asdict(CurveFitState()),
         "offered": False,
         "fitted": False,
         "history": [],
@@ -4507,6 +4508,20 @@ def test_curve_fit_tool_follows_the_curve_axis():
     assert spectra._curve_fit_tool["offered"] is False
     settings = _curve_fit_message(spectra, "run")
     assert "curve axis" in settings["message"]
+
+
+def test_curve_fit_tool_switches_to_the_biexponential_adc_model():
+    view = plot_scan(_diffusion_image(adc_mm2_s=1.5e-3))
+    settings = _curve_fit_message(
+        view, "option", name="adc_model", value="biexponential"
+    )
+    assert settings["model"] == "adc_biexp"
+    assert "ADC_fast" in settings["formula"]
+    settings = _curve_fit_message(
+        view, "option", name="maximum_adc_slow_mm2_per_s", value=-1
+    )
+    assert "slow ADC max" in settings["message"]
+    assert settings["maximum_adc_slow_mm2_per_s"] == 3e-3
 
 
 def test_curve_fit_tool_run_shows_adc_map_fit_curve_and_residual():
@@ -4962,6 +4977,15 @@ def test_stored_fit_is_a_hidden_overlay_and_gives_lines_and_start_values():
         assert band["Hz"] == pytest.approx(
             [row["freq_hz"] - half, row["freq_hz"] + half]
         )
+    # The seeded starts of the selected voxel are the earlier fit's values there.
+    earlier = voxel_fit_table(
+        scan.fit_results_review, view.state.spatial.slice_indices
+    )["rows"]
+    starts = view._fit_starts
+    assert [row["freq_hz"] for row in starts] == pytest.approx(
+        [row["freq_hz"] for row in earlier]
+    )
+    assert all("initial_t2_ms" in row for row in starts)
     settings = _fit_message(view, "run")
     assert "Start values from the earlier fit" in settings["message"]
 

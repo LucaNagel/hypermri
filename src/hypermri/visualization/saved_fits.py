@@ -28,7 +28,7 @@ import xarray as xr
 __all__ = ["FIT_KINDS", "SavedFit", "check_fit_name", "save_fit", "saved_fits"]
 
 #: Kinds of saved fits: the spectral fit tool, the curve-fit models and IDEAL.
-FIT_KINDS = ("spectral", "adc", "t2", "t1", "ideal")
+FIT_KINDS = ("spectral", "adc", "adc_biexp", "t2", "t1", "ideal")
 
 # Name of the attribute (scan) or attrs key (DataArray) holding the fits.
 _SAVED_FITS = "saved_fits"
@@ -45,7 +45,8 @@ class SavedFit:
     ----------
     kind : str
         One of :data:`FIT_KINDS`: ``"spectral"`` (spectral fit tool), ``"adc"``,
-        ``"t2"``, ``"t1"`` (quantitative fit tool) or ``"ideal"`` (IDEAL tool).
+        ``"adc_biexp"``, ``"t2"``, ``"t1"`` (quantitative fit tool) or
+        ``"ideal"`` (IDEAL tool).
     results : xarray.Dataset
         Fit result with the voxel dimensions of the fitted data. Spectral
         fits hold ``fit_freqs`` (Hz), ``fit_t2s`` (s) and ``fit_amps`` over

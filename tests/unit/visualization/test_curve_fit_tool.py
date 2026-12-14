@@ -7,12 +7,15 @@ ADC fit, the least-squares T2 fit and the 1 ms T1 grid used here.
 
 from __future__ import annotations
 
+from dataclasses import asdict
+
 import numpy as np
 import pytest
 import xarray as xr
 
 from hypermri.analysis.fitting.execution import ExecutionConfig
 from hypermri.visualization.curve_fit_tool import (
+    ADC_BIEXPONENTIAL_MODEL,
     CURVE_MODELS,
     CurveFitState,
     check_curve_axis,
@@ -208,10 +211,10 @@ def test_voxel_parameters_summary_and_settings():
     assert "0.002 mm²/s" in curve_fit_summary(model, result)
     settings = curve_fit_settings(CurveFitState(), model)
     assert settings["offered"] and settings["model"] == "adc"
+    assert settings["formula"] == "S(b) = S0 · exp(−b · ADC)"
+    assert settings["method"]
     assert curve_fit_settings(CurveFitState(), None) == {
-        "fit_baseline": False,
-        "maximum_t2_ms": 5000.0,
-        "message": "",
+        **asdict(CurveFitState()),
         "offered": False,
     }
 
@@ -301,3 +304,149 @@ def test_curve_fit_run_label_names_the_t1_baseline():
     assert run.label == "1 T1 · baseline"
     adc = curve_fit_run(CurveFitState(), 3, CURVE_MODELS["bvalue_idx"], result)
     assert adc.label == "3 ADC"
+
+
+def _biexp_signal(slow=1e-3, fast=2e-2, fraction=0.3):
+    return _signal(
+        "bvalue_idx",
+        [0, 10, 20, 50, 100, 200, 400, 600, 800, 1000],
+        "s/mm2",
+        lambda b, s: (
+            s * (fraction * np.exp(-b * fast) + (1 - fraction) * np.exp(-b * slow))
+        ),
+    )
+
+
+def test_adc_model_setting_chooses_the_biexponential_fit():
+    data = _biexp_signal()
+    state = CurveFitState()
+    assert curve_model(data, "bvalue_idx", state).key == "adc"
+    set_curve_fit_option(state, "adc_model", "biexponential")
+    model = curve_model(data, "bvalue_idx", state)
+    assert model is ADC_BIEXPONENTIAL_MODEL
+    result = run_curve_fit(data, model, state, execution=SERIAL)
+    # Noise-free two-component signal: the bounded fit recovers all parameters.
+    np.testing.assert_allclose(result["adc_slow"].values, 1e-3, rtol=1e-3)
+    np.testing.assert_allclose(result["adc_fast"].values, 2e-2, rtol=1e-3)
+    np.testing.assert_allclose(result["f_fast"].values, 0.3, rtol=1e-3)
+    parameters = voxel_parameters(result, {"y": 0, "x": 0})
+    x = data["bvalue_idx"].values
+    np.testing.assert_allclose(
+        model_signal(model, parameters, x), data.values[0, 0], rtol=1e-6
+    )
+    table = curve_fit_table(model, result, {"y": 0, "x": 0})
+    assert [c["name"] for c in table["columns"]][:3] == [
+        "adc_slow",
+        "adc_fast",
+        "f_fast",
+    ]
+    assert table["row"]["status"][:3] == ["estimated"] * 3
+    assert "f_fast 0.3" in curve_fit_summary(model, result)
+    with pytest.raises(ValueError, match="ADC model"):
+        set_curve_fit_option(state, "adc_model", "triexponential")
+
+
+def test_biexponential_ranges_bound_the_fit():
+    data = _biexp_signal()
+    state = CurveFitState(adc_model="biexponential")
+    set_curve_fit_option(state, "maximum_adc_slow_mm2_per_s", 5e-4)
+    model = curve_model(data, "bvalue_idx", state)
+    result = run_curve_fit(data, model, state, execution=SERIAL)
+    np.testing.assert_allclose(result["adc_slow"].values, 5e-4, rtol=1e-6)
+    table = curve_fit_table(model, result, {"y": 0, "x": 0})
+    assert table["row"]["status"][0] == "at_upper_bound"
+    assert "6 at the upper bound 0.0005 mm²/s" in curve_fit_summary(model, result)
+
+
+def test_adc_range_bounds_the_monoexponential_fit():
+    data = _signal(
+        "bvalue_idx", [0, 500, 1000], "s/mm2", lambda b, s: s * np.exp(-b * 2e-3)
+    )
+    model = curve_model(data, "bvalue_idx")
+    state = CurveFitState()
+    unbounded = run_curve_fit(data, model, state, execution=SERIAL)
+    assert curve_fit_table(model, unbounded, {})["row"]["status"] == ["", "", ""]
+    set_curve_fit_option(state, "maximum_adc_mm2_per_s", 1e-3)
+    result = run_curve_fit(data, model, state, execution=SERIAL)
+    np.testing.assert_allclose(result["adc"].values, 1e-3, rtol=1e-9)
+    assert curve_fit_table(model, result, {})["row"]["status"][0] == ("at_upper_bound")
+    set_curve_fit_option(state, "maximum_adc_mm2_per_s", "")
+    assert state.maximum_adc_mm2_per_s is None
+    with pytest.raises(ValueError, match="min ADC"):
+        set_curve_fit_option(state, "minimum_adc_mm2_per_s", -1e-3)
+
+
+def test_minimum_t2_bounds_the_fit_from_below():
+    data = _t2_signal(20.0)
+    model = curve_model(data, "echo_idx")
+    state = CurveFitState()
+    set_curve_fit_option(state, "minimum_t2_ms", 50.0)
+    result = run_curve_fit(data, model, state, execution=SERIAL)
+    np.testing.assert_allclose(result["t2"].values, 50.0, rtol=1e-6)
+    assert "6 at the lower bound 50 ms" in curve_fit_summary(model, result)
+    test = run_curve_test_fit(data, model, state, {"y": 0, "x": 0})
+    assert "lower bound 50 ms; widen the range" in curve_test_fit_summary(model, test)
+    assert curve_fit_table(model, result, {})["row"]["status"][0] == ("at_lower_bound")
+
+
+def test_sample_window_leaves_out_samples():
+    # The signal follows the ADC only from b = 100 on; the window fits there.
+    b = np.array([0, 100, 500, 1000.0])
+    data = _signal(
+        "bvalue_idx", b, "s/mm2", lambda b, s: s * np.exp(-b * 1e-3) * (1 + (b == 0))
+    )
+    model = curve_model(data, "bvalue_idx")
+    state = CurveFitState()
+    set_curve_fit_option(state, "axis_minimum", 100)
+    result = run_curve_fit(data, model, state, execution=SERIAL)
+    np.testing.assert_allclose(result["adc"].values, 1e-3, rtol=1e-9)
+    assert "100– s/mm2" in curve_fit_run(state, 1, model, result).label
+    set_curve_fit_option(state, "axis_minimum", 600)
+    with pytest.raises(ValueError, match="at least 2 distinct"):
+        run_curve_fit(data, model, state, execution=SERIAL)
+    set_curve_fit_option(state, "axis_maximum", 500)
+    with pytest.raises(ValueError, match="start below its end"):
+        run_curve_fit(data, model, state, execution=SERIAL)
+
+
+def test_t1_grid_setting_and_default():
+    state = CurveFitState()
+    data = _signal(
+        "inversion_idx",
+        [50, 200, 600, 1500],
+        "ms",
+        lambda t, s: s * (1 - 2 * np.exp(-t / 700.0)),
+    )
+    model = curve_model(data, "inversion_idx")
+    default = run_curve_fit(data, model, state, execution=SERIAL)
+    set_curve_fit_option(state, "maximum_t1_ms", 500.0)
+    set_curve_fit_option(state, "t1_steps", 50)
+    bounded = run_curve_fit(data, model, state, execution=SERIAL)
+    np.testing.assert_allclose(bounded["t1"].values, 500.0)
+    assert curve_fit_table(model, bounded, {})["row"]["status"][0] == ("at_upper_bound")
+    assert np.all(default["t1"].values > 500.0)
+    with pytest.raises(ValueError, match="T1 steps"):
+        set_curve_fit_option(state, "t1_steps", 1)
+    set_curve_fit_option(state, "minimum_t1_ms", 600.0)
+    with pytest.raises(ValueError, match="min T1"):
+        run_curve_fit(data, model, state, execution=SERIAL)
+
+
+def test_every_model_shows_its_formula():
+    for model in (*CURVE_MODELS.values(), ADC_BIEXPONENTIAL_MODEL):
+        assert model.formula.startswith("S(") and model.method
+
+
+def test_signal_threshold_reaches_the_t1_fit():
+    data = _signal(
+        "inversion_idx",
+        [50, 200, 485, 1500],
+        "ms",
+        lambda t, s: s * (1 - 2 * np.exp(-t / 700.0)),
+    )
+    model = curve_model(data, "inversion_idx")
+    state = CurveFitState()
+    set_curve_fit_option(state, "signal_threshold", 100.0)
+    result = run_curve_fit(data, model, state, execution=SERIAL)
+    assert np.all(np.isnan(result["t1"].values))
+    assert "threshold 100" in curve_fit_run(state, 1, model, result).label

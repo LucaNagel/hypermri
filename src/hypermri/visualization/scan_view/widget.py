@@ -318,6 +318,10 @@ class ScanView(
     _fit_curves = Dict().tag(sync=True)
     # Fitted values of the selected voxel from the spectral fit tool (voxel_fit_table).
     _fit_table = Dict().tag(sync=True)
+    # Start values of the spectral fit tool's rows in the selected voxel
+    # (voxel_start_values); differ from the table where rows start from the
+    # earlier fit.
+    _fit_starts = List().tag(sync=True)
     # Fitted values of the selected voxel from the quantitative fit tool
     # (curve_fit_table); empty without a fit of the shown curve axis.
     _curve_fit_table = Dict().tag(sync=True)
@@ -356,8 +360,13 @@ class ScanView(
     # and "fitted" True while a kinetics result of that fit exists.
     _kinetics_tool = Dict().tag(sync=True)
     # Choices and decay curves of the "signal_decay" tool
-    # (signal_decay_settings); empty unless plot_signal_decay opened the view.
+    # (signal_decay_settings); empty unless plot_signal_decay opened the view
+    # or the scan is CSI with raw data ("pending" until the tool is chosen).
     _signal_decay_tool = Dict().tag(sync=True)
+    # Reference curve and residual of the selected voxel for the curve panel
+    # ({"row", "column", "x", "curves"} as _fit_curves); empty unless the
+    # signal-decay tool shows a reference (_update_signal_decay_reference).
+    _reference_curves = Dict().tag(sync=True)
     # Measurement parameters of the scan (parameter_rows), set once; the
     # browser shows them when "show parameters" is checked.
     _parameters = List().tag(sync=True)
@@ -521,9 +530,19 @@ class ScanView(
         self._kinetics: tuple[xr.Dataset, xr.Dataset, str, str] | None = None
         self._kinetics_history: FitHistory[KineticsRun] = FitHistory("Kinetics")
         # (prepared CSI raw data, choices) of the signal-decay tool, set by
-        # plot_signal_decay, and why the last filter failed (or None).
+        # plot_signal_decay or when the tool is first chosen in a view of a
+        # CSI scan with raw data, and why the last filter failed (or None).
         self._signal_decay: tuple[Any, SignalDecayState] | None = None
         self._signal_decay_error: str | None = None
+        # Data the view showed before the tool was chosen in a plot_scan view
+        # (shown again when another tool is chosen); None in plot_signal_decay
+        # views, which keep showing the filtered data.
+        self._signal_decay_restore: xr.DataArray | None = None
+        # Why the raw data of the scan could not be prepared for the tool.
+        self._signal_decay_prepare_error = ""
+        # Reference reconstruction of the signal-decay tool and its curve
+        # block, processed like the shown data; reset by every render.
+        self._signal_decay_reference_block: tuple[Any, np.ndarray | None] | None = None
         # Spatial k-space filter of the shown data (set_kspace), the last
         # (source data, filter, k-space shown, shown data) and why the last
         # browser change of these failed.
@@ -658,6 +677,7 @@ class ScanView(
         curve_index = int(selection["curve_index"])
         self._update_fit_curves()
         self._update_other_metabolite()
+        self._update_signal_decay_reference()
         old = change["old"] or {}
         if (old.get("row"), old.get("column")) != (
             selection["row"],
@@ -939,13 +959,17 @@ class ScanView(
 
         Choosing the spectral fit tool on multi-echo data with the echoes as curve
         shows them as spectrum; choosing the curve-fit or IDEAL tool while
-        they are shown as spectrum shows them as curve again. The mask tool
-        opens or closes in the linked views too.
+        they are shown as spectrum shows them as curve again. In a view of a
+        CSI scan, the signal-decay tool shows the filtered raw data while it
+        is chosen (see ``_switch_signal_decay``). The mask tool opens or
+        closes in the linked views too.
         """
         if change["new"] == "spectral_fit":
             self._open_fit_tool_on_echoes()
         elif change["new"] in ("quantitative_fit", "ideal"):
             self._close_echo_spectrum()
+        if "signal_decay" in (change["old"], change["new"]):
+            self._switch_signal_decay(change["new"] == "signal_decay")
         if "masks" not in (change["old"], change["new"]):
             return
         for partner in self._mask_partners:

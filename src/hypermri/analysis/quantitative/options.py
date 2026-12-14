@@ -60,6 +60,11 @@ class T1FitOptions:
         all bounds are unbounded. Any finite bound selects bounded least squares
         instead. Non-positive values retain ordinary least squares; None retains
         0.0. Reported RSS excludes the penalty.
+    signal_threshold : float or None, optional
+        Minimum included absolute signal in input signal units: samples whose
+        magnitude is at or below it, or not finite, are left out of the fit.
+        Fewer than one sample more than the number of fitted coefficients
+        leaves the voxel NaN. None keeps every sample (the default).
 
     Notes
     -----
@@ -87,6 +92,7 @@ class T1FitOptions:
     auto_calc_rel_bound: bool | None = None
     inversion_imperfection: float | None = None
     regularization_alpha: float | None = None
+    signal_threshold: float | None = None
 
     def __post_init__(self):
         _freeze_sequences(self, ("t1_values_s", "bounds_a", "bounds_b"))
@@ -112,6 +118,12 @@ class ADCFitOptions:
         Sample dimension whose coordinate supplies diffusion weighting in s/mm².
     execution : ExecutionConfig or None, optional
         Existing shared worker settings; None retains the executor defaults.
+    minimum_adc_mm2_per_s, maximum_adc_mm2_per_s : float or None, optional
+        Lower and upper ADC bound in mm²/s. None for both keeps the unbounded
+        log-linear regression, which reports a negative ADC as NaN. Either
+        bound selects the bounded regression; a missing lower bound is then 0
+        and a missing upper bound infinite, and a voxel at a bound reports
+        the bound.
 
     Notes
     -----
@@ -128,9 +140,55 @@ class ADCFitOptions:
     signal_threshold: float | None = None
     dynamic_dim: str | None = None
     execution: ExecutionConfig | None = None
+    minimum_adc_mm2_per_s: float | None = None
+    maximum_adc_mm2_per_s: float | None = None
 
     def __post_init__(self):
         _freeze_sequences(self, ("b_values_s_per_mm2",))
+
+
+@dataclass(frozen=True)
+class ADCBiexponentialFitOptions:
+    """Supply settings for the biexponential (fast and slow) ADC fit.
+
+    Parameters
+    ----------
+    adc_slow_bounds_mm2_per_s : tuple of float or None, optional
+        ``(lower, upper)`` range of the slow ADC in mm²/s, finite with
+        ``0 <= lower < upper``. None uses (0, 0.003).
+    adc_fast_bounds_mm2_per_s : tuple of float or None, optional
+        ``(lower, upper)`` range of the fast ADC in mm²/s. None uses
+        (0.003, 0.2). Ranges that do not overlap keep the fast component
+        faster than the slow one.
+    signal_threshold : float or None, optional
+        Include magnitudes strictly above this threshold in input signal
+        units. None uses 1e-5.
+    dynamic_dim : str or None, optional
+        b-value dimension with a coordinate in s/mm². None uses ``bvalue_idx``.
+    execution : ExecutionConfig or None, optional
+        Shared voxel worker settings; None preserves executor defaults.
+
+    Notes
+    -----
+    Frozen settings; ranges are copied to tuples. Construction reads no data.
+    The model and its fit are described in
+    :mod:`hypermri.analysis.fitting.models.quantitative.adc_biexponential`.
+
+    Examples
+    --------
+    >>> options = ADCBiexponentialFitOptions(adc_slow_bounds_mm2_per_s=(0, 2e-3))
+    """
+
+    adc_slow_bounds_mm2_per_s: tuple[float, float] | None = None
+    adc_fast_bounds_mm2_per_s: tuple[float, float] | None = None
+    signal_threshold: float | None = None
+    dynamic_dim: str | None = None
+    execution: ExecutionConfig | None = None
+
+    def __post_init__(self):
+        _freeze_sequences(
+            self, ("adc_slow_bounds_mm2_per_s", "adc_fast_bounds_mm2_per_s")
+        )
 
 
 @dataclass(frozen=True)
@@ -146,6 +204,10 @@ class T2FitOptions:
         Upper bound of the fitted T2 in ms, finite and positive. None uses the
         model default 5000 ms. A smaller bound suits samples with short T2;
         voxels at the bound decay more slowly than the bound allows.
+    minimum_t2_ms : float or None, optional
+        Lower bound of the fitted T2 in ms, finite, not negative and below
+        ``maximum_t2_ms``. None only keeps T2 positive. Voxels at the bound
+        decay faster than the bound allows.
     dynamic_dim : str or None, optional
         Echo dimension with a one-dimensional coordinate in seconds. None uses
         ``"echo_idx"``. Scan fitting requires that standard dimension.
@@ -170,6 +232,7 @@ class T2FitOptions:
     maximum_t2_ms: float | None = None
     dynamic_dim: str | None = None
     execution: ExecutionConfig | None = None
+    minimum_t2_ms: float | None = None
 
 
 @dataclass(frozen=True)
@@ -326,6 +389,7 @@ def _options_mapping(options):
 __all__ = [
     "T1FitOptions",
     "ADCFitOptions",
+    "ADCBiexponentialFitOptions",
     "B1FitOptions",
     "IDEALFitOptions",
     "T2FitOptions",

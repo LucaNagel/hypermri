@@ -3,20 +3,27 @@
 The quantitative fit tool fits a relaxation or diffusion model along the curve axis
 of the viewer, for every voxel at once:
 
-======================  ==========  ===================  ==================
-curve axis              model       axis unit            result map
-======================  ==========  ===================  ==================
-``bvalue_idx``          ADC         b-value, s/mm2       ``adc`` in mm²/s
-``echo_idx``            T2          echo time, s         ``t2`` in ms
-``inversion_idx``       T1          inversion time, ms   ``t1`` in ms
-======================  ==========  ===================  ==================
+======================  ==============  ===================  ====================
+curve axis              model           axis unit            result map
+======================  ==============  ===================  ====================
+``bvalue_idx``          ADC             b-value, s/mm2       ``adc`` in mm²/s
+``bvalue_idx``          ADC biexp.      b-value, s/mm2       ``adc_slow`` in mm²/s
+``echo_idx``            T2              echo time, s         ``t2`` in ms
+``inversion_idx``       T1              inversion time, ms   ``t1`` in ms
+======================  ==============  ===================  ====================
 
-The fits themselves are :func:`~hypermri.analysis.quantitative.fit_adc`,
+Along b-values the setting ``adc_model`` of :class:`CurveFitState` chooses
+the monoexponential or the biexponential ADC model. The fits themselves are
+:func:`~hypermri.analysis.quantitative.fit_adc`,
+:func:`~hypermri.analysis.quantitative.fit_adc_biexponential`,
 :func:`~hypermri.analysis.quantitative.fit_t2` and
 :func:`~hypermri.analysis.quantitative.fit_t1`; the fitted curves come from
-the model equations of those fits. A test fit (:func:`run_curve_test_fit`)
-fits only the selected voxel, for example to choose the upper T2 bound
-before fitting all voxels. Every fit of all voxels is kept as a
+the model equations of those fits, and every :class:`CurveModel` carries its
+equation as text for the browser. The tool settings bound the fitted
+parameters (ADC and T2 ranges, the T1 search grid), set the signal
+threshold and choose a window of samples along the curve axis. A test fit
+(:func:`run_curve_test_fit`) fits only the selected voxel, for example to
+choose the T2 range before fitting all voxels. Every fit of all voxels is kept as a
 :class:`CurveFitRun` in the fit history of the view
 (:class:`~hypermri.visualization.fit_history.FitHistory`);
 :func:`restore_curve_fit_run` brings back its settings. This module only chooses the model, checks the
@@ -35,15 +42,22 @@ from hypermri.analysis.fitting.execution import ExecutionConfig
 from hypermri.analysis.fitting.models.quantitative.adc import (
     monoexponential_adc_model,
 )
+from hypermri.analysis.fitting.models.quantitative.adc_biexponential import (
+    DEFAULT_ADC_FAST_BOUNDS_MM2_PER_S,
+    DEFAULT_ADC_SLOW_BOUNDS_MM2_PER_S,
+    biexponential_adc_model,
+)
 from hypermri.analysis.fitting.models.quantitative.t1 import inversion_recovery_model
 from hypermri.analysis.fitting.models.quantitative.t2 import (
     monoexponential_t2_model,
 )
 from hypermri.analysis.quantitative import (
+    ADCBiexponentialFitOptions,
     ADCFitOptions,
     T1FitOptions,
     T2FitOptions,
     fit_adc,
+    fit_adc_biexponential,
     fit_t1,
     fit_t2,
 )
@@ -57,6 +71,8 @@ from hypermri.visualization.render_data import (
 )
 
 __all__ = [
+    "ADC_BIEXPONENTIAL_MODEL",
+    "ADC_MODELS",
     "CURVE_MODELS",
     "CurveFitRun",
     "CurveFitState",
@@ -83,11 +99,24 @@ _FIT_CURVE_POINTS = 200
 _FIT_COLOUR = "#d62728"
 # Upper T2 bound of the tool in ms, the default of T2FitOptions.
 _DEFAULT_MAXIMUM_T2_MS = 5000.0
-# A T2 within this relative distance of the upper bound counts as at the bound.
+# T1 search grid of the tool: 500 values from 10 ms to 10 s, the default grid
+# of the T1 fit (numpy.linspace(0.01, 10, 500) s).
+_DEFAULT_T1_GRID = (10.0, 10000.0, 500)
+# A value within this fraction of its range (or of itself for a one-sided
+# range) from a bound counts as at the bound.
 _BOUND_TOLERANCE = 1e-6
+# Short model names of the history buttons.
+_SHORT_NAMES = {"adc": "ADC", "adc_biexp": "ADC bi", "t2": "T2", "t1": "T1"}
 # Fit parameters of each model in the result table: (variable, label).
 _TABLE_COLUMNS = {
     "adc": (("adc", "ADC mm²/s"), ("s0", "S0"), ("rss_adc", "RSS")),
+    "adc_biexp": (
+        ("adc_slow", "ADC slow mm²/s"),
+        ("adc_fast", "ADC fast mm²/s"),
+        ("f_fast", "f fast"),
+        ("s0", "S0"),
+        ("rss_adc_biexp", "RSS"),
+    ),
     "t2": (("t2", "T2 ms"), ("s0", "S0"), ("rss_t2", "RSS")),
     "t1": (("t1", "T1 ms"), ("A", "A"), ("B", "B"), ("rss_t1", "RSS")),
 }
@@ -102,7 +131,7 @@ class CurveModel:
     key : str
         Short model name, also the ``kind`` of a saved fit
         (:class:`~hypermri.visualization.saved_fits.SavedFit`): ``"adc"``,
-        ``"t2"`` or ``"t1"``.
+        ``"adc_biexp"``, ``"t2"`` or ``"t1"``.
     label : str
         Name shown in the browser.
     dim : str
@@ -115,6 +144,11 @@ class CurveModel:
         Unit of ``result_variable``.
     min_points : int
         Smallest number of distinct axis values the fit needs.
+    formula : str
+        Fitted model equation as plain text, in the names of the result
+        table, for example ``"S(TE) = S0 · exp(−TE / T2)"``.
+    method : str
+        One sentence on how the fit finds the parameters.
     """
 
     key: str
@@ -124,19 +158,71 @@ class CurveModel:
     result_variable: str
     result_unit: str
     min_points: int
+    formula: str = ""
+    method: str = ""
 
 
 CURVE_MODELS: dict[str, CurveModel] = {
     model.dim: model
     for model in (
-        CurveModel("adc", "ADC (diffusion)", "bvalue_idx", "s/mm2", "adc", "mm²/s", 2),
-        CurveModel("t2", "T2 (echo decay)", "echo_idx", "s", "t2", "ms", 3),
         CurveModel(
-            "t1", "T1 (inversion recovery)", "inversion_idx", "ms", "t1", "ms", 3
+            "adc",
+            "ADC (diffusion)",
+            "bvalue_idx",
+            "s/mm2",
+            "adc",
+            "mm²/s",
+            2,
+            "S(b) = S0 · exp(−b · ADC)",
+            "Linear least squares of ln S against b; with an ADC range, "
+            "bounded linear least squares.",
+        ),
+        CurveModel(
+            "t2",
+            "T2 (echo decay)",
+            "echo_idx",
+            "s",
+            "t2",
+            "ms",
+            3,
+            "S(TE) = S0 · exp(−TE / T2)",
+            "Nonlinear least squares of the magnitude, with T2 between min and max T2.",
+        ),
+        CurveModel(
+            "t1",
+            "T1 (inversion recovery)",
+            "inversion_idx",
+            "ms",
+            "t1",
+            "ms",
+            3,
+            "S(TI) = A · (1 − 2 · exp(−TI / T1)) + B",
+            "Grid search over T1 with A and B by linear least squares at every "
+            "grid value; B = 0 unless the baseline is fitted.",
         ),
     )
 }
-"""Curve-fit model of each curve dimension."""
+"""Curve-fit model of each curve dimension (monoexponential ADC along b-values)."""
+
+ADC_BIEXPONENTIAL_MODEL = CurveModel(
+    "adc_biexp",
+    "ADC biexponential (diffusion)",
+    "bvalue_idx",
+    "s/mm2",
+    "adc_slow",
+    "mm²/s",
+    4,
+    "S(b) = S0 · [f_fast · exp(−b · ADC_fast) + (1 − f_fast) · exp(−b · ADC_slow)]",
+    "Nonlinear least squares of the magnitude within the two ADC ranges, "
+    "started from a grid search.",
+)
+"""Biexponential ADC model, chosen with ``CurveFitState.adc_model``."""
+
+ADC_MODELS: dict[str, CurveModel] = {
+    "monoexponential": CURVE_MODELS["bvalue_idx"],
+    "biexponential": ADC_BIEXPONENTIAL_MODEL,
+}
+"""ADC model of each value of ``CurveFitState.adc_model``."""
 
 
 @dataclass
@@ -144,6 +230,9 @@ class CurveFitState:
     """Settings and last note of the quantitative fit tool.
 
     The object is changed in place by the functions of this module.
+
+    The defaults fit as the analysis functions do without options. Ranges
+    are checked by the fit itself, which names the wrong setting.
 
     Attributes
     ----------
@@ -154,12 +243,56 @@ class CurveFitState:
         T2 only: upper bound of the fitted T2 in ms
         (:class:`~hypermri.analysis.quantitative.T2FitOptions`), finite and
         positive. A voxel at the bound decays more slowly than it allows.
+    minimum_t2_ms : float or None
+        T2 only: lower bound of the fitted T2 in ms, below ``maximum_t2_ms``;
+        None only keeps T2 positive.
+    adc_model : str
+        ``"monoexponential"`` or ``"biexponential"``: the ADC model fitted
+        along b-values (:data:`ADC_MODELS`).
+    minimum_adc_mm2_per_s, maximum_adc_mm2_per_s : float or None
+        Monoexponential ADC only: range of the ADC in mm²/s. None for both
+        fits without bounds (a negative ADC is then NaN).
+    minimum_adc_slow_mm2_per_s, maximum_adc_slow_mm2_per_s : float
+        Biexponential ADC only: range of the slow ADC in mm²/s, by default
+        0 to 0.003.
+    minimum_adc_fast_mm2_per_s, maximum_adc_fast_mm2_per_s : float
+        Biexponential ADC only: range of the fast ADC in mm²/s, by default
+        0.003 to 0.2.
+    minimum_t1_ms, maximum_t1_ms : float
+        T1 only: smallest and largest T1 of the search grid in ms, by
+        default 10 and 10000. A voxel at the grid edge recovers faster or
+        slower than the grid allows.
+    t1_steps : int
+        T1 only: number of evenly spaced grid values, at least 2; 500 by
+        default.
+    signal_threshold : float or None
+        Samples with a magnitude at or below this value (input signal
+        units) are left out of every model; None uses the default of the
+        fit (1e-5 for ADC and T2, every sample for T1).
+    axis_minimum, axis_maximum : float or None
+        Window of samples along the curve axis, in the axis unit of the
+        model (s/mm² for b-values, s for echo times, ms for inversion
+        times), both ends included. None leaves that end open.
     message : str
         Last note or error shown below the tool.
     """
 
     fit_baseline: bool = False
     maximum_t2_ms: float = _DEFAULT_MAXIMUM_T2_MS
+    minimum_t2_ms: float | None = None
+    adc_model: str = "monoexponential"
+    minimum_adc_mm2_per_s: float | None = None
+    maximum_adc_mm2_per_s: float | None = None
+    minimum_adc_slow_mm2_per_s: float = DEFAULT_ADC_SLOW_BOUNDS_MM2_PER_S[0]
+    maximum_adc_slow_mm2_per_s: float = DEFAULT_ADC_SLOW_BOUNDS_MM2_PER_S[1]
+    minimum_adc_fast_mm2_per_s: float = DEFAULT_ADC_FAST_BOUNDS_MM2_PER_S[0]
+    maximum_adc_fast_mm2_per_s: float = DEFAULT_ADC_FAST_BOUNDS_MM2_PER_S[1]
+    minimum_t1_ms: float = _DEFAULT_T1_GRID[0]
+    maximum_t1_ms: float = _DEFAULT_T1_GRID[1]
+    t1_steps: int = _DEFAULT_T1_GRID[2]
+    signal_threshold: float | None = None
+    axis_minimum: float | None = None
+    axis_maximum: float | None = None
     message: str = ""
 
 
@@ -194,13 +327,34 @@ class CurveFitRun:
 
     @property
     def label(self) -> str:
-        """Short button text: number, model and the setting that bounds it."""
-        detail = ""
+        """Short button text: number, model and the settings that bound it."""
+        settings = self.settings
+        details = []
         if self.model.key == "t2":
-            detail = f" · max {self.settings.maximum_t2_ms:g} ms"
-        elif self.model.key == "t1" and self.settings.fit_baseline:
-            detail = " · baseline"
-        return f"{self.number} {self.model.key.upper()}{detail}"
+            if settings.minimum_t2_ms is not None:
+                details.append(f"min {settings.minimum_t2_ms:g} ms")
+            details.append(f"max {settings.maximum_t2_ms:g} ms")
+        elif self.model.key == "adc" and (
+            settings.minimum_adc_mm2_per_s is not None
+            or settings.maximum_adc_mm2_per_s is not None
+        ):
+            details.append(
+                "ADC "
+                + _range_text(
+                    settings.minimum_adc_mm2_per_s, settings.maximum_adc_mm2_per_s
+                )
+            )
+        elif self.model.key == "t1" and settings.fit_baseline:
+            details.append("baseline")
+        if settings.signal_threshold is not None:
+            details.append(f"threshold {settings.signal_threshold:g}")
+        if settings.axis_minimum is not None or settings.axis_maximum is not None:
+            details.append(
+                _range_text(settings.axis_minimum, settings.axis_maximum)
+                + f" {self.model.axis_unit}"
+            )
+        detail = "".join(f" · {text}" for text in details)
+        return f"{self.number} {_SHORT_NAMES[self.model.key]}{detail}"
 
     @property
     def description(self) -> str:
@@ -252,7 +406,9 @@ def restore_curve_fit_run(state: CurveFitState, run: CurveFitRun) -> None:
     )
 
 
-def curve_model(data: xr.DataArray, curve_dim: str | None) -> CurveModel | None:
+def curve_model(
+    data: xr.DataArray, curve_dim: str | None, state: CurveFitState | None = None
+) -> CurveModel | None:
     """Return the model fitted along a curve dimension.
 
     Parameters
@@ -261,17 +417,23 @@ def curve_model(data: xr.DataArray, curve_dim: str | None) -> CurveModel | None:
         Data shown by the viewer. Not modified.
     curve_dim : str or None
         Dimension shown on the curve axis.
+    state : CurveFitState or None, optional
+        Tool settings; along b-values ``state.adc_model`` chooses the ADC
+        model from :data:`ADC_MODELS`. None uses the monoexponential model.
 
     Returns
     -------
     CurveModel or None
-        The model of ``curve_dim`` from :data:`CURVE_MODELS`, or None when
-        no model belongs to it or ``data`` lacks the dimension. The axis is
-        not checked; see :func:`check_curve_axis`.
+        The model of ``curve_dim`` from :data:`CURVE_MODELS` (or
+        :data:`ADC_MODELS`), or None when no model belongs to it or
+        ``data`` lacks the dimension. The axis is not checked; see
+        :func:`check_curve_axis`.
     """
     model = CURVE_MODELS.get(curve_dim) if curve_dim else None
     if model is None or model.dim not in data.dims:
         return None
+    if model.key == "adc" and state is not None:
+        return ADC_MODELS[state.adc_model]
     return model
 
 
@@ -338,6 +500,30 @@ def check_curve_axis(data: xr.DataArray, model: CurveModel) -> np.ndarray:
     return values
 
 
+# Kind and browser label of every tool setting the browser may change. Kinds:
+# "bool", "positive" (finite > 0), "not_negative" (finite >= 0), "optional"
+# (None or finite >= 0), "count" (integer >= 2), "axis" (None or finite) or a
+# tuple of choices.
+_OPTION_KINDS: dict[str, tuple[str | tuple[str, ...], str]] = {
+    "fit_baseline": ("bool", "baseline"),
+    "maximum_t2_ms": ("positive", "max T2"),
+    "minimum_t2_ms": ("optional", "min T2"),
+    "adc_model": (tuple(ADC_MODELS), "ADC model"),
+    "minimum_adc_mm2_per_s": ("optional", "min ADC"),
+    "maximum_adc_mm2_per_s": ("optional", "max ADC"),
+    "minimum_adc_slow_mm2_per_s": ("not_negative", "slow ADC min"),
+    "maximum_adc_slow_mm2_per_s": ("positive", "slow ADC max"),
+    "minimum_adc_fast_mm2_per_s": ("not_negative", "fast ADC min"),
+    "maximum_adc_fast_mm2_per_s": ("positive", "fast ADC max"),
+    "minimum_t1_ms": ("positive", "min T1"),
+    "maximum_t1_ms": ("positive", "max T1"),
+    "t1_steps": ("count", "T1 steps"),
+    "signal_threshold": ("optional", "threshold"),
+    "axis_minimum": ("axis", "sample window start"),
+    "axis_maximum": ("axis", "sample window end"),
+}
+
+
 def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
     """Change one setting of the quantitative fit tool.
 
@@ -346,34 +532,118 @@ def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
     state : CurveFitState
         Tool state; the attribute ``name`` is replaced.
     name : str
-        ``"fit_baseline"`` or ``"maximum_t2_ms"``.
+        Name of a setting of :class:`CurveFitState` other than ``message``.
     value : Any
-        New value: converted to bool for ``fit_baseline``, to a float in ms
-        for ``maximum_t2_ms``.
+        New value, in the unit of the setting: converted to bool for
+        ``fit_baseline``, to an int for ``t1_steps``, kept as text for
+        ``adc_model`` and converted to float otherwise. None or an empty
+        text clears an optional setting (a bound, the threshold or an end
+        of the sample window).
 
     Raises
     ------
     ValueError
-        If the setting does not exist, or ``maximum_t2_ms`` is not a finite
-        positive number.
+        If the setting does not exist or the value does not suit it: not a
+        finite number, negative where a bound or threshold must not be,
+        not positive for an upper bound, fewer than 2 T1 grid values, or an
+        unknown ADC model.
     """
-    if name == "fit_baseline":
-        state.fit_baseline = bool(value)
-    elif name == "maximum_t2_ms":
-        try:
-            maximum = float(value)
-        except (TypeError, ValueError):
-            maximum = float("nan")
-        if not (np.isfinite(maximum) and maximum > 0):
-            raise ValueError(
-                f"Curve fit: max T2 must be a positive number of ms; got {value!r}."
-            )
-        state.maximum_t2_ms = maximum
-    else:
+    if name not in _OPTION_KINDS:
         raise ValueError(
-            f"Curve fit: unknown setting {name!r}; choose 'fit_baseline' or "
-            "'maximum_t2_ms'."
+            f"Curve fit: unknown setting {name!r}; choose one of "
+            f"{', '.join(map(repr, _OPTION_KINDS))}."
         )
+    kind, label = _OPTION_KINDS[name]
+    what = f"Curve fit: {label} ({name})"
+    if kind == "bool":
+        setattr(state, name, bool(value))
+        return
+    if isinstance(kind, tuple):
+        if value not in kind:
+            raise ValueError(f"{what} must be one of {', '.join(kind)}; got {value!r}.")
+        setattr(state, name, value)
+        return
+    if kind in ("optional", "axis") and (value is None or str(value).strip() == ""):
+        setattr(state, name, None)
+        return
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = float("nan")
+    if kind == "count":
+        if not (np.isfinite(number) and number == int(number) and number >= 2):
+            raise ValueError(
+                f"{what} must be a whole number of at least 2; got {value!r}."
+            )
+        setattr(state, name, int(number))
+        return
+    valid = (
+        np.isfinite(number)
+        and {
+            "positive": number > 0,
+            "not_negative": number >= 0,
+            "optional": number >= 0,
+            "axis": True,
+        }[kind]
+    )
+    if not valid:
+        need = {
+            "positive": "a positive number",
+            "not_negative": "a number not below 0",
+            "optional": "empty or a number not below 0",
+            "axis": "empty or a finite number",
+        }[kind]
+        raise ValueError(f"{what} must be {need}; got {value!r}.")
+    setattr(state, name, number)
+
+
+def _range_text(lower: float | None, upper: float | None) -> str:
+    """Return ``"lower–upper"`` with an open end shown as nothing."""
+    low = "" if lower is None else f"{lower:g}"
+    high = "" if upper is None else f"{upper:g}"
+    return f"{low}–{high}"
+
+
+def _sample_window(
+    data: xr.DataArray, model: CurveModel, state: CurveFitState
+) -> xr.DataArray:
+    """Return the samples of ``data`` inside the window of the tool settings."""
+    lower, upper = state.axis_minimum, state.axis_maximum
+    if lower is None and upper is None:
+        return data
+    what = f"Curve fit {model.label}"
+    if lower is not None and upper is not None and lower >= upper:
+        raise ValueError(
+            f"{what}: the sample window must start below its end; got "
+            f"{lower:g} to {upper:g} {model.axis_unit}."
+        )
+    coord = data.coords[model.dim]
+    if coord.dims != (model.dim,):
+        raise ValueError(
+            f"{what}: a sample window needs axis values that are the same in "
+            f"every voxel; {model.dim!r} has dims {coord.dims}. Clear the window."
+        )
+    values = np.asarray(coord.values, dtype=float)
+    keep = np.ones(values.shape, dtype=bool)
+    if lower is not None:
+        keep &= values >= lower
+    if upper is not None:
+        keep &= values <= upper
+    return data.isel({model.dim: np.flatnonzero(keep)})
+
+
+def _t1_grid_s(state: CurveFitState, model: CurveModel) -> tuple[float, ...] | None:
+    """Return the T1 search grid in s, or None for the default grid of the fit."""
+    grid = (state.minimum_t1_ms, state.maximum_t1_ms, state.t1_steps)
+    if grid == _DEFAULT_T1_GRID:
+        return None
+    if state.minimum_t1_ms >= state.maximum_t1_ms:
+        raise ValueError(
+            f"Curve fit {model.label}: min T1 ({state.minimum_t1_ms:g} ms) must "
+            f"lie below max T1 ({state.maximum_t1_ms:g} ms)."
+        )
+    grid_ms = np.linspace(state.minimum_t1_ms, state.maximum_t1_ms, state.t1_steps)
+    return tuple(float(value) for value in grid_ms / 1000.0)
 
 
 def run_curve_fit(
@@ -393,8 +663,9 @@ def run_curve_fit(
     model : CurveModel
         Model to fit.
     state : CurveFitState
-        Tool settings: ``fit_baseline`` for T1, ``maximum_t2_ms`` for T2.
-        Not modified.
+        Tool settings: the sample window and the threshold for every
+        model, the ranges of the model, ``fit_baseline`` and the search
+        grid for T1. Not modified.
     execution : ExecutionConfig or None, optional
         Parallel execution of the fit; None uses the default of the fit
         options (all CPU cores).
@@ -403,26 +674,68 @@ def run_curve_fit(
     -------
     xarray.Dataset
         The result of :func:`~hypermri.analysis.quantitative.fit_adc`,
+        :func:`~hypermri.analysis.quantitative.fit_adc_biexponential`,
         :func:`~hypermri.analysis.quantitative.fit_t2` or
-        :func:`~hypermri.analysis.quantitative.fit_t1`, with the voxel
-        dimensions of ``data``. Failed voxels are NaN. A T2 result records
-        its bound as ``attrs["maximum_t2_s"]``.
+        :func:`~hypermri.analysis.quantitative.fit_t1` on the samples inside
+        the window, with the voxel dimensions of ``data``. Failed voxels are
+        NaN. The bounds are recorded in the attributes (for T2
+        ``attrs["maximum_t2_s"]``, otherwise in
+        ``attrs["fit_prepared_options"]``).
 
     Raises
     ------
     ValueError
-        If the axis fails :func:`check_curve_axis` or the fit rejects the data.
+        If the axis fails :func:`check_curve_axis` before or after the
+        sample window, the window or T1 grid is empty or reversed, or the
+        fit rejects the data or a range.
     """
     check_curve_axis(data, model)
+    data = _sample_window(data, model, state)
+    check_curve_axis(data, model)
     if model.key == "adc":
-        return fit_adc(data, ADCFitOptions(execution=execution))
+        return fit_adc(
+            data,
+            ADCFitOptions(
+                signal_threshold=state.signal_threshold,
+                minimum_adc_mm2_per_s=state.minimum_adc_mm2_per_s,
+                maximum_adc_mm2_per_s=state.maximum_adc_mm2_per_s,
+                execution=execution,
+            ),
+        )
+    if model.key == "adc_biexp":
+        return fit_adc_biexponential(
+            data,
+            ADCBiexponentialFitOptions(
+                adc_slow_bounds_mm2_per_s=(
+                    state.minimum_adc_slow_mm2_per_s,
+                    state.maximum_adc_slow_mm2_per_s,
+                ),
+                adc_fast_bounds_mm2_per_s=(
+                    state.minimum_adc_fast_mm2_per_s,
+                    state.maximum_adc_fast_mm2_per_s,
+                ),
+                signal_threshold=state.signal_threshold,
+                execution=execution,
+            ),
+        )
     if model.key == "t2":
         return fit_t2(
             data,
-            T2FitOptions(maximum_t2_ms=state.maximum_t2_ms, execution=execution),
+            T2FitOptions(
+                signal_threshold=state.signal_threshold,
+                maximum_t2_ms=state.maximum_t2_ms,
+                minimum_t2_ms=state.minimum_t2_ms,
+                execution=execution,
+            ),
         )
     return fit_t1(
-        data, T1FitOptions(fit_baseline=state.fit_baseline, execution=execution)
+        data,
+        T1FitOptions(
+            t1_values_s=_t1_grid_s(state, model),
+            fit_baseline=state.fit_baseline,
+            signal_threshold=state.signal_threshold,
+            execution=execution,
+        ),
     )
 
 
@@ -482,8 +795,10 @@ def model_signal(
     model : CurveModel
         Fitted model.
     parameters : dict
-        Fit result of the voxel: ``s0`` and ``adc`` (mm²/s) for ADC, ``s0``
-        and ``t2`` (ms) for T2, ``A``, ``B`` and ``t1`` (ms) for T1.
+        Fit result of the voxel: ``s0`` and ``adc`` (mm²/s) for ADC, ``s0``,
+        ``adc_slow``, ``adc_fast`` (mm²/s) and ``f_fast`` for the
+        biexponential ADC, ``s0`` and ``t2`` (ms) for T2, ``A``, ``B`` and
+        ``t1`` (ms) for T1.
     x : numpy.ndarray
         One-dimensional axis values in ``model.axis_unit``.
 
@@ -497,6 +812,14 @@ def model_signal(
     if model.key == "adc":
         signal = monoexponential_adc_model(
             x, np.float64(parameters["s0"]), np.float64(parameters["adc"])
+        )
+    elif model.key == "adc_biexp":
+        signal = biexponential_adc_model(
+            x,
+            float(parameters["s0"]),
+            float(parameters["adc_slow"]),
+            float(parameters["adc_fast"]),
+            float(parameters["f_fast"]),
         )
     elif model.key == "t2":
         signal = monoexponential_t2_model(
@@ -612,8 +935,9 @@ def curve_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
     Returns
     -------
     str
-        Number of voxels with a finite result and the median result with
-        its unit.
+        Number of voxels with a finite result, the median result with its
+        unit (for the biexponential ADC also the fast ADC and its fraction)
+        and how many results lie at a bound of their range.
     """
     values = np.asarray(result[model.result_variable].values, dtype=float)
     finite = values[np.isfinite(values)]
@@ -621,13 +945,24 @@ def curve_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
         return f"{model.label}: no voxel could be fitted."
     summary = (
         f"{model.label}: {finite.size} of {values.size} voxels fitted, median "
-        f"{model.result_variable} {np.median(finite):.4g} {model.result_unit}."
+        f"{model.result_variable} {np.median(finite):.4g} {model.result_unit}"
     )
-    maximum_ms = _maximum_t2_ms(model, result)
-    if maximum_ms is not None:
-        at_bound = int(np.count_nonzero(_at_upper_bound(finite, maximum_ms)))
-        if at_bound:
-            summary += f" {at_bound} at the upper bound {maximum_ms:.4g} ms."
+    if model.key == "adc_biexp":
+        fast = np.asarray(result["adc_fast"].values, dtype=float)
+        fraction = np.asarray(result["f_fast"].values, dtype=float)
+        summary += (
+            f", adc_fast {np.nanmedian(fast):.4g} mm²/s, "
+            f"f_fast {np.nanmedian(fraction):.3g}"
+        )
+    summary += "."
+    bounds = _parameter_bounds(model, result).get(model.result_variable)
+    if bounds is not None:
+        for side, bound in zip(("lower", "upper"), bounds, strict=True):
+            count = int(np.count_nonzero(_at_bound(finite, bounds, side)))
+            if count:
+                summary += (
+                    f" {count} at the {side} bound {bound:.4g} {model.result_unit}."
+                )
     return summary
 
 
@@ -644,8 +979,8 @@ def curve_test_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
     Returns
     -------
     str
-        The fitted value with its unit and, for T2, whether it lies at the
-        upper bound, with a hint to raise the bound.
+        The fitted value with its unit and whether it lies at a bound of its
+        range, with a hint to widen the range.
     """
     value = float(np.asarray(result[model.result_variable].values).ravel()[0])
     if not np.isfinite(value):
@@ -654,9 +989,19 @@ def curve_test_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
         f"Test fit {model.label}: {model.result_variable} = {value:.4g} "
         f"{model.result_unit} in the selected voxel."
     )
-    maximum_ms = _maximum_t2_ms(model, result)
-    if maximum_ms is not None and _at_upper_bound(np.array(value), maximum_ms):
-        note += f" It lies at the upper bound {maximum_ms:.4g} ms; raise max T2."
+    bounds = _parameter_bounds(model, result).get(model.result_variable)
+    if bounds is not None:
+        for side, bound in zip(("lower", "upper"), bounds, strict=True):
+            if _at_bound(np.array(value), bounds, side):
+                hint = (
+                    "raise max T2"
+                    if (model.key, side) == ("t2", "upper")
+                    else "widen the range"
+                )
+                note += (
+                    f" It lies at the {side} bound {bound:.4g} "
+                    f"{model.result_unit}; {hint}."
+                )
     return note
 
 
@@ -692,14 +1037,15 @@ def curve_fit_table(
         ``{"name", "label"}`` of each fit parameter (for example ``t2`` with
         label ``"T2 ms"``); ``row`` holds ``label`` (``"test fit"`` or
         ``"map"``), ``values`` (one float or None per column, None for a
-        failed fit) and ``status`` (one per column). A status is
-        ``"at_upper_bound"`` for a T2 at ``attrs["maximum_t2_s"]``,
-        ``"estimated"`` for the other T2 values, ``"at_lower_bound"`` for
-        S0 = 0 of a T2 fit and ``""`` where the model reports no bound. The
-        result can be sent as JSON.
+        failed fit) and ``status`` (one per column). A parameter with a
+        range in the fit (T2 between its bounds and S0 not below 0 for T2,
+        the bounded ADC, both ADCs, ``f_fast`` and S0 of the biexponential
+        ADC, T1 on its search grid) has status ``"at_lower_bound"``,
+        ``"at_upper_bound"`` or ``"estimated"``; others and failed fits have
+        ``""``. The result can be sent as JSON.
     """
     parameters = voxel_parameters(result, indices)
-    maximum_ms = _maximum_t2_ms(model, result)
+    bounds = _parameter_bounds(model, result)
     columns, values, status = [], [], []
     for name, label in _TABLE_COLUMNS[model.key]:
         if name not in parameters:
@@ -708,15 +1054,14 @@ def curve_fit_table(
         finite = np.isfinite(value)
         columns.append({"name": name, "label": label})
         values.append(value if finite else None)
-        if maximum_ms is None or not finite:
+        if name not in bounds or not finite:
             status.append("")
-        elif name == "t2":
-            at_bound = bool(_at_upper_bound(np.array(value), maximum_ms))
-            status.append("at_upper_bound" if at_bound else "estimated")
-        elif name == "s0":
-            status.append("at_lower_bound" if value <= 0 else "estimated")
+        elif _at_bound(np.array(value), bounds[name], "lower"):
+            status.append("at_lower_bound")
+        elif _at_bound(np.array(value), bounds[name], "upper"):
+            status.append("at_upper_bound")
         else:
-            status.append("")
+            status.append("estimated")
     return {
         "columns": columns,
         "row": {
@@ -727,16 +1072,51 @@ def curve_fit_table(
     }
 
 
-def _maximum_t2_ms(model: CurveModel, result: xr.Dataset) -> float | None:
-    """Return the upper T2 bound of a T2 result in ms, or None."""
-    if model.key != "t2" or "maximum_t2_s" not in result.attrs:
-        return None
-    return float(result.attrs["maximum_t2_s"]) * 1000.0
+def _parameter_bounds(
+    model: CurveModel, result: xr.Dataset
+) -> dict[str, tuple[float, float]]:
+    """Return the range of every bounded fit parameter, in the table units.
+
+    The ranges come from the attributes the fit records, so a result keeps
+    the ranges it was fitted with. Parameters without a range are missing.
+    """
+    options = result.attrs.get("fit_prepared_options", {})
+    if model.key == "t2" and "maximum_t2_s" in result.attrs:
+        lower_ms = float(result.attrs.get("minimum_t2_s", 0.0)) * 1000.0
+        upper_ms = float(result.attrs["maximum_t2_s"]) * 1000.0
+        return {"t2": (lower_ms, upper_ms), "s0": (0.0, np.inf)}
+    if model.key == "adc" and "maximum_adc_mm2_per_s" in options:
+        return {
+            "adc": (
+                float(options["minimum_adc_mm2_per_s"]),
+                float(options["maximum_adc_mm2_per_s"]),
+            )
+        }
+    if model.key == "adc_biexp" and "adc_slow_bounds_mm2_per_s" in options:
+        return {
+            "adc_slow": tuple(map(float, options["adc_slow_bounds_mm2_per_s"])),
+            "adc_fast": tuple(map(float, options["adc_fast_bounds_mm2_per_s"])),
+            "f_fast": (0.0, 1.0),
+            "s0": (0.0, np.inf),
+        }
+    if model.key == "t1" and "t1_values_ms" in options:
+        grid = np.asarray(options["t1_values_ms"], dtype=float)
+        return {"t1": (float(grid.min()), float(grid.max()))}
+    return {}
 
 
-def _at_upper_bound(t2_ms: np.ndarray, maximum_ms: float) -> np.ndarray:
-    """Return where a T2 in ms lies at the upper bound."""
-    return np.asarray(t2_ms) >= maximum_ms * (1.0 - _BOUND_TOLERANCE)
+def _at_bound(values: np.ndarray, bounds: tuple[float, float], side: str) -> np.ndarray:
+    """Return where values lie at the lower or upper bound of a range."""
+    lower, upper = bounds
+    values = np.asarray(values, dtype=float)
+    if np.isfinite(upper):
+        scale = upper - lower
+    else:
+        scale = np.maximum(abs(lower), np.abs(values))
+    margin = _BOUND_TOLERANCE * scale
+    if side == "lower":
+        return values <= lower + margin
+    return np.isfinite(upper) & (values >= upper - margin)
 
 
 def curve_fit_settings(
@@ -755,7 +1135,8 @@ def curve_fit_settings(
     -------
     dict
         The settings of :class:`CurveFitState` and ``offered``, ``model``
-        (key), ``label``, ``axis_unit`` and ``result_unit`` of the model.
+        (key), ``label``, ``axis_unit``, ``result_unit``, ``formula`` and
+        ``method`` of the model.
     """
     settings = asdict(state)
     settings["offered"] = model is not None
@@ -765,6 +1146,8 @@ def curve_fit_settings(
             label=model.label,
             axis_unit=model.axis_unit,
             result_unit=model.result_unit,
+            formula=model.formula,
+            method=model.method,
         )
     return settings
 

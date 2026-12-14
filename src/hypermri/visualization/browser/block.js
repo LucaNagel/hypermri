@@ -33,6 +33,7 @@ function readBlock(v) {
   v.maskPlanes = model.get("_mask_planes") || [];
   v.roiMean = model.get("_roi_mean") || {};
   v.fitCurves = model.get("_fit_curves") || {};
+  v.referenceCurves = model.get("_reference_curves") || {};
   v.otherMetabolite = model.get("_other_metabolite") || {};
   v.fitTimeCourse = model.get("_fit_time_course") || {};
   v.selection = { ...model.get("selection") };

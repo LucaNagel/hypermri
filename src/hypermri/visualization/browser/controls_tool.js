@@ -11,7 +11,7 @@
 // without a model (b-values, echoes, inversion times), IDEAL unless the
 // curve axis is the echoes (multi-echo data shown as spectrum list both;
 // choosing one shows the echoes as curve again), the kinetics unless the spectral fit tool fitted pyruvate
-// and lactate over the repetitions, and the signal decay outside plot_signal_decay.
+// and lactate over the repetitions, and the signal decay without CSI raw data.
 function availableTools(v) {
   const offered = {
     masks: !v.view.single_voxel && v.model.get("_mask_tool_shown"),

@@ -98,15 +98,26 @@ Use the scientific function directly when the acquisition model is known::
     result = fit_t1(inversion_data, T1FitOptions(t1_values_s=(0.5, 0.7, 0.9)))
 
 The inversion-time coordinate is in milliseconds; the trial T1 grid is seconds
-and the fitted T1 map is milliseconds. ``fit_adc`` uses magnitude log-linear
+and the fitted T1 map is milliseconds. With ``signal_threshold`` set, ``fit_t1``
+leaves out samples whose magnitude is at or below it; by default every sample
+is fitted. ``fit_adc`` uses magnitude log-linear
 regression with b-value coordinates in s/mm² and reports ADC in mm²/s.
+With ``minimum_adc_mm2_per_s`` or ``maximum_adc_mm2_per_s`` set, the same
+log-linear regression is solved with the ADC bounded (a missing minimum is 0);
+without them the result is unchanged. ``fit_adc_biexponential`` fits
+S(b) = S0 · [f_fast · exp(−b · ADC_fast) + (1 − f_fast) · exp(−b · ADC_slow)]
+by bounded nonlinear least squares from a grid start. It needs at least four
+distinct b-values and reports ``adc_slow`` and ``adc_fast`` in mm²/s, ``f_fast``
+between 0 and 1, ``s0`` and ``rss_adc_biexp``. The two ADC ranges must not
+overlap; defaults are 0 to 0.003 and 0.003 to 0.2 mm²/s.
 ``fit_t2`` fits magnitude echo decays with unweighted nonlinear least squares
 in signal space, without an offset, using echo coordinates explicitly in seconds.
 It reports ``t2`` in ms, ``s0`` in signal units, ``rss_t2`` in squared signal
 units and ``echo_times_s`` for reconstruction. At least three finite magnitudes
 strictly above threshold (default 1e-5) and two distinct echo times are required
 per voxel. Bounds are S0 >= 0 and 0 < T2 <= ``maximum_t2_ms`` (default
-5000 ms); S0 has no finite upper bound. The numerical optimizer enforces the T2
+5000 ms), or ``minimum_t2_ms`` <= T2 when that option is set (recorded as
+``minimum_t2_s``); S0 has no finite upper bound. The numerical optimizer enforces the T2
 bound, recorded in seconds as ``maximum_t2_s``. A voxel fitted at the bound
 gives only a lower limit of its T2; raise ``maximum_t2_ms`` or exclude it. All echoes
 are considered; no uncertainty or physiological quality estimate is calculated.
@@ -214,10 +225,11 @@ copy of the prepared settings. These attributes describe newly fitted results;
 loading an older result does not add them retroactively.
 
 .. automodule:: hypermri.analysis.quantitative.fitting
-   :members: fit_t1, fit_adc, fit_b1, fit_ideal, fit_t2
+   :members: fit_t1, fit_adc, fit_adc_biexponential, fit_b1, fit_ideal, fit_t2
 
 .. automodule:: hypermri.analysis.quantitative.options
-   :members: T1FitOptions, ADCFitOptions, B1FitOptions, IDEALFitOptions, T2FitOptions
+   :members: T1FitOptions, ADCFitOptions, ADCBiexponentialFitOptions, B1FitOptions,
+      IDEALFitOptions, T2FitOptions
 
 .. autofunction:: hypermri.analysis.fitting.models.quantitative.t2.get_t2_params_info
 

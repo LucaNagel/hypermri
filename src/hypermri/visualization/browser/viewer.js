@@ -472,6 +472,8 @@ function render({ model, el }) {
     maskMessage: "",
     fitAdvanced: false,
     fitShowResults: true,
+    fitShowPeaks: false,
+    fitStartInputs: [],
     showTutorial: false,
     maskShowStatistics: true,
   };
@@ -504,7 +506,9 @@ function render({ model, el }) {
     "change:selection": onSelection,
     "change:_roi_mean": onRoiMean,
     "change:_fit_curves": onFitCurves,
+    "change:_reference_curves": onReferenceCurves,
     "change:_fit_table": onFitTable,
+    "change:_fit_starts": onFitStarts,
     "change:_curve_fit_table": onCurveFitTable,
     "change:_kinetics_table": onKineticsTable,
     "change:_mask_statistics": onMaskStatistics,

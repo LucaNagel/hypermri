@@ -13,7 +13,10 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from hypermri.analysis.spectroscopy.signal_decay import signal_decay_curves
+from hypermri.analysis.spectroscopy.signal_decay import (
+    signal_decay_curves,
+    signal_decay_residual_distributions,
+)
 from hypermri.reconstruction.csi_acquisition import CSIAcquisition
 from hypermri.sequences.base_spectroscopy import BaseSpectroscopy
 from hypermri.visualization.scan_view import ScanView
@@ -24,6 +27,8 @@ from hypermri.visualization.signal_decay_tool import (
     new_signal_decay_state,
     set_signal_decay_option,
     signal_decay_filter_params,
+    signal_decay_reference_curves,
+    signal_decay_reference_name,
     signal_decay_settings,
 )
 
@@ -243,7 +248,7 @@ def test_option_messages_refilter_and_confirm(view):
     assert view._signal_decay_tool["filter_type"] == "Hann"
 
     sequence.filter_signal.reset_mock()
-    _message(view, action="option", name="show_filtered", value=False)
+    _message(view, action="option", name="shown_data", value="original")
     _message(view, action="option", name="curve", value="cumulative")
     sequence.filter_signal.assert_not_called()
 
@@ -265,3 +270,201 @@ def test_filter_failure_disables_confirm(view):
     _message(view, action="confirm")
     assert not hasattr(sequence, "filter_params")
     assert "cannot be confirmed" in view._signal_decay_tool["message"]
+
+
+def test_shown_data_and_reference_options_are_checked():
+    state = SignalDecayState(n_points=8)
+    assert state.shown_data == "filtered"
+    assert not state.show_reference and not state.show_residual
+    set_signal_decay_option(state, "shown_data", "difference")
+    set_signal_decay_option(state, "show_residual", 1)
+    assert state.shown_data == "difference" and state.show_residual is True
+    with pytest.raises(ValueError, match="shown_data"):
+        set_signal_decay_option(state, "shown_data", "ratio")
+    assert state.shown_data == "difference"
+
+
+@pytest.mark.parametrize(
+    ("shown", "reference", "residual", "expected"),
+    [
+        ("filtered", False, False, None),
+        ("filtered", True, False, "original"),
+        ("original", False, True, "filtered"),
+        ("difference", True, True, None),
+    ],
+)
+def test_reference_name_follows_the_shown_data(shown, reference, residual, expected):
+    state = SignalDecayState(
+        n_points=8,
+        shown_data=shown,
+        show_reference=reference,
+        show_residual=residual,
+    )
+    assert signal_decay_reference_name(state) == expected
+
+
+def test_reference_curves_draw_reference_and_shifted_residual():
+    # Invented curves on a three-point axis; the residual is exact in float64.
+    state = SignalDecayState(n_points=8, show_reference=True, show_residual=True)
+    x = np.array([0.0, 1.0, 2.0])
+    shown = np.array([4.0, 2.0, 1.0])
+    reference = np.array([5.0, 2.0, 0.5])
+    curves = signal_decay_reference_curves(state, x, shown, reference)
+    names = [curve["name"] for curve in curves]
+    assert names[0] == "Original"
+    assert names[1].startswith("Residual (Filtered − Original), shifted by ")
+    assert names[2] == "Residual zero"
+    np.testing.assert_allclose(curves[0]["y"], reference, rtol=0, atol=1e-12)
+    offset = curves[2]["y"][0]
+    np.testing.assert_allclose(
+        np.array(curves[1]["y"]) - offset, shown - reference, rtol=0, atol=1e-12
+    )
+    # Shift as the fit residual: maximum 5 % of the span below both curves.
+    assert np.isclose(max(curves[1]["y"]), 0.5 - 0.05 * 4.5, rtol=0, atol=1e-12)
+    assert curves[2]["x"] == [0.0, 2.0] and curves[2]["dash"] == "dash"
+
+    state.show_reference = False
+    assert [
+        c["name"] for c in signal_decay_reference_curves(state, x, shown, reference)
+    ][0].startswith("Residual")
+    state.shown_data = "difference"
+    assert signal_decay_reference_curves(state, x, shown, reference) == []
+    with pytest.raises(ValueError, match="curve axis has 3 points"):
+        signal_decay_reference_curves(state, x, shown[:2], reference)
+
+
+def test_difference_is_filtered_minus_original(prepared):
+    prepared.update(
+        signal_decay_filter_params(
+            SignalDecayState(n_points=prepared.n_points, signal_end=2)
+        )
+    )
+    difference = prepared.shown("difference")
+    assert difference.dims == prepared.filtered.dims
+    expected = np.asarray(prepared.filtered.data) - np.asarray(
+        prepared.original.transpose(*prepared.filtered.dims).data
+    )
+    np.testing.assert_allclose(difference.data, expected, rtol=0, atol=1e-12)
+    assert np.any(np.abs(expected) > 1e-6)
+    assert prepared.shown("difference") is difference
+    with pytest.raises(ValueError, match="unknown shown data"):
+        prepared.shown("ratio")
+
+
+@pytest.mark.parametrize("kspace", [False, True])
+def test_view_sends_reference_and_residual_of_the_selected_voxel(view, kspace):
+    view, _ = view
+    _message(view, action="option", name="signal_end", value=2)
+    assert view._reference_curves == {}
+    if kspace:
+        view._handle_custom_message(view, {"type": "kspace", "shown": True}, [])
+        assert view._kspace_shown()
+    _message(view, action="option", name="show_reference", value=True)
+    _message(view, action="option", name="show_residual", value=True)
+    sent = view._reference_curves
+    assert [curve["name"] for curve in sent["curves"]][0] == "Original"
+    row, column = sent["row"], sent["column"]
+    prepared = view._signal_decay[0]
+    reference = view._shown_data(data=prepared.original)
+    payload = view._model.get_render_payload(
+        reference, view.state, include_curve_block=True
+    )
+    np.testing.assert_allclose(
+        np.array(sent["curves"][0]["y"], dtype=float),
+        payload.curve_block[row, column],
+        rtol=1e-6,
+        atol=1e-9,
+    )
+    offset = sent["curves"][2]["y"][0]
+    np.testing.assert_allclose(
+        np.array(sent["curves"][1]["y"], dtype=float) - offset,
+        view._plane_curves[row, column] - payload.curve_block[row, column],
+        rtol=1e-5,
+        atol=1e-5,
+    )
+
+    # A new voxel takes its curve from the kept reference block.
+    other = {**view.selection, "row": (row + 1) % view._plane_curves.shape[0]}
+    view.selection = other
+    assert view._reference_curves["row"] == other["row"]
+
+    _message(view, action="option", name="shown_data", value="difference")
+    assert view._reference_curves == {}
+    np.testing.assert_allclose(
+        np.asarray(view._data.data), np.asarray(prepared.shown("difference").data)
+    )
+
+
+def test_settings_send_the_residual_histograms_of_the_filter(prepared):
+    state = new_signal_decay_state(prepared)
+    assert (
+        "changed no sample"
+        in signal_decay_settings(state, prepared, 0)["residual"]["error"]
+    )
+    state.filter_type = "Hann"
+    prepared.update(signal_decay_filter_params(state))
+    residual = signal_decay_settings(state, prepared, 1)["residual"]
+    expected = signal_decay_residual_distributions(
+        prepared.original_matrix,
+        prepared.filtered_matrix,
+        n_repetitions=prepared.n_repetitions,
+        repetition_index=1,
+    )
+    assert residual["rayleigh_sigma"] == pytest.approx(expected["rayleigh_sigma"])
+    np.testing.assert_allclose(
+        residual["magnitude_density"], expected["magnitude_density"], rtol=1e-12
+    )
+    failed = signal_decay_settings(state, prepared, 0, filter_error="broken")
+    assert "error" in failed["residual"]
+
+
+def test_scan_view_of_a_csi_scan_offers_the_tool_and_restores_its_data(monkeypatch):
+    import hypermri.visualization.signal_decay as signal_decay
+    from hypermri.visualization.scan_view import plot_scan
+
+    sequence = _sequence()
+    data = _csi_data()
+    shown = _SignalDecayData(sequence, data).original.copy(deep=True)
+    shown.attrs["shown_by_plot_scan"] = True
+    sequence.plot_signal_decay = Mock()
+    sequence.handler.rawdatajob0 = np.zeros(1)
+    prepared_with = []
+
+    def prepare(scan, raw, spacing=None):
+        prepared_with.append(raw)
+        return _SignalDecayData(scan, data, spacing)
+
+    monkeypatch.setattr(signal_decay, "_SignalDecayData", prepare)
+    view = plot_scan(shown, scan=sequence)
+    assert view._signal_decay_tool == {
+        "offered": True,
+        "pending": True,
+        "message": "Preparing the raw data of the scan …",
+    }
+    assert view._signal_decay is None
+
+    view.tool = "signal_decay"
+    assert prepared_with == [None]
+    assert view._signal_decay_tool["offered"]
+    assert "pending" not in view._signal_decay_tool
+    assert view._data is not shown
+    _message(view, action="option", name="filter_type", value="Hann")
+    filtered = view._data
+    assert filtered is view._signal_decay[0].filtered
+
+    view.tool = ""
+    assert view._data is shown
+    _message(view, action="option", name="show_reference", value=True)
+    assert view._reference_curves == {}
+
+    view.tool = "signal_decay"
+    assert prepared_with == [None]
+    assert view._data is filtered
+    assert view._signal_decay[1].filter_type == "Hann"
+
+
+def test_scan_view_without_csi_raw_data_does_not_offer_the_tool(prepared):
+    from hypermri.visualization.scan_view import plot_scan
+
+    view = plot_scan(prepared.original, scan=prepared.sequence)
+    assert view._signal_decay_tool == {}

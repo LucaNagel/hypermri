@@ -318,6 +318,62 @@ class _SignalDecayData:
         self.filtered, self.filtered_matrix = spatial, matrix
         self.filtered_input = filtered
 
+    def shown(self, name):
+        """Return the reconstruction the view shows for a shown-data choice.
+
+        Parameters
+        ----------
+        name : {"filtered", "original", "difference"}
+            Reconstruction with the last filter, without filter, or the
+            complex difference filtered minus original.
+
+        Returns
+        -------
+        xarray.DataArray
+            Spatial CSI data with the dimensions, coordinates and attributes
+            of the filtered reconstruction for ``"difference"``. The
+            difference is linear, so its k-space, FID and spectrum are the
+            differences of those of both reconstructions. It is computed
+            once per filter.
+
+        Raises
+        ------
+        ValueError
+            If the name is unknown, or the two reconstructions do not have
+            the same dimensions and sizes.
+        """
+        if name == "filtered":
+            return self.filtered
+        if name == "original":
+            return self.original
+        if name != "difference":
+            raise ValueError(
+                f"CSI.plot_signal_decay: unknown shown data {name!r}; choose "
+                "'filtered', 'original' or 'difference'."
+            )
+        cached = getattr(self, "_difference", None)
+        if cached is not None and cached[0] is self.filtered:
+            return cached[1]
+        filtered = self.filtered
+        if set(filtered.dims) != set(self.original.dims):
+            raise ValueError(
+                "CSI.plot_signal_decay: the filtered reconstruction has the "
+                f"dimensions {filtered.dims}, the original {self.original.dims}; "
+                "their difference cannot be shown."
+            )
+        original = self.original.transpose(*filtered.dims)
+        if original.shape != filtered.shape:
+            raise ValueError(
+                "CSI.plot_signal_decay: the filtered reconstruction has the "
+                f"sizes {dict(filtered.sizes)}, the original "
+                f"{dict(original.sizes)}; their difference cannot be shown."
+            )
+        difference = filtered.copy(
+            data=np.asarray(filtered.data) - np.asarray(original.data)
+        )
+        self._difference = (filtered, difference)
+        return difference
+
 
 def _mean_preview(
     data, *, image_space=True, spectral_mode="mean", state=None, scan=None
