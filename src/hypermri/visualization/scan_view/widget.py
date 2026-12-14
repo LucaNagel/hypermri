@@ -456,6 +456,13 @@ class ScanView(
         self._cmaps: list[tuple[str, str]] | None = None
         self._plane_range = (0.0, 1.0)
         self._overlay_cache: tuple[tuple[Any, ...], SpatialOverlayLayer] | None = None
+        # Overlay layers shown so far, with the colour limits (in percent of
+        # the value range) kept when another layer was chosen, or None while
+        # the limits are only in state.overlay. Other layers start at their
+        # default range.
+        self._overlay_ranges: dict[str, tuple[float, float] | None] = {}
+        if state.overlay.active_variable and state.overlay.visible:
+            self._overlay_ranges[state.overlay.active_variable] = None
         self._block_indices: dict[str, np.ndarray] = {}
         self._plane_curves = np.zeros((0, 0, 0), dtype=np.float32)
         self._spatial_dims: list[str] = []

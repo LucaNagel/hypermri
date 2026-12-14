@@ -10,8 +10,8 @@ function overlayControls(v) {
   const options = v.view.overlay_options;
   const send = (update) =>
     sendControls(v, { overlay: { ...v.model.get("_controls").overlay, ...update } });
-  // A new layer, metabolite or range mode starts from its full colour
-  // range, which Python sets when no limits are sent.
+  // For another layer, metabolite or range mode no limits are sent: Python
+  // keeps or converts them, or sets the default of a layer not shown before.
   const sendSelection = (update) => send({ ...update, vmin: null, vmax: null });
   const visible = element("input");
   visible.type = "checkbox";
