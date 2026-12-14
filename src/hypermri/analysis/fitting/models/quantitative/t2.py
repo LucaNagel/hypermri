@@ -26,7 +26,8 @@ RESULT_MODEL_NAME = "monoexponential_t2"
 MODEL_EQUATION = "s0 * exp(-echo_time_s / (t2 / 1000))"
 OUTPUT_PARAM_NAMES = ["t2", "s0", "rss_t2"]
 _MILLISECONDS_PER_SECOND = 1000.0
-_DEFAULT_SIGNAL_THRESHOLD = 1e-5
+# Echoes are kept strictly above it, so 0 leaves out only exact zeros.
+_DEFAULT_SIGNAL_THRESHOLD = 0.0
 _MINIMUM_VALID_ECHOES = 3
 _MAXIMUM_T2_S = 5.0
 _SOLVERS = ("least_squares", "golden_section")
@@ -147,7 +148,7 @@ def prepare_t2_fit_params_dataset(
         Signal threshold, upper T2 bound ``maximum_t2_ms`` (ms), optional
         lower T2 bound ``minimum_t2_ms`` (ms), ``solver``
         (``"least_squares"`` or ``"golden_section"``), dynamic_dim and shared
-        worker settings. None retains model defaults (threshold 1e-5, maximum
+        worker settings. None retains model defaults (threshold 0, maximum
         5000 ms, no lower bound, least_squares, echo_idx). The golden-section
         search needs a lower bound; without a positive ``minimum_t2_ms`` it is
         the first positive echo time. Prepared attributes are copied. Unknown
@@ -460,7 +461,7 @@ def get_t2_params_info() -> dict[str, object]:
     return {
         "required_fit_params": {},
         "optional_fit_params": {
-            "signal_threshold": "Minimum included magnitude in signal units (default 1e-5).",
+            "signal_threshold": "Include magnitudes strictly above this value in signal units (default 0: only zeros are left out).",
             "maximum_t2_ms": "Upper T2 bound in ms (default 5000 ms).",
             "minimum_t2_ms": (
                 "Lower T2 bound in ms (default none: T2 > 0; golden_section: "

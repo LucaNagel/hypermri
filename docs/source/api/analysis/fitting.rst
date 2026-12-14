@@ -114,7 +114,7 @@ overlap; defaults are 0 to 0.003 and 0.003 to 0.2 mm²/s.
 in signal space, without an offset, using echo coordinates explicitly in seconds.
 It reports ``t2`` in ms, ``s0`` in signal units, ``rss_t2`` in squared signal
 units and ``echo_times_s`` for reconstruction. At least three finite magnitudes
-strictly above threshold (default 1e-5) and two distinct echo times are required
+strictly above threshold (default 0) and two distinct echo times are required
 per voxel. Bounds are S0 >= 0 and 0 < T2 <= ``maximum_t2_ms`` (default
 5000 ms), or ``minimum_t2_ms`` <= T2 when that option is set (recorded as
 ``minimum_t2_s``); S0 has no finite upper bound. With

@@ -22,6 +22,7 @@ from hypermri.visualization.colormap_policy import (
 from hypermri.visualization.data_sources import DataSourceCatalog
 from hypermri.visualization.spatial_overlay import (
     SpatialOverlayLayer,
+    _increasing_limits,
     active_overlay_source_catalog,
     load_overlay_source,
     overlay_default_range,
@@ -70,11 +71,14 @@ class _Overlay:
         """Change the shown overlay layer, its colours or colour range and redraw.
 
         Arguments left at None keep their current value in ``state.overlay``.
-        Choosing another layer or metabolite, or another range mode, resets
-        the colour range to the layer's default (its median plus and minus
-        twice the median, clamped to its minimum and maximum; see
+        A layer shown for the first time starts at its default colour range
+        (its median plus and minus twice the median, clamped to its minimum
+        and maximum; see
         :func:`~hypermri.visualization.spatial_overlay.overlay_default_range`).
-        The map is recomputed once.
+        After that its range stays: another range mode converts the limits,
+        so the colours stay the same as far as percentages within 0-100
+        allow, another metabolite keeps them, and a layer chosen again gets
+        its last range back. The map is recomputed once.
 
         Parameters
         ----------
@@ -92,7 +96,8 @@ class _Overlay:
             layer's finite value range. ``"Values"``: vmin and vmax are
             colour limits in overlay units.
         vmin, vmax : float or None, optional
-            Lower and upper colour limit in the unit of ``range_mode``.
+            Lower and upper colour limit in the unit of ``range_mode``. None
+            keeps the current limit, converted after a mode change.
         cmap : str or None, optional
             Colormap name, for example ``"viridis"`` or ``"lipari"``; the
             browser offers the colormaps of ``plot``.
@@ -195,7 +200,8 @@ class _Overlay:
         DICOM series, read on first use). The key is stored in
         ``state.overlay.data_source``. If the shown layer does not exist in
         the new source, its first drawable layer is shown. The colour range
-        is reset to the layer's default (see :meth:`set_overlay`) and the
+        keeps its percentages of the layer's value range, since the sources
+        can differ in scale; limits in overlay units are converted. The
         overlay slice follows the map again. The plane is recomputed once.
 
         Parameters
@@ -285,6 +291,7 @@ class _Overlay:
         except ValueError:
             catalog.current_key = previous_key
             raise
+        self._remember_overlay_range()
         self._overlays = overlays
         self._overlay_cache = None
         overlay = self.state.overlay
@@ -292,7 +299,7 @@ class _Overlay:
         if overlay.active_variable not in drawable:
             overlay.active_variable = own_layers[0]
         _follow_map(self.state.overlay)
-        overlay.vmin, overlay.vmax = self._default_overlay_range()
+        self._restore_overlay_range()
 
     def _overlay_names(self) -> list[str]:
         """Return the layers this view can draw."""
@@ -454,15 +461,16 @@ class _Overlay:
     ) -> None:
         """Store overlay settings in ``state.overlay``, failing on invalid ones."""
         overlay = self.state.overlay
-        layer_changed = False
+        range_changed = False
         if variable is not None and variable != overlay.active_variable:
             if variable not in self._overlay_names():
                 raise ValueError(
                     f"ScanView overlay: cannot draw layer {variable!r}; choose one "
                     f"of {self._overlay_names()}."
                 )
+            self._remember_overlay_range()
             overlay.active_variable = variable
-            layer_changed = True
+            range_changed = True
         if metabolite is not None and metabolite != self._shown_metabolite():
             metabolites = self._overlay_metabolites(overlay.active_variable)
             if metabolite not in metabolites:
@@ -471,7 +479,6 @@ class _Overlay:
                     f"metabolite {metabolite!r}; choose one of {metabolites}."
                 )
             overlay.active_metabolite = metabolite
-            layer_changed = True
         if visible is not None:
             overlay.visible = bool(visible)
         if cmap is not None and cmap != overlay.cmap:
@@ -488,15 +495,61 @@ class _Overlay:
                     f"ScanView overlay range_mode must be one of "
                     f"{RANGE_MODES}; got {range_mode!r}."
                 )
+            if not range_changed:
+                self._remember_overlay_range()
             overlay.range_mode = range_mode
-            layer_changed = True
-        if layer_changed:
-            overlay.vmin, overlay.vmax = self._default_overlay_range()
+            range_changed = True
+        if range_changed:
+            self._restore_overlay_range()
         if vmin is not None or vmax is not None:
             low = overlay.vmin if vmin is None else vmin
             high = overlay.vmax if vmax is None else vmax
             _check_limits("ScanView overlay", low, high)
             overlay.vmin, overlay.vmax = float(low), float(high)
+        if overlay.visible:
+            self._overlay_ranges.setdefault(overlay.active_variable, None)
+
+    def _remember_overlay_range(self) -> None:
+        """Keep the colour range of the shown layer before it changes.
+
+        The limits are kept in percent of the layer's value range, which
+        does not depend on the range mode or the scale of the data. Limits
+        outside the value range give percentages outside 0-100.
+        """
+        overlay = self.state.overlay
+        layer = self._overlay_layer(require_visible=False)
+        if layer is None:
+            return
+        limits = (float(overlay.vmin), float(overlay.vmax))
+        if overlay.range_mode != "Percentage":
+            low, high = layer.value_range or (0.0, 0.0)
+            if not low < high:
+                limits = (0.0, 100.0)
+            else:
+                limits = tuple((limit - low) / (high - low) * 100.0 for limit in limits)
+        self._overlay_ranges[layer.name] = limits
+
+    def _restore_overlay_range(self) -> None:
+        """Set the colour limits of the shown layer in the current range mode.
+
+        A layer shown before gets the range kept by
+        :meth:`_remember_overlay_range`, any other layer its default range.
+        """
+        overlay = self.state.overlay
+        layer = self._overlay_layer(require_visible=False)
+        kept = self._overlay_ranges.get(overlay.active_variable)
+        if kept is None or layer is None or layer.value_range is None:
+            limits = self._default_overlay_range()
+        elif overlay.range_mode == "Percentage":
+            limits = tuple(min(100.0, max(0.0, limit)) for limit in kept)
+            if not limits[0] < limits[1]:
+                limits = (0.0, 100.0)
+        else:
+            low, high = layer.value_range
+            limits = _increasing_limits(
+                *(low + limit / 100.0 * (high - low) for limit in kept)
+            )
+        overlay.vmin, overlay.vmax = limits
 
     def _full_overlay_range(self) -> tuple[float, float]:
         """Return colour limits covering the whole layer in the current range mode."""
@@ -505,7 +558,7 @@ class _Overlay:
         layer = self._overlay_layer(require_visible=False)
         if layer is None or layer.value_range is None:
             return 0.0, 1.0
-        return layer.value_range
+        return _increasing_limits(*layer.value_range)
 
     def _default_overlay_range(self) -> tuple[float, float]:
         """Return the default colour limits of the layer in the current range mode.

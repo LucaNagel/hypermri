@@ -114,7 +114,7 @@ class BaseAnatomy(BaseSequence):
             magnitude echo decays.
             Echo coordinates must match actual scanner/acquisition times in
             seconds; dynamic_dim must be unset or echo_idx. Output T2 is ms.
-            None uses the approved model's defaults, including threshold 1e-5.
+            None uses the approved model's defaults, including threshold 0.
             New T2 fits have a fixed upper bound of 5 s (5000 ms).
 
         Returns

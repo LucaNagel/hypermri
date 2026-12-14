@@ -160,7 +160,7 @@ function curveFitRangeItems(v, settings) {
 }
 
 // Which samples the fit uses: a window along the curve axis and the signal
-// threshold (default 1e-5 for ADC and T2, every sample for T1).
+// threshold (default 0 for ADC and T2, every sample for T1).
 function curveFitSampleItems(v, settings) {
   const unit = settings.axis_unit;
   const end = (name, label, title) =>
@@ -176,7 +176,7 @@ function curveFitSampleItems(v, settings) {
     labelled(
       "threshold",
       curveFitOptionalNumber(settings.signal_threshold, 5,
-        settings.model === "t1" ? "none" : "1e-5",
+        settings.model === "t1" ? "none" : "0",
         "Leave out samples whose magnitude is at or below this value (signal units)",
         (value) => sendCurveFit(v, "option", { name: "signal_threshold", value })),
     ),

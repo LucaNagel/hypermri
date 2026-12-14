@@ -322,8 +322,11 @@ example ``fit_amps``), the metabolite, the colormap and the colour limits, on
 one slider with two handles, either in percent ("%") of the layer's finite
 value range or as absolute values ("values") in the layer's unit; the
 "overlay opacity" slider stands above the plots; a minimum that is not below the maximum is
-rejected and leaves the settings unchanged. A new layer, metabolite or range
-mode starts from the full range. "smoothing" smooths the drawn overlay
+rejected and leaves the settings unchanged. A layer shown for the first time,
+for example after the first fit, starts at its median plus and minus twice the
+median, within its value range. After that the range stays: switching between
+"%" and "values" converts the limits, another metabolite or a new fit keeps
+them, and a layer chosen again gets its last range back. "smoothing" smooths the drawn overlay
 between its voxel centres, as the smoothing of the map, and "tooltips" adds
 the overlay value (of the overlay voxel nearest to the centre of the map voxel
 under the mouse) to the label of the map; both only redraw and are also set
@@ -335,7 +338,7 @@ overlay plane matching the map. A chosen slice is kept in ``state.overlay``
 and, with "couple slices", moves the map as described for the anatomy above,
 as in :func:`hypermri.visualization.plot`. An overlay given as a scan offers a "source"
 menu (hypermri, scanner or DICOM reconstruction; DICOM pixels are read on first
-use); a new source starts from its full range and follows the map. Fit results of the shown scan inherit its
+use); a new source keeps the percentages of the range and follows the map. Fit results of the shown scan inherit its
 scanner coordinates when they keep its index grid. Overlay difference modes
 are not offered: they subtract the overlay at the selected spectral position,
 which the browser changes without Python. Fits are not supported yet; use
@@ -820,11 +823,12 @@ default 10 to 10000 ms in 500 steps) with the T1 baseline. The row
 "Samples" fits only the samples from "from" to "to" (in the unit of the
 curve axis, ends included; empty means no limit) and sets the signal
 threshold: samples whose magnitude is at or below it are left out (empty
-means 1e-5 for ADC and T2 and every sample for T1). "Test fit" fits only
+means 0 for ADC and T2, which leaves out only zeros, and every sample for T1). "Test fit" fits only
 the selected voxel, which helps to choose these settings before "Run fit". After
 "Run fit" the overlay is shown opaque on top, the map below it is hidden and
-the overlay range is set to the minimum and maximum of the fitted values; all
-three can be changed afterwards. Every "Run fit" is kept: the row "History"
+the first map of a model starts at the default overlay range in "values"
+(see above); all three can be changed afterwards, and later fits keep the
+range. Every "Run fit" is kept: the row "History"
 has one button per fit (number, model and its ranges and sample window), and
 a click shows that fit's map again and brings back its settings; the display
 settings stay as they are. Test fits of one voxel are not kept. The history

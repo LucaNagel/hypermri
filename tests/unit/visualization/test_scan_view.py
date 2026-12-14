@@ -1781,30 +1781,38 @@ def test_overlay_controls_change_layer_metabolite_range_and_visibility():
         [low + 0.25 * (high - low), low + 0.75 * (high - low)]
     )
 
-    # Another range mode starts from the whole layer, here in overlay units.
+    # Another range mode converts the limits, here to overlay units.
     view.set_overlay(range_mode="Values")
     assert (view.state.overlay.vmin, view.state.overlay.vmax) == pytest.approx(
-        (low, high)
+        (low + 0.25 * (high - low), low + 0.75 * (high - low))
     )
     view.set_overlay(vmin=low + 5.0)
     assert view._view["overlay"]["zmin"] == pytest.approx(low + 5.0)
     assert view._controls["overlay"]["vmin"] == pytest.approx(low + 5.0)
 
     # The browser sends a new range mode without limits (browser/controls_overlay.js), so the
-    # limits restart from the whole layer instead of keeping the old numbers.
+    # limits are converted in Python instead of keeping the old numbers.
     overlay = view._controls["overlay"]
     view._controls = {
         **view._controls,
         "overlay": {**overlay, "range_mode": "Percentage", "vmin": None, "vmax": None},
     }
-    assert (view.state.overlay.vmin, view.state.overlay.vmax) == (0.0, 100.0)
+    percent = (500.0 / (high - low), 75.0)
+    assert (view.state.overlay.vmin, view.state.overlay.vmax) == pytest.approx(percent)
     # The completed limits go back to the browser for its number inputs.
-    assert view._controls["overlay"]["vmin"] == 0.0
-    assert view._controls["overlay"]["vmax"] == 100.0
+    assert view._controls["overlay"]["vmin"] == pytest.approx(percent[0])
+    assert view._controls["overlay"]["vmax"] == pytest.approx(percent[1])
 
     view.set_overlay("overlay_fit_freqs", range_mode="Values")
-    assert (view.state.overlay.vmin, view.state.overlay.vmax) == (0.0, 0.0)
+    # A constant map of zeros still gets a range with vmin below vmax.
+    assert (view.state.overlay.vmin, view.state.overlay.vmax) == (0.0, 1.0)
     np.testing.assert_array_equal(_overlay_plane(view), 0.0)
+    # A layer chosen again gets its last range back, in the current mode.
+    view.set_overlay("overlay_fit_amps")
+    assert (view.state.overlay.vmin, view.state.overlay.vmax) == pytest.approx(
+        (low + 5.0, low + 0.75 * (high - low))
+    )
+    view.set_overlay("overlay_fit_freqs")
 
     view.set_overlay_opacity(0.3)
     assert view.state.overlay.alpha == pytest.approx(0.3)
@@ -2308,7 +2316,7 @@ class _OverlayScan:
         return self._dicom_data
 
 
-def test_overlay_source_switch_reads_dicom_lazily_and_resets_range():
+def test_overlay_source_switch_reads_dicom_lazily_and_keeps_percentages():
     data = _csi()
     scan = SimpleNamespace(primary_data=data, is_spectroscopic=True)
     overlay_scan = _OverlayScan(data)
@@ -2327,7 +2335,8 @@ def test_overlay_source_switch_reads_dicom_lazily_and_resets_range():
     view.set_overlay_source("scanner_data")
     assert view.state.overlay.data_source == "scanner_data"
     assert float(np.nanmin(_overlay_plane(view))) == 100.0
-    assert (view.state.overlay.vmin, view.state.overlay.vmax) == (100.0, 104.0)
+    # 1-2 of the values 0-4 are 25-50 %, here of the values 100-104.
+    assert (view.state.overlay.vmin, view.state.overlay.vmax) == (101.0, 102.0)
     assert overlay_scan.dicom_load_count == 0
 
     # The browser source control; the stale limits sent with it are ignored.
@@ -2338,7 +2347,7 @@ def test_overlay_source_switch_reads_dicom_lazily_and_resets_range():
     }
     assert overlay_scan.dicom_load_count == 1
     assert float(np.nanmin(_overlay_plane(view))) == 200.0
-    assert view._controls["overlay"]["vmin"] == 200.0
+    assert view._controls["overlay"]["vmin"] == 201.0
     view.set_overlay_source("data")
     view.set_overlay_source("dicom")
     assert overlay_scan.dicom_load_count == 1
@@ -4592,6 +4601,56 @@ def test_curve_fit_run_shows_the_full_map_range_on_top():
     assert (overlay.vmin, overlay.vmax) == (float(t2.min()), float(t2.max()))
     assert view.state.anatomy.opacity == 0.0
     assert view._curve_fit_table["row"]["label"] == "map"
+
+
+def _overlay_range(view):
+    overlay = view.state.overlay
+    return overlay.range_mode, overlay.vmin, overlay.vmax
+
+
+def test_only_the_first_fit_sets_the_default_overlay_range():
+    view = plot_scan(_t2_image())
+    _curve_fit_message(view, "run")
+    t2 = view.quantitative_fit_result["t2"].values
+    # First shown: median plus and minus twice the median, within the values.
+    assert _overlay_range(view) == ("Values", float(t2.min()), float(t2.max()))
+
+    view.set_overlay(vmin=25.0, vmax=35.0)
+    _curve_fit_message(view, "run")
+    assert _overlay_range(view) == ("Values", 25.0, 35.0)
+
+    view.set_overlay(range_mode="Percentage", vmin=10.0, vmax=60.0)
+    _curve_fit_message(view, "run")
+    assert _overlay_range(view) == ("Percentage", 10.0, 60.0)
+    _curve_fit_message(view, "show_run", index=0)
+    assert _overlay_range(view) == ("Percentage", 10.0, 60.0)
+
+
+def test_spectral_result_map_starts_at_the_median_range_once():
+    # Mostly noise of 1 with one voxel of 101: the median range ends at 3.
+    shape = (4, 2, 1)
+    dims = ("read_idx", "phase_idx", "slice_idx")
+    amplitudes = np.ones(shape)
+    amplitudes[0, 0, 0], amplitudes[1, 0, 0] = 101.0, 0.0
+    view = plot_scan(_t2_image())
+
+    def show(scale):
+        maps = xr.Dataset({"amps": (dims, scale * amplitudes)})
+        view._show_result_maps("tool", maps, "amps")
+
+    show(1.0)
+    mode, low, high = _overlay_range(view)
+    assert mode == "Percentage"
+    assert (low, high) == pytest.approx((0.0, 3.0 / 101.0 * 100.0))
+
+    # The full range in percent is the full range in values, and back.
+    view.set_overlay(vmin=0.0, vmax=100.0)
+    view.set_overlay(range_mode="Values")
+    assert _overlay_range(view) == ("Values", 0.0, 101.0)
+    view.set_overlay(range_mode="Percentage")
+    assert _overlay_range(view) == ("Percentage", 0.0, 100.0)
+    show(2.0)
+    assert _overlay_range(view) == ("Percentage", 0.0, 100.0)
 
 
 def test_curve_fit_history_keeps_every_fit_and_shows_an_earlier_one_again():

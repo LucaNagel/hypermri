@@ -113,7 +113,7 @@ class ADCFitOptions:
         dimension coordinate remains the numerical axis during voxel execution.
     signal_threshold : float or None, optional
         Minimum magnitude in input signal units; samples at/below it are excluded.
-        None retains the existing scientific threshold.
+        None uses 0: only zeros, which have no logarithm, are left out.
     dynamic_dim : str or None, optional
         Sample dimension whose coordinate supplies diffusion weighting in s/mm².
     execution : ExecutionConfig or None, optional
@@ -162,7 +162,7 @@ class ADCBiexponentialFitOptions:
         faster than the slow one.
     signal_threshold : float or None, optional
         Include magnitudes strictly above this threshold in input signal
-        units. None uses 1e-5.
+        units. None uses 0: only zeros are left out.
     dynamic_dim : str or None, optional
         b-value dimension with a coordinate in s/mm². None uses ``bvalue_idx``.
     execution : ExecutionConfig or None, optional
@@ -199,7 +199,8 @@ class T2FitOptions:
     ----------
     signal_threshold : float or None, optional
         Include finite magnitudes strictly above this threshold in input signal
-        units. None uses the model default 1e-5. Must be finite and nonnegative.
+        units. None uses 0: only zeros are left out. Must be finite and
+        nonnegative.
     maximum_t2_ms : float or None, optional
         Upper bound of the fitted T2 in ms, finite and positive. None uses the
         model default 5000 ms. A smaller bound suits samples with short T2;

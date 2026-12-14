@@ -260,8 +260,13 @@ class _FitResults:
                 else preferred_fit_variable(maps.data_vars)
             )
             overlay = self.state.overlay
-            overlay.active_variable = f"{name}_{variable}"
+            layer = f"{name}_{variable}"
+            # Limits saved with the view settings belong to the saved layer.
+            new_layer = layer != overlay.active_variable
+            overlay.active_variable = layer
             overlay.visible = False
+            if new_layer:
+                self._restore_overlay_range()
 
     # ── Other split metabolite ────────────────────────────────────────
 

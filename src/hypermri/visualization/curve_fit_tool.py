@@ -268,7 +268,8 @@ class CurveFitState:
     signal_threshold : float or None
         Samples with a magnitude at or below this value (input signal
         units) are left out of every model; None uses the default of the
-        fit (1e-5 for ADC and T2, every sample for T1).
+        fit (0 for ADC and T2, which leaves out only zeros; every
+        sample for T1).
     axis_minimum, axis_maximum : float or None
         Window of samples along the curve axis, in the axis unit of the
         model (s/mm² for b-values, s for echo times, ms for inversion
