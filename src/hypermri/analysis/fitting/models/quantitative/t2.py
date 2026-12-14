@@ -24,7 +24,8 @@ RESULT_MODEL_NAME = "monoexponential_t2"
 MODEL_EQUATION = "s0 * exp(-echo_time_s / (t2 / 1000))"
 OUTPUT_PARAM_NAMES = ["t2", "s0", "rss_t2"]
 _MILLISECONDS_PER_SECOND = 1000.0
-_DEFAULT_SIGNAL_THRESHOLD = 1e-5
+# Echoes are kept strictly above it, so 0 leaves out only exact zeros.
+_DEFAULT_SIGNAL_THRESHOLD = 0.0
 _MINIMUM_VALID_ECHOES = 3
 _MAXIMUM_T2_S = 5.0
 
@@ -134,7 +135,7 @@ def prepare_t2_fit_params_dataset(
     fit_params : dict or xarray.Dataset or None, optional
         Signal threshold, upper T2 bound ``maximum_t2_ms`` (ms), optional
         lower T2 bound ``minimum_t2_ms`` (ms), dynamic_dim and shared worker
-        settings. None retains model defaults (threshold 1e-5, maximum
+        settings. None retains model defaults (threshold 0, maximum
         5000 ms, no lower bound, echo_idx). Prepared attributes are copied.
         Unknown settings fail explicitly. No input or option mutation occurs.
     return_params_info : bool, optional
@@ -350,7 +351,7 @@ def get_t2_params_info() -> dict[str, object]:
     return {
         "required_fit_params": {},
         "optional_fit_params": {
-            "signal_threshold": "Minimum included magnitude in signal units (default 1e-5).",
+            "signal_threshold": "Include magnitudes strictly above this value in signal units (default 0: only zeros are left out).",
             "maximum_t2_ms": "Upper T2 bound in ms (default 5000 ms).",
             "minimum_t2_ms": "Lower T2 bound in ms (default none: T2 > 0).",
             "dynamic_dim": "Echo coordinate in seconds (default echo_idx).",

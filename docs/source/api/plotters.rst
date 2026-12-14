@@ -820,7 +820,7 @@ default 10 to 10000 ms in 500 steps) with the T1 baseline. The row
 "Samples" fits only the samples from "from" to "to" (in the unit of the
 curve axis, ends included; empty means no limit) and sets the signal
 threshold: samples whose magnitude is at or below it are left out (empty
-means 1e-5 for ADC and T2 and every sample for T1). "Test fit" fits only
+means 0 for ADC and T2, which leaves out only zeros, and every sample for T1). "Test fit" fits only
 the selected voxel, which helps to choose these settings before "Run fit". After
 "Run fit" the overlay is shown opaque on top, the map below it is hidden and
 the overlay range is set to the minimum and maximum of the fitted values; all

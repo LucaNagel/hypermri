@@ -161,3 +161,34 @@ def test_t1_signal_threshold_leaves_out_small_samples():
     assert np.all(np.isnan(empty["t1"]))
     with pytest.raises(ValueError, match="T1 signal_threshold"):
         fit_t1(data, {"t1_values_s": grid, "signal_threshold": -1.0})
+
+
+@pytest.mark.parametrize("kind", ["adc", "adc_biexp", "t2"])
+def test_default_threshold_keeps_small_signals_and_leaves_out_zeros(kind):
+    # Signal units are arbitrary: magnitudes far below 1 are ordinary data.
+    if kind == "t2":
+        times = np.array([0.01, 0.02, 0.04, 0.08, 0.16])
+        curve, coord = np.exp(-times / 0.08), ("echo_idx", times, {"unit": "s"})
+        fit, options, name, expected = fit_t2, T2FitOptions, "t2", 80.0
+    elif kind == "adc":
+        curve, coord = np.exp(-B_VALUES * 1e-3), ("bvalue_idx", B_VALUES)
+        fit, options, name, expected = fit_adc, ADCFitOptions, "adc", 1e-3
+    else:
+        curve, coord = _biexp(s0=1.0), ("bvalue_idx", B_VALUES)
+        fit, options = fit_adc_biexponential, ADCBiexponentialFitOptions
+        name, expected = "adc_slow", 1e-3
+    dim = coord[0]
+    small = 1e-7 * curve
+    with_zero = small.copy()
+    with_zero[-1] = 0.0
+    data = xr.DataArray(
+        np.stack([small, with_zero, np.zeros_like(small)]),
+        dims=("x", dim),
+        coords={dim: coord},
+    )
+    result = fit(data, options(execution=SERIAL))
+    np.testing.assert_allclose(result[name][:2], expected, rtol=1e-6)
+    assert np.isnan(result[name][2])
+    # The former default can still be set and leaves out every sample here.
+    former = fit(data, options(signal_threshold=1e-5, execution=SERIAL))
+    assert np.isnan(former[name]).all()

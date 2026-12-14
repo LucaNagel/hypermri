@@ -344,7 +344,7 @@ def fit_t2(
         independently, retaining their order, coordinates and orientation.
     fit_params : T2FitOptions or dict or xarray.Dataset or None, optional
         Signal threshold, upper T2 bound in ms, dynamic_dim and shared worker
-        options. None uses threshold 1e-5 in input units, at most 5000 ms and
+        options. None uses threshold 0 in input units, at most 5000 ms and
         existing worker defaults. Ordinary
         settings are prepared once; prepared datasets are validated and reused.
     return_params_info : bool, optional

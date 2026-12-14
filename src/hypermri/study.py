@@ -493,7 +493,7 @@ class Study(Mapping, StandardizedPathMixin):
             worker settings.
             Echo times in seconds must be established by the selected scanner
             reconstruction or acquisition metadata; T2 maps use ms. None uses
-            the approved no-offset signal-space fit with threshold 1e-5.
+            the approved no-offset signal-space fit with threshold 0.
             New T2 fits have a fixed upper bound of 5 s (5000 ms).
 
         Returns

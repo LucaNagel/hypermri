@@ -93,7 +93,7 @@ from the coordinate of `bvalue_idx`, which must have the unit `s/mm2`.
 
 | Option ({class}`~hypermri.analysis.quantitative.ADCFitOptions`) | Default | Meaning |
 | --- | --- | --- |
-| `signal_threshold` | `1e-5` | samples with a magnitude at or below it are left out (signal units) |
+| `signal_threshold` | `0` | samples with a magnitude at or below it are left out (signal units); with `0` only zeros, which have no logarithm |
 | `b_values_s_per_mm2` | from the coordinate | b-values in s/mm², kept in the result's settings |
 | `dynamic_dim` | `"bvalue_idx"` | dimension of the b-values |
 | `execution` | all CPU cores | parallel execution |
@@ -169,7 +169,7 @@ must lie above the threshold.
 
 | Option ({class}`~hypermri.analysis.quantitative.T2FitOptions`) | Default | Meaning |
 | --- | --- | --- |
-| `signal_threshold` | `1e-5` | echoes with a magnitude at or below it are left out (signal units) |
+| `signal_threshold` | `0` | echoes with a magnitude at or below it are left out (signal units); with `0` only zeros |
 | `maximum_t2_ms` | `5000` | upper bound of T2 in ms |
 | `dynamic_dim` | `"echo_idx"` | dimension of the echo times |
 | `execution` | all CPU cores | parallel execution |
