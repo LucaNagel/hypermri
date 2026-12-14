@@ -119,6 +119,8 @@ def _fit_prepared_quantitative_maps(data, model_id, fit_params):
         fitted.attrs["model_equation"] = model_equation
     elif model_id == "b1" and params.get("use_region_growing", False):
         fitted = b1.fit_b1_region_growing_dataset(data, params, executor)
+    elif model_id == "t2" and params.get("solver") == "golden_section":
+        fitted = t2.fit_t2_golden_section_dataset(data, params)
     else:
         fitted = executor.execute(
             data=data,
@@ -344,7 +346,7 @@ def fit_t2(
         independently, retaining their order, coordinates and orientation.
     fit_params : T2FitOptions or dict or xarray.Dataset or None, optional
         Signal threshold, upper T2 bound in ms, dynamic_dim and shared worker
-        options. None uses threshold 1e-5 in input units, at most 5000 ms and
+        options. None uses threshold 0 in input units, at most 5000 ms and
         existing worker defaults. Ordinary
         settings are prepared once; prepared datasets are validated and reused.
     return_params_info : bool, optional
@@ -368,6 +370,11 @@ def fit_t2(
 
     Notes
     -----
+    ``solver="golden_section"`` fits every voxel at once with a vectorized
+    golden-section search of the same squared residuals; faster. Its lower T2
+    bound is ``minimum_t2_ms`` or, without one, the first positive echo time,
+    recorded as minimum_t2_s. The default solver is described below.
+
     Uses unweighted nonlinear least squares, no offset, all echoes, S0 >= 0 and
     0 < T2 <= maximum_t2_ms (default 5000 ms); S0 has no finite upper bound.
     The bound is applied during optimization and recorded as maximum_t2_s in

@@ -18,15 +18,19 @@ import xarray as xr
 from scipy.optimize import least_squares
 
 from hypermri.analysis.fitting.execution import copy_execution_params
+from hypermri.analysis.fitting.golden_section import fit_exponential_decay
+from hypermri.analysis.fitting.result_metadata import attach_fit_metadata
 
 MODEL_ID = "t2"
 RESULT_MODEL_NAME = "monoexponential_t2"
 MODEL_EQUATION = "s0 * exp(-echo_time_s / (t2 / 1000))"
 OUTPUT_PARAM_NAMES = ["t2", "s0", "rss_t2"]
 _MILLISECONDS_PER_SECOND = 1000.0
-_DEFAULT_SIGNAL_THRESHOLD = 1e-5
+# Echoes are kept strictly above it, so 0 leaves out only exact zeros.
+_DEFAULT_SIGNAL_THRESHOLD = 0.0
 _MINIMUM_VALID_ECHOES = 3
 _MAXIMUM_T2_S = 5.0
+_SOLVERS = ("least_squares", "golden_section")
 
 
 def _validate_options(params):
@@ -40,6 +44,7 @@ def _validate_options(params):
         "fit_type",
         "model_id",
         "model_name",
+        "solver",
     }
     unknown = set(params) - allowed
     if unknown:
@@ -77,6 +82,9 @@ def _validate_options(params):
     dim = params.get("dynamic_dim", "echo_idx")
     if not isinstance(dim, str) or not dim:
         raise TypeError("T2 dynamic_dim must be a nonempty dimension name.")
+    solver = params.get("solver") or "least_squares"
+    if not isinstance(solver, str) or solver not in _SOLVERS:
+        raise ValueError(f"T2 solver must be one of {_SOLVERS}; got {solver!r}.")
     if "use_multiprocessing" in params and not isinstance(
         params["use_multiprocessing"], bool
     ):
@@ -115,6 +123,11 @@ def _validate_prepared(data, params):
         raise ValueError(
             "Prepared T2 settings require dynamic_dim and signal_threshold; use prepare_fit_params(data, 't2', options)."
         )
+    if params.get("solver") == "golden_section" and not params.get("minimum_t2_ms"):
+        raise ValueError(
+            "Prepared T2 settings with solver='golden_section' require a positive "
+            "minimum_t2_ms; use prepare_fit_params(data, 't2', options)."
+        )
     _echo_times(data, params["dynamic_dim"])
 
 
@@ -133,10 +146,13 @@ def prepare_t2_fit_params_dataset(
         two distinct times. Remaining dimensions identify independent voxels.
     fit_params : dict or xarray.Dataset or None, optional
         Signal threshold, upper T2 bound ``maximum_t2_ms`` (ms), optional
-        lower T2 bound ``minimum_t2_ms`` (ms), dynamic_dim and shared worker
-        settings. None retains model defaults (threshold 1e-5, maximum
-        5000 ms, no lower bound, echo_idx). Prepared attributes are copied.
-        Unknown settings fail explicitly. No input or option mutation occurs.
+        lower T2 bound ``minimum_t2_ms`` (ms), ``solver``
+        (``"least_squares"`` or ``"golden_section"``), dynamic_dim and shared
+        worker settings. None retains model defaults (threshold 0, maximum
+        5000 ms, no lower bound, least_squares, echo_idx). The golden-section
+        search needs a lower bound; without a positive ``minimum_t2_ms`` it is
+        the first positive echo time. Prepared attributes are copied. Unknown
+        settings fail explicitly. No input or option mutation occurs.
     return_params_info : bool, optional
         Return None after validation instead of preparing a Dataset.
 
@@ -157,7 +173,22 @@ def prepare_t2_fit_params_dataset(
     )
     _validate_options(params)
     dim = params.get("dynamic_dim", "echo_idx")
-    _echo_times(data, dim)
+    times = _echo_times(data, dim)
+    solver = params.get("solver") or "least_squares"
+    maximum_ms = float(
+        params.get("maximum_t2_ms", _MAXIMUM_T2_S * _MILLISECONDS_PER_SECOND)
+    )
+    minimum_ms = params.get("minimum_t2_ms")
+    if solver == "golden_section" and not minimum_ms:
+        # The search needs a finite range of decay rates.
+        minimum_ms = float(times[times > 0].min()) * _MILLISECONDS_PER_SECOND
+        if minimum_ms >= maximum_ms:
+            raise ValueError(
+                "T2 solver 'golden_section' searches from the first echo time "
+                f"({minimum_ms:g} ms), which is not below maximum_t2_ms "
+                f"({maximum_ms:g} ms); raise maximum_t2_ms or set a smaller "
+                "positive minimum_t2_ms."
+            )
     if return_params_info:
         return None
     attrs = {
@@ -166,12 +197,11 @@ def prepare_t2_fit_params_dataset(
         "model_name": RESULT_MODEL_NAME,
         "dynamic_dim": dim,
         "signal_threshold": params.get("signal_threshold", _DEFAULT_SIGNAL_THRESHOLD),
-        "maximum_t2_ms": float(
-            params.get("maximum_t2_ms", _MAXIMUM_T2_S * _MILLISECONDS_PER_SECOND)
-        ),
+        "maximum_t2_ms": maximum_ms,
+        "solver": solver,
     }
-    if params.get("minimum_t2_ms") is not None:
-        attrs["minimum_t2_ms"] = float(params["minimum_t2_ms"])
+    if minimum_ms is not None:
+        attrs["minimum_t2_ms"] = float(minimum_ms)
     copy_execution_params(params, attrs)
     return xr.Dataset(attrs=attrs)
 
@@ -230,6 +260,87 @@ def _fit_decay(
         "s0": s0,
         "rss_t2": float(np.sum(residuals**2)),
     }
+
+
+def fit_t2_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Dataset:
+    """Fit T2 for every voxel at once via a vectorized golden-section search.
+
+    Only finite magnitudes above the signal threshold are fitted, in float64
+    and seconds. As for the default solver, a voxel with fewer than three such
+    echoes or without two distinct echo times is NaN. T2 is searched between
+    ``minimum_t2_ms`` and ``maximum_t2_ms`` of the prepared settings. The
+    search assumes one minimum of the squared residuals in that range. S0
+    follows in closed form and is never negative, because magnitudes are not.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        Real or complex echo signal.
+    params : dict
+        Prepared T2 settings, as returned by
+        :func:`prepare_t2_fit_params_dataset`, with a positive
+        ``minimum_t2_ms``.
+
+    Returns
+    -------
+    xarray.Dataset
+        t2 (ms), s0 (signal units) and rss_t2 per voxel with fit metadata.
+        The input is not modified.
+
+    Raises
+    ------
+    ValueError
+        If the echo coordinate is missing, not in seconds or too short.
+    """
+    dim = params.get("dynamic_dim", "echo_idx")
+    times_s = _echo_times(data, dim)
+    threshold = params.get("signal_threshold", _DEFAULT_SIGNAL_THRESHOLD)
+
+    axis = data.dims.index(dim)
+    voxel_dims = [d for d in data.dims if d != dim]
+    magnitude = np.abs(np.moveaxis(np.asarray(data.values), axis, -1)).astype(
+        np.float64
+    )
+    mask = np.isfinite(magnitude) & (magnitude > threshold)
+    # A zero weight does not remove NaN or infinity (0 * NaN is NaN).
+    magnitude = np.where(mask, magnitude, 0.0)
+    latest = np.where(mask, times_s, -np.inf).max(axis=-1)
+    earliest = np.where(mask, times_s, np.inf).min(axis=-1)
+    failed = (np.count_nonzero(mask, axis=-1) < _MINIMUM_VALID_ECHOES) | (
+        latest <= earliest
+    )
+
+    decay, scale, rss = fit_exponential_decay(
+        times_s,
+        magnitude,
+        bounds=(1.0 / maximum_t2_s(params), 1.0 / minimum_t2_s(params)),
+        weights=mask.astype(np.float64),
+    )
+    t2_s = 1.0 / decay
+    t2_ms = np.where(failed, np.nan, t2_s * _MILLISECONDS_PER_SECOND)
+    s0 = np.where(failed, np.nan, np.real(scale))
+    rss_t2 = np.where(failed, np.nan, rss)
+
+    coords = {
+        name: coord for name, coord in data.coords.items() if dim not in coord.dims
+    }
+    output = xr.Dataset(
+        {
+            "t2": (voxel_dims, t2_ms),
+            "s0": (voxel_dims, s0),
+            "rss_t2": (voxel_dims, rss_t2),
+        },
+        coords=coords,
+    )
+    return attach_fit_metadata(
+        output_dataset=output,
+        data=data,
+        fit_type=MODEL_ID,
+        fit_params=params,
+        model_name=RESULT_MODEL_NAME,
+        model_equation=MODEL_EQUATION,
+        dynamic_dim=dim,
+    )
 
 
 def _attach_metadata(result, data, params):
@@ -350,9 +461,13 @@ def get_t2_params_info() -> dict[str, object]:
     return {
         "required_fit_params": {},
         "optional_fit_params": {
-            "signal_threshold": "Minimum included magnitude in signal units (default 1e-5).",
+            "signal_threshold": "Include magnitudes strictly above this value in signal units (default 0: only zeros are left out).",
             "maximum_t2_ms": "Upper T2 bound in ms (default 5000 ms).",
-            "minimum_t2_ms": "Lower T2 bound in ms (default none: T2 > 0).",
+            "minimum_t2_ms": (
+                "Lower T2 bound in ms (default none: T2 > 0; golden_section: "
+                "first positive echo time)."
+            ),
+            "solver": "'least_squares' (default) or the faster 'golden_section'.",
             "dynamic_dim": "Echo coordinate in seconds (default echo_idx).",
         },
         "output_parameters": {

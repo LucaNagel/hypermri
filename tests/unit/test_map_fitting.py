@@ -411,7 +411,7 @@ def test_finite_status_and_numerical_recovery_preserve_inputs(invalid, expected)
     xr.testing.assert_allclose(result, fit_adc(data, OPTIONS), rtol=1e-12, atol=1e-14)
     assert result.adc.dims == ("read_idx", "repetition_idx", "channel_idx")
     assert result.attrs["bruker_reconstruction_number"] == 2
-    assert result.attrs["fit_prepared_options"]["signal_threshold"] == 1e-5
+    assert result.attrs["fit_prepared_options"]["signal_threshold"] == 0.0
     assert scan.fit_status["adc"]["state"] == expected
     assert scan.fit_status["adc"]["valid_voxels"] == (2 - invalid) * 4
     xr.testing.assert_identical(data, before)

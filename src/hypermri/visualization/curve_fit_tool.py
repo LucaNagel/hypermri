@@ -268,11 +268,15 @@ class CurveFitState:
     signal_threshold : float or None
         Samples with a magnitude at or below this value (input signal
         units) are left out of every model; None uses the default of the
-        fit (1e-5 for ADC and T2, every sample for T1).
+        fit (0 for ADC and T2, which leaves out only zeros; every
+        sample for T1).
     axis_minimum, axis_maximum : float or None
         Window of samples along the curve axis, in the axis unit of the
         model (s/mm² for b-values, s for echo times, ms for inversion
         times), both ends included. None leaves that end open.
+    solver : str
+        T2 only: ``"least_squares"`` or ``"golden_section"``
+        (:class:`~hypermri.analysis.quantitative.T2FitOptions`).
     message : str
         Last note or error shown below the tool.
     """
@@ -293,6 +297,7 @@ class CurveFitState:
     signal_threshold: float | None = None
     axis_minimum: float | None = None
     axis_maximum: float | None = None
+    solver: str = "least_squares"
     message: str = ""
 
 
@@ -334,6 +339,8 @@ class CurveFitRun:
             if settings.minimum_t2_ms is not None:
                 details.append(f"min {settings.minimum_t2_ms:g} ms")
             details.append(f"max {settings.maximum_t2_ms:g} ms")
+            if settings.solver == "golden_section":
+                details.append("golden section")
         elif self.model.key == "adc" and (
             settings.minimum_adc_mm2_per_s is not None
             or settings.maximum_adc_mm2_per_s is not None
@@ -521,6 +528,7 @@ _OPTION_KINDS: dict[str, tuple[str | tuple[str, ...], str]] = {
     "signal_threshold": ("optional", "threshold"),
     "axis_minimum": ("axis", "sample window start"),
     "axis_maximum": ("axis", "sample window end"),
+    "solver": (("least_squares", "golden_section"), "solver"),
 }
 
 
@@ -536,9 +544,9 @@ def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
     value : Any
         New value, in the unit of the setting: converted to bool for
         ``fit_baseline``, to an int for ``t1_steps``, kept as text for
-        ``adc_model`` and converted to float otherwise. None or an empty
-        text clears an optional setting (a bound, the threshold or an end
-        of the sample window).
+        ``adc_model`` and ``solver`` and converted to float otherwise. None
+        or an empty text clears an optional setting (a bound, the threshold
+        or an end of the sample window).
 
     Raises
     ------
@@ -546,7 +554,7 @@ def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
         If the setting does not exist or the value does not suit it: not a
         finite number, negative where a bound or threshold must not be,
         not positive for an upper bound, fewer than 2 T1 grid values, or an
-        unknown ADC model.
+        unknown ADC model or solver.
     """
     if name not in _OPTION_KINDS:
         raise ValueError(
@@ -725,6 +733,7 @@ def run_curve_fit(
                 signal_threshold=state.signal_threshold,
                 maximum_t2_ms=state.maximum_t2_ms,
                 minimum_t2_ms=state.minimum_t2_ms,
+                solver=state.solver,
                 execution=execution,
             ),
         )

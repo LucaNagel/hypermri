@@ -113,7 +113,7 @@ class ADCFitOptions:
         dimension coordinate remains the numerical axis during voxel execution.
     signal_threshold : float or None, optional
         Minimum magnitude in input signal units; samples at/below it are excluded.
-        None retains the existing scientific threshold.
+        None uses 0: only zeros, which have no logarithm, are left out.
     dynamic_dim : str or None, optional
         Sample dimension whose coordinate supplies diffusion weighting in s/mm².
     execution : ExecutionConfig or None, optional
@@ -162,7 +162,7 @@ class ADCBiexponentialFitOptions:
         faster than the slow one.
     signal_threshold : float or None, optional
         Include magnitudes strictly above this threshold in input signal
-        units. None uses 1e-5.
+        units. None uses 0: only zeros are left out.
     dynamic_dim : str or None, optional
         b-value dimension with a coordinate in s/mm². None uses ``bvalue_idx``.
     execution : ExecutionConfig or None, optional
@@ -199,20 +199,27 @@ class T2FitOptions:
     ----------
     signal_threshold : float or None, optional
         Include finite magnitudes strictly above this threshold in input signal
-        units. None uses the model default 1e-5. Must be finite and nonnegative.
+        units. None uses 0: only zeros are left out. Must be finite and
+        nonnegative.
     maximum_t2_ms : float or None, optional
         Upper bound of the fitted T2 in ms, finite and positive. None uses the
         model default 5000 ms. A smaller bound suits samples with short T2;
         voxels at the bound decay more slowly than the bound allows.
     minimum_t2_ms : float or None, optional
         Lower bound of the fitted T2 in ms, finite, not negative and below
-        ``maximum_t2_ms``. None only keeps T2 positive. Voxels at the bound
-        decay faster than the bound allows.
+        ``maximum_t2_ms``. None only keeps T2 positive; with
+        ``solver="golden_section"`` None or 0 uses the first positive echo
+        time. Voxels at the bound decay faster than the bound allows.
     dynamic_dim : str or None, optional
         Echo dimension with a one-dimensional coordinate in seconds. None uses
         ``"echo_idx"``. Scan fitting requires that standard dimension.
     execution : ExecutionConfig or None, optional
         Shared voxel worker settings; None preserves executor defaults.
+    solver : str or None, optional
+        ``"least_squares"`` (default) fits every voxel with bounded
+        nonlinear least squares. ``"golden_section"`` fits every voxel at
+        once with a vectorized golden-section search of the same squared
+        residuals between ``minimum_t2_ms`` and ``maximum_t2_ms``; faster.
 
     Notes
     -----
@@ -232,6 +239,7 @@ class T2FitOptions:
     maximum_t2_ms: float | None = None
     dynamic_dim: str | None = None
     execution: ExecutionConfig | None = None
+    solver: str | None = None
     minimum_t2_ms: float | None = None
 
 

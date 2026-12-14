@@ -118,8 +118,12 @@ def test_t2_invalid_or_insufficient_echo_signal_yields_nan(values):
 
 def test_t2_threshold_omits_invalid_echoes_and_rss_is_signal_space():
     data = _echo_data().isel(voxel=0).copy()
+    serial = ExecutionConfig(False, 1)
+    data.values[-1] = 0.0
+    result = fit_t2(data, T2FitOptions(execution=serial))
+    assert result.t2.item() == pytest.approx(80, abs=1e-6)
     data.values[-1] = 1e-5
-    result = fit_t2(data, T2FitOptions(execution=ExecutionConfig(False, 1)))
+    result = fit_t2(data, T2FitOptions(signal_threshold=1e-5, execution=serial))
     assert result.t2.item() == pytest.approx(80, abs=1e-6)
     noisy = _echo_data().isel(voxel=0).copy()
     noisy.values[:] += [0.01, -0.02, 0.01, 0.02, -0.01]

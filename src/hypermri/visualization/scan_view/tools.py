@@ -313,6 +313,7 @@ class _Tools:
                     f"{SPECTRAL_FIT_OVERLAY_NAME}_"
                     f"{preferred_fit_variable(fit_results.data_vars)}"
                 )
+                self._restore_overlay_range()
             if first_overlay:
                 # Shown only when the overlay is switched on.
                 overlay.visible = False
@@ -530,24 +531,43 @@ class _Tools:
             preferred_fit_variable(fit_results.data_vars),
         )
 
-    def _show_result_maps(self, name: str, result: xr.Dataset, variable: str) -> None:
+    def _show_result_maps(
+        self,
+        name: str,
+        result: xr.Dataset,
+        variable: str,
+        *,
+        first_range_mode: str | None = None,
+    ) -> None:
         """Show fit result maps as the overlay ``name`` and redraw.
 
         The overlay replaces an earlier one of the same name; ``variable``
-        becomes the shown overlay map with its full value range.
+        becomes the shown overlay map. Shown for the first time, it starts at
+        its default colour range (see :meth:`ScanView.set_overlay`), in
+        ``first_range_mode`` when given; later results keep the range mode
+        and the limits the user chose.
         """
         overlays, _ = normalize_overlays(
             {name: result},
             self.state.spatial.coordinate_mode,
             geometry_reference=self._data,
         )
+        overlay = self.state.overlay
+        layer = f"{name}_{variable}"
+        first_shown = layer not in self._overlay_ranges
+        layer_changed = layer != overlay.active_variable
+        if layer_changed:
+            self._remember_overlay_range()
         self._overlays = {**self._overlays, **overlays}
         self._overlay_cache = None
-        overlay = self.state.overlay
-        overlay.active_variable = f"{name}_{variable}"
+        overlay.active_variable = layer
         overlay.visible = True
         _follow_map(overlay)
-        overlay.vmin, overlay.vmax = self._full_overlay_range()
+        if first_shown and first_range_mode is not None:
+            overlay.range_mode = first_range_mode
+        if first_shown or layer_changed:
+            self._restore_overlay_range()
+        self._overlay_ranges.setdefault(layer, None)
         self._render()
         self._controls = self._current_controls()
         self._update_fit_curves(force=True)
@@ -623,9 +643,9 @@ class _Tools:
     def _run_curve_fit(self) -> None:
         """Fit the model of the curve axis in all voxels and show the maps.
 
-        The map is then shown alone in its value range: overlay opacity 1,
-        map opacity 0 above an anatomy, colour limits at the smallest and
-        largest fitted value. The user may change all three afterwards.
+        The map is then shown alone: overlay opacity 1, map opacity 0 above
+        an anatomy. The first map of a model starts at its default colour
+        range in overlay units; later fits keep the range the user chose.
         """
         model = self._required_curve_model()
         data = self._fit_input(model.dim)
@@ -642,7 +662,6 @@ class _Tools:
         )
         self._curve_fit_state.message = curve_fit_summary(model, result)
         self.state.overlay.alpha = 1.0
-        self.state.overlay.range_mode = "Values"
         if self._anatomy_data() is not None:
             self.state.anatomy.opacity = 0.0
         self._show_curve_fit(self._curve_fit_history.runs[-1])
@@ -663,7 +682,10 @@ class _Tools:
         self._curve_fit = (run.model, run.result)
         self._curve_test_fit = None
         self._show_result_maps(
-            QUANTITATIVE_FIT_OVERLAY_NAME, run.result, run.model.result_variable
+            QUANTITATIVE_FIT_OVERLAY_NAME,
+            run.result,
+            run.model.result_variable,
+            first_range_mode="Values",
         )
 
     def _run_curve_test_fit(self) -> None:

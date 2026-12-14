@@ -24,6 +24,8 @@ MODEL_ID = "adc"
 RESULT_MODEL_NAME = "monoexponential_adc"
 MODEL_EQUATION = "s0 * exp(-b * adc)"
 OUTPUT_PARAM_NAMES = ["adc", "s0", "rss_adc"]
+# Samples are kept strictly above it, so 0 leaves out only exact zeros (log(0)).
+_DEFAULT_SIGNAL_THRESHOLD = 0.0
 
 
 def get_adc_params_info() -> dict[str, object]:
@@ -33,7 +35,7 @@ def get_adc_params_info() -> dict[str, object]:
             "b_values": "Array of b-values (e.g., in s/mm^2) corresponding to the diffusion weighting",
         },
         "optional_fit_params": {
-            "signal_threshold": "Minimum signal value to include in fit (avoids log(0)). Default: 1e-5",
+            "signal_threshold": "Include magnitudes strictly above this value (signal units). Default: 0, only zeros are left out (log(0))",
             "minimum_adc_mm2_per_s": "Lower ADC bound in mm^2/s; selects the bounded regression. Default: none",
             "maximum_adc_mm2_per_s": "Upper ADC bound in mm^2/s; selects the bounded regression. Default: none",
             "use_multiprocessing": "Enable parallel processing. Default: True",
@@ -67,7 +69,9 @@ def prepare_adc_fit_params_dataset(
             "model_id": "adc",
             "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
-            "signal_threshold": fit_params.get("signal_threshold", 1e-5),
+            "signal_threshold": fit_params.get(
+                "signal_threshold", _DEFAULT_SIGNAL_THRESHOLD
+            ),
             "b_values": fit_params.get("b_values", data.coords.get(dynamic_dim, None)),
         }
     )
@@ -129,7 +133,7 @@ def adc_bounds(fit_params: dict) -> tuple[float, float] | None:
 def fit_adc_monoexponential_helper(
     signal: np.ndarray = None,
     b_values: np.ndarray = None,
-    signal_threshold: float = 1e-5,
+    signal_threshold: float = _DEFAULT_SIGNAL_THRESHOLD,
     fit_params: dict | None = None,
 ):
     """Fit ADC using a mono-exponential model via log-linear regression.

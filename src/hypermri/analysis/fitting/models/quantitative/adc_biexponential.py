@@ -41,7 +41,8 @@ OUTPUT_PARAM_NAMES = ["adc_slow", "adc_fast", "f_fast", "s0", "rss_adc_biexp"]
 DEFAULT_ADC_SLOW_BOUNDS_MM2_PER_S = (0.0, 3e-3)
 #: Default range of the fast ADC in mm²/s (pseudo-diffusion, perfusion).
 DEFAULT_ADC_FAST_BOUNDS_MM2_PER_S = (3e-3, 0.2)
-_DEFAULT_SIGNAL_THRESHOLD = 1e-5
+# Samples are kept strictly above it, so 0 leaves out only exact zeros.
+_DEFAULT_SIGNAL_THRESHOLD = 0.0
 _MINIMUM_VALID_SAMPLES = 4
 # Start-value grid points per ADC range.
 _GRID_POINTS = 8
@@ -74,7 +75,7 @@ def get_adc_biexp_params_info() -> dict[str, object]:
         "optional_fit_params": {
             "adc_slow_bounds_mm2_per_s": "(lower, upper) slow ADC in mm^2/s. Default: (0, 0.003)",
             "adc_fast_bounds_mm2_per_s": "(lower, upper) fast ADC in mm^2/s. Default: (0.003, 0.2)",
-            "signal_threshold": "Minimum included magnitude in signal units. Default: 1e-5",
+            "signal_threshold": "Include magnitudes strictly above this value (signal units). Default: 0, only zeros are left out",
             "dynamic_dim": "b-value dimension with a coordinate in s/mm^2. Default: bvalue_idx",
         },
         "output_parameters": {
