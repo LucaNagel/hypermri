@@ -345,6 +345,7 @@ class _FitResults:
         selected voxel, too.
         """
         self._update_fit_table()
+        self._update_fit_starts()
         self._update_kinetics_table()
         self._update_curve_fit_table()
         self._update_mask_statistics()

@@ -485,35 +485,42 @@ class _DataChoice:
         self,
         spatial_filter: SpatialFilterOptions | None | str = "current",
         kspace: bool | None = None,
+        data: xr.DataArray | None = None,
     ) -> xr.DataArray:
         """Return the data the map and curves show (see :meth:`set_kspace`).
 
         Without filter and in image space this is the data of the view
-        itself. The last result is kept until the data, the filter or the
-        space changes.
+        itself. The last result for the data of the view is kept until the
+        data, the filter or the space changes. ``data`` processes other
+        data with the same dimensions alike (not kept), for example the
+        reference reconstruction of the signal-decay tool.
         """
         if isinstance(spatial_filter, str):
             spatial_filter = self._spatial_filter
         if kspace is None:
             kspace = self._kspace_shown()
+        own = data is None
+        source = self._data if own else data
         if spatial_filter is None and not kspace:
-            return self._data
+            return source
         cache = self._shown_data_cache
         if (
-            cache is not None
+            own
+            and cache is not None
             and cache[0] is self._data
             and cache[1:3] == (spatial_filter, kspace)
         ):
             return cache[3]
         try:
-            shown = self._data
+            shown = source
             if spatial_filter is not None:
                 shown = apply_spatial_filter(shown, spatial_filter)
             if kspace:
                 shown = spatial_to_kspace(shown)
         except (TypeError, ValueError) as error:
             raise ValueError(f"ScanView.set_kspace: {error}") from error
-        self._shown_data_cache = (self._data, spatial_filter, kspace, shown)
+        if own:
+            self._shown_data_cache = (self._data, spatial_filter, kspace, shown)
         return shown
 
     def _kspace_view(self) -> dict[str, Any]:

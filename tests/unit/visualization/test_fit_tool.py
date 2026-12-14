@@ -31,6 +31,7 @@ from hypermri.visualization.fit_tool import (
     stored_fit,
     voxel_amplitude_course,
     voxel_fit_table,
+    voxel_start_values,
 )
 
 DIMS = (
@@ -854,3 +855,46 @@ def test_stored_fit_run_keeps_the_table_when_restored():
     restore_fit_run(tool, run)
     assert [peak.name for peak in tool.peaks] == ["manual_1"]
     assert "table is unchanged" in tool.message
+
+
+def test_voxel_start_values_are_the_seeded_starts_of_one_voxel():
+    tool = FitToolState()
+    add_peak(tool, 100.0)
+    add_peak(tool, -200.0)
+    add_peak(tool, 300.0)
+    edit_peak(tool, 0, "freq_from_fit", True)
+    edit_peak(tool, 1, "t2_from_fit", True)
+    max_t2_ms = tool.peaks[1].max_t2_ms
+    names = [peak.name for peak in tool.peaks]
+    earlier = xr.Dataset(
+        {
+            "fit_freqs": (
+                ("metabolite", "x"),
+                [[110.0, np.nan, 120.0], [-190.0, -195.0, -180.0], [0, 0, 0]],
+            ),
+            "fit_t2s": (
+                ("metabolite", "x"),
+                [[0.02, 0.03, 0.04], [0.05, np.nan, 5.0], [0.1, 0.1, 0.1]],
+            ),
+        },
+        coords={"metabolite": names},
+    )
+
+    assert voxel_start_values(tool, earlier, {"x": 0}) == [
+        {"freq_hz": pytest.approx(110.0)},
+        {"initial_t2_ms": pytest.approx(50.0)},
+        {},
+    ]
+    # Without an earlier value the typed start applies.
+    starts = voxel_start_values(tool, earlier, {"x": 1})
+    assert starts[0]["freq_hz"] == pytest.approx(tool.peaks[0].freq_hz)
+    assert starts[1]["initial_t2_ms"] == pytest.approx(tool.peaks[1].initial_t2_ms)
+    # A seeded T2* outside the bounds moves to the nearer bound; an index
+    # beyond the voxels is clamped to the last one.
+    assert voxel_start_values(tool, earlier, {"x": 7})[1] == {
+        "initial_t2_ms": pytest.approx(max_t2_ms)
+    }
+    assert voxel_start_values(tool, None, {"x": 0}) == [{}, {}, {}]
+    # A Voigt fit does not seed the Lorentz lines of the table.
+    voigt = earlier.assign_attrs(lineshape="voigt")
+    assert voxel_start_values(tool, voigt, {"x": 0}) == [{}, {}, {}]

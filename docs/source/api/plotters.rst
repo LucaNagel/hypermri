@@ -758,6 +758,16 @@ search range is drawn as a band of that colour in the spectrum. "spectral_fit" a
 residual with a dashed zero line, as in ``plot``
 (``ScanView.show_fit_curves``).
 
+Settings that other settings of a line override show this in the table: with
+"fix" under frequency, "range Hz" reads "fixed"; with "fix" under T2*, "min",
+"max" and "win ms" read "fixed"; a T2* window shows "window" in place of
+"min" and "max", and "win ms" reads "–" without T2* from the earlier fit. A
+start frequency or start T2* taken from the earlier fit fades in the table
+with a dashed frame and shows the start value of the selected voxel: the
+earlier fit's value there, moved into min/max as the fit does, or the typed
+value when the earlier fit has none in that voxel. Clicking into the field
+shows the typed value, which stays editable for such voxels.
+
 "result table" in the row "Review" (on by default) shows at the top of the tool, above the
 settings, the fitted values of
 the selected voxel, one row per line: amplitude (``|fit_amps|``), phase in
@@ -767,6 +777,11 @@ FWHM of a Voigt fit
 T2* or Gaussian width is tinted by its bound status: green within the
 bounds, orange at the lower bound, red at the upper bound, grey when fixed.
 The table follows the selected voxel.
+
+"fitted peaks" in the row "Review" marks the fitted frequency of every line
+of the selected voxel in the spectrum as a dashed line in the colour of its
+table row, labelled with the line name, in the shown unit. The search
+ranges are hidden meanwhile; the marks follow the selected voxel.
 
 "Line from residual" searches the residual of the selected voxel between
 the two "residual Hz" values for one more line and adds it only when the
@@ -792,13 +807,25 @@ The tool "quantitative_fit" fits along the curve axis instead: ADC for b-values
 inversion times (``inversion_idx`` in ms, optionally with a baseline). The
 map of all voxels becomes the overlay ``quantitative_fit``; the curve panel shows
 fit and residual of the selected voxel and a table below it lists the fitted
-parameters of that voxel, tinted when one lies at a bound. For T2 the field
-"max T2 ms" sets the upper T2 bound (default 5000 ms). "Test fit" fits only
-the selected voxel, which helps to choose this bound before "Run fit". After
+parameters of that voxel, tinted when one lies at a bound. The row "Model"
+shows the fitted formula (hover it for the fit method); for b-values it
+switches between the monoexponential ADC fit and the biexponential fit
+S(b) = S0 · [f_fast · exp(−b · ADC_fast) + (1 − f_fast) · exp(−b · ADC_slow)],
+which needs at least four b-values. The row "Ranges" sets the bounds of the
+fit: min and max ADC in mm²/s for the monoexponential fit (empty means
+unbounded), the slow and fast ADC ranges for the biexponential fit (default
+0 to 0.003 and 0.003 to 0.2 mm²/s), min and max T2 in ms (max default
+5000 ms, min empty) and the T1 grid (min, max in ms and number of steps,
+default 10 to 10000 ms in 500 steps) with the T1 baseline. The row
+"Samples" fits only the samples from "from" to "to" (in the unit of the
+curve axis, ends included; empty means no limit) and sets the signal
+threshold: samples whose magnitude is at or below it are left out (empty
+means 1e-5 for ADC and T2 and every sample for T1). "Test fit" fits only
+the selected voxel, which helps to choose these settings before "Run fit". After
 "Run fit" the overlay is shown opaque on top, the map below it is hidden and
 the overlay range is set to the minimum and maximum of the fitted values; all
 three can be changed afterwards. Every "Run fit" is kept: the row "History"
-has one button per fit (number, model and the T2 bound or T1 baseline), and
+has one button per fit (number, model and its ranges and sample window), and
 a click shows that fit's map again and brings back its settings; the display
 settings stay as they are. Test fits of one voxel are not kept. The history
 lasts as long as the view. The shown result stays in the view until it is
@@ -915,10 +942,27 @@ also cumulative) for the unfiltered and filtered data, a straight line
 fitted from the signal end on, the signal end and a suggested signal end
 (noise onset). The tool chooses the time-domain filter along the acquired
 points ("None" keeps the points up to the signal end), a spatial Gaussian
-or Fermi k-space filter and the signal end (number or click on the plot);
-map and spectrum show the data reconstructed with that filter. "Confirm"
-stores ``scan.signal_end`` and ``scan.filter_params``; acquired data are
-never changed.
+or Fermi k-space filter and the signal end (number or click on the plot).
+Under "View", map and curve panel show the data reconstructed with that
+filter, the original data, or their difference (filtered minus original),
+in image or k-space and as spectrum or FID. "reference" adds the curve of
+the other data set at the selected voxel to the curve panel; "residual"
+draws the shown minus that curve below both, shifted like the fit
+residual. Beside the decay plot, two histograms show the filter residual
+(filtered minus original) of all voxels of the repetition, without the
+samples the filter left unchanged: its magnitude with the fitted Rayleigh
+density and its real and imaginary parts with the fitted Gaussian density
+(:func:`~hypermri.analysis.spectroscopy.signal_decay.signal_decay_residual_distributions`).
+If the filter removes only noise, the histograms follow both densities with
+the same width σ. "Confirm" stores ``scan.signal_end`` and ``scan.filter_params``;
+acquired data are never changed.
+
+The tool menu of ``plot_scan(csi)`` also lists "signal decay" when the
+CSI scan has its raw data (``rawdatajob0`` or ``fid``) loaded. The raw data
+are prepared when the tool is first chosen; while it is chosen, the view
+shows the reconstruction of the raw data with the chosen filter, and
+choosing another tool shows the data of the view again. Filter and choices
+are kept for the next time.
 
 .. code-block:: python
 

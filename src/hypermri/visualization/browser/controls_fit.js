@@ -128,6 +128,14 @@ function fitLineColour(row) {
   return FIT_LINE_COLOURS[row % FIT_LINE_COLOURS.length];
 }
 
+// Colour of a fitted line: that of the table row with its name, so a line
+// keeps its colour when rows above it are left out of the fit; `index` (its
+// place in the fit) when the table has no such row.
+function fitResultColour(peaks, name, index) {
+  const row = peaks.findIndex((peak) => peak.name === name);
+  return fitLineColour(row >= 0 ? row : index);
+}
+
 // Half width in Hz of the residual search range proposed after a fit.
 const RESIDUAL_HALF_WIDTH_HZ = 10;
 
@@ -244,7 +252,82 @@ const FIT_COLUMN_GROUPS = {
   coupling: "coupling",
 };
 
+// Settings of a table line that the other settings of the line override.
+// Returns null for a setting that acts; {text, title} for one without any
+// effect, whose input the table replaces by `text`; or {fallback: title} for
+// a typed start value that applies only to voxels without a value from the
+// earlier fit, whose input stays editable but is shown faded.
+function fitCellOverride(peak, column) {
+  const t2Window = peak.t2_from_fit && !peak.fixed_t2 && peak.t2_window_ms > 0;
+  switch (column) {
+    case "freq_range_hz":
+      if (peak.fixed_freq) {
+        return { text: "fixed", title: "No search range: the frequency is fixed at its start value" };
+      }
+      return null;
+    case "min_t2_ms":
+    case "max_t2_ms":
+      if (peak.fixed_t2) {
+        return { text: "fixed", title: "No T2* bounds: T2* is fixed at its start value" };
+      }
+      if (t2Window) {
+        return {
+          text: "window",
+          title: "Replaced by the T2* window (win ms) around each voxel's start value from the earlier fit",
+        };
+      }
+      return null;
+    case "t2_window_ms":
+      if (peak.fixed_t2) {
+        return { text: "fixed", title: "No T2* window: T2* is fixed at its start value" };
+      }
+      if (!peak.t2_from_fit) {
+        return { text: "–", title: "A window acts only with T2* from the earlier fit" };
+      }
+      return null;
+    case "freq_hz":
+      if (peak.freq_from_fit) {
+        return {
+          fallback:
+            "Start frequency comes from the earlier fit; this value is used only in voxels without one",
+        };
+      }
+      return null;
+    case "initial_t2_ms":
+      if (peak.t2_from_fit) {
+        return {
+          fallback: "Start T2* comes from the earlier fit; this value is used only in voxels without one",
+        };
+      }
+      return null;
+    default:
+      return null;
+  }
+}
+
+// Start value a fit run gives a seeded row in the selected voxel (Python
+// voxel_start_values), or null when the row keeps its typed start there.
+function fitVoxelStart(starts, row, column) {
+  const value = ((starts || [])[row] || {})[column];
+  return Number.isFinite(value) ? value : null;
+}
+
+// Shows in a faded start input the start value of the selected voxel; while
+// the input has focus it shows the typed value, which is what it edits.
+function showVoxelStart(input) {
+  if (document.activeElement === input) return;
+  const value = fitVoxelStart(input.hmStarts(), input.hmRow, input.hmColumn);
+  const shown = value === null ? input.hmTyped : value;
+  input.value = Number.isFinite(shown) ? String(Number(shown.toPrecision(6))) : "";
+  input.title =
+    value === null
+      ? `${input.hmFallback}. The selected voxel has none, so this typed value applies`
+      : `${input.hmFallback}. Start in the selected voxel: ${input.value}; ` +
+        `typed value ${Number(input.hmTyped.toPrecision(6))} (shown while editing)`;
+}
+
 function fitTable(v, peaks, advanced) {
+  v.fitStartInputs = [];
   const columns = advanced ? [...FIT_COLUMNS, ...FIT_COUPLING_COLUMNS] : FIT_COLUMNS;
   const table = element("table", "hm-csi-fit-table");
   // Group headings over neighbouring columns of one group.
@@ -275,6 +358,17 @@ function fitTable(v, peaks, advanced) {
     swatch.title = "Colour of this line's search range in the spectrum";
     line.append(swatch);
     for (const [, column, kind, title, group, width = NUMBER_WIDTH] of columns) {
+      const cell = element("td", `hm-csi-fit-col-${group}`);
+      const override = fitCellOverride(peak, column);
+      if (override && override.text) {
+        // Keeps the column width of the input it replaces.
+        const label = element("span", "hm-csi-fit-overridden", override.text);
+        label.style.minWidth = `${width}em`;
+        label.title = override.title;
+        cell.append(label);
+        line.append(cell);
+        continue;
+      }
       const edit = (value) => sendFit(v, "edit", { row, column, value });
       let input;
       if (kind === "check") {
@@ -294,9 +388,23 @@ function fitTable(v, peaks, advanced) {
         input.title = title;
         input.addEventListener("change", () => edit(input.value));
       }
-      // A window only acts on a line whose T2* starts from the earlier fit.
-      if (column === "t2_window_ms") input.disabled = !peak.t2_from_fit || peak.fixed_t2;
-      const cell = element("td", `hm-csi-fit-col-${group}`);
+      if (override && override.fallback) {
+        input.classList.add("hm-csi-fit-fallback");
+        input.title = override.fallback;
+        Object.assign(input, {
+          hmStarts: () => v.model.get("_fit_starts"),
+          hmRow: row,
+          hmColumn: column,
+          hmTyped: Number(peak[column]),
+          hmFallback: override.fallback,
+        });
+        input.addEventListener("focus", () => {
+          input.value = String(Number(input.hmTyped.toPrecision(6)));
+        });
+        input.addEventListener("blur", () => showVoxelStart(input));
+        showVoxelStart(input);
+        v.fitStartInputs.push(input);
+      }
       cell.append(input);
       line.append(cell);
     }
@@ -347,6 +455,7 @@ function resultAmplitude(value) {
 function fitResultTable(v) {
   const result = v.model.get("_fit_table") || {};
   const rows = result.rows || [];
+  const peaks = (v.model.get("_fit_tool") || {}).peaks || [];
   if (!rows.length) {
     return element("span", "hm-csi-mask-info", "Run a fit to see the values of the selected voxel.");
   }
@@ -360,7 +469,7 @@ function fitResultTable(v) {
   rows.forEach((row, index) => {
     const line = element("tr");
     const swatch = element("td", "hm-csi-fit-swatch");
-    swatch.style.background = fitLineColour(index);
+    swatch.style.background = fitResultColour(peaks, row.line, index);
     line.append(
       swatch,
       element("td", "", row.line),
@@ -389,8 +498,14 @@ function fitResultTable(v) {
   return box;
 }
 
-// The result table follows the selected voxel without rebuilding the tool.
+// The result table and the fitted peaks in the spectrum follow the selected
+// voxel without rebuilding the tool.
+function onFitStarts(v) {
+  for (const input of v.fitStartInputs || []) showVoxelStart(input);
+}
+
 function onFitTable(v) {
+  if (v.fitShowPeaks) drawCurvePanel(v);
   if (!v.fitResultHolder) return;
   v.fitResultHolder.replaceChildren(fitResultTable(v));
 }
@@ -503,6 +618,16 @@ function fitControls(v) {
       buildGroups(v, ["spectral_fit"]);
     },
   );
+  const showPeaks = fitCheckbox(
+    v.fitShowPeaks,
+    "Mark the fitted frequency of every line of the selected voxel in the spectrum; " +
+      "the search ranges are hidden meanwhile",
+    (checked) => {
+      v.fitShowPeaks = checked;
+      drawCurvePanel(v);
+    },
+  );
+  showPeaks.disabled = !settings.fitted;
   v.fitResultHolder = element("div", "hm-csi-fit-results-holder");
   v.fitResultHolder.append(fitResultTable(v));
 
@@ -527,6 +652,7 @@ function fitControls(v) {
           labelled("to", residualInputs[1]),
           residual,
           labelled("result table", showResults),
+          labelled("fitted peaks", showPeaks),
         ],
       ],
       ["History", "run", fitHistoryItems(v, settings)],

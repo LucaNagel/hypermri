@@ -97,6 +97,7 @@ __all__ = [
     "store_fit_on_scan",
     "stored_fit",
     "voxel_fit_table",
+    "voxel_start_values",
 ]
 
 # Fit names on a scan, as (results, parameters), in the order they are read:
@@ -1344,6 +1345,91 @@ def voxel_fit_table(fit_results: xr.Dataset, indices: dict[str, int]) -> dict[st
         "gauss_fwhm_hz": number(gauss),
         "gauss_status": gauss_status,
     }
+
+
+def voxel_start_values(
+    tool: FitToolState, earlier_fit: xr.Dataset | None, indices: dict[str, int]
+) -> list[dict[str, float | None]]:
+    """Return the start values a fit run gives each table row in one voxel.
+
+    A row that takes its start frequency or start T2* from the earlier fit
+    (:class:`LineSeeding`) starts in every voxel at a different value. This
+    function seeds a one-voxel copy of the table through the same path as
+    :func:`run_fit` (:func:`peak_fit_config`, then the seeding of
+    :func:`~hypermri.analysis.spectroscopy.fit_seeding.seed_start_values`),
+    so the values include the typed start in a voxel without an earlier
+    value and a seeded T2* moved into min/max. The browser shows them in
+    place of the typed starts of seeded rows.
+
+    Parameters
+    ----------
+    tool : FitToolState
+        Tool state with the table and the seeding flags. Not modified.
+    earlier_fit : xarray.Dataset or None
+        Earlier fit results of the shown voxels, as passed to
+        :func:`run_fit`: ``fit_freqs`` (Hz) and ``fit_t2s`` (s) over
+        ``metabolite`` and the voxel dimensions. Not modified.
+    indices : dict of str to int
+        Zero-based position of the voxel along the voxel dimensions of
+        ``fit_freqs``. Missing dimensions count as 0; indices outside a
+        dimension are clamped to it.
+
+    Returns
+    -------
+    list of dict
+        One dict per table row, in row order: ``freq_hz`` (Hz) for a row
+        with ``freq_from_fit`` and ``initial_t2_ms`` (ms) for a row with
+        ``t2_from_fit``, each the start value of the fit in this voxel. A
+        row without seeding gets an empty dict. All dicts are empty without
+        an earlier fit or when the earlier fit cannot seed the table (for
+        example a Voigt fit seeding a Lorentz fit).
+    """
+    empty: list[dict[str, float | None]] = [{} for _ in tool.peaks]
+    seeded_rows = [s.freq_from_fit or s.t2_from_fit for s in tool.seedings]
+    if earlier_fit is None or "fit_freqs" not in earlier_fit or not any(seeded_rows):
+        return empty
+    freqs = earlier_fit["fit_freqs"]
+    voxel = {
+        dim: min(max(int(indices.get(dim, 0)), 0), freqs.sizes[dim] - 1)
+        for dim in freqs.dims
+        if dim != "metabolite"
+    }
+    earlier_voxel = earlier_fit.isel(
+        {dim: index for dim, index in voxel.items() if dim in earlier_fit.dims}
+    )
+    config, _ = peak_fit_config(
+        tool.peaks,
+        freq_step_hz=1.0,
+        snr_threshold=tool.snr_threshold,
+        min_peak_separation_hz=float(tool.min_peak_separation_hz),
+        nsamplepoints=max(int(tool.nsamplepoints), 1),
+    )
+    line = ("metabolite", config["metabs"])
+    params = xr.Dataset(
+        {
+            "initial_freqs_hz": (line[0], config["metabs_freqs_hz"]),
+            "metabs_freq_ranges": (line[0], config["metabs_freq_ranges"]),
+            "initial_t2s_s": (line[0], config["initial_t2s_s"]),
+            "min_t2_s": (line[0], config["min_t2_s"]),
+            "max_t2_s": (line[0], config["max_t2_s"]),
+        },
+        coords={"metabolite": config["metabs"]},
+        attrs={"lineshape": tool.lineshape},
+    )
+    seeded, _ = _seeded_params(tool, params, earlier_voxel)
+    if seeded is params:
+        return empty
+    starts = []
+    for name, seeding in zip(config["metabs"], tool.seedings, strict=True):
+        row: dict[str, float | None] = {}
+        if seeding.freq_from_fit:
+            value = float(seeded["initial_freqs_hz"].sel(metabolite=name))
+            row["freq_hz"] = value if math.isfinite(value) else None
+        if seeding.t2_from_fit:
+            value = 1000.0 * float(seeded["initial_t2s_s"].sel(metabolite=name))
+            row["initial_t2_ms"] = value if math.isfinite(value) else None
+        starts.append(row)
+    return starts
 
 
 #: Quantities of the fitted lines in the time panel: the FID amplitude

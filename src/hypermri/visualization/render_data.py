@@ -3358,6 +3358,54 @@ FIT_RESIDUAL_ZERO_OVERLAY = "ResidualZero"
 _FIT_RESIDUAL_GAP_FRACTION = 0.05
 
 
+def shifted_residual(
+    signal: np.ndarray, reference: np.ndarray
+) -> tuple[np.ndarray, float] | None:
+    """Return ``signal - reference`` shifted below both curves.
+
+    The residual keeps its scale and is shifted down so that its maximum
+    lies 5 % of the span of both curves below their lowest finite sample,
+    as the fit residual of the curve panel is drawn.
+
+    Parameters
+    ----------
+    signal, reference : numpy.ndarray
+        Real curves of equal shape on the same axis and in the same unit,
+        for example the displayed magnitudes of the data and of the fit.
+
+    Returns
+    -------
+    tuple of (numpy.ndarray, float) or None
+        The shifted residual (same shape, float) and the shift that was
+        added, so ``shifted - shift`` is the residual itself. None when the
+        curves have no finite sample or the residual has none.
+
+    Raises
+    ------
+    ValueError
+        If the two curves differ in shape.
+    """
+    signal = np.asarray(signal, dtype=float)
+    reference = np.asarray(reference, dtype=float)
+    if signal.shape != reference.shape:
+        raise ValueError(
+            f"Residual: the curves have the shapes {signal.shape} and "
+            f"{reference.shape}; both must be sampled on the same axis."
+        )
+    residual = signal - reference
+    curves = np.concatenate([signal.ravel(), reference.ravel()])
+    curves = curves[np.isfinite(curves)]
+    if curves.size == 0 or not np.any(np.isfinite(residual)):
+        return None
+    span = float(curves.max() - curves.min()) or 1.0
+    offset = (
+        float(curves.min())
+        - _FIT_RESIDUAL_GAP_FRACTION * span
+        - float(np.nanmax(residual))
+    )
+    return residual + offset, offset
+
+
 def add_fit_residual_overlay(payload: RenderPayload, state: PlotState) -> None:
     """Draw the fit residual below the measured and fitted curves.
 
@@ -3410,19 +3458,14 @@ def add_fit_residual_overlay(payload: RenderPayload, state: PlotState) -> None:
     x_values = np.ravel(np.asarray(payload.spectral_x, dtype=float))
     if not signal.shape == fit_values.shape == x_values.shape:
         return
-    residual = signal - fit_values
+    shifted = shifted_residual(signal, fit_values)
+    if shifted is None:
+        return
+    shifted_values, offset = shifted
+    residual = shifted_values - offset
     curves = np.concatenate([signal, fit_values])
     curves = curves[np.isfinite(curves)]
-    if curves.size == 0 or not np.any(np.isfinite(residual)):
-        return
-
-    span = float(curves.max() - curves.min()) or 1.0
-    offset = (
-        float(curves.min())
-        - _FIT_RESIDUAL_GAP_FRACTION * span
-        - float(np.nanmax(residual))
-    )
-    payload.overlays[FIT_RESIDUAL_OVERLAY] = residual + offset
+    payload.overlays[FIT_RESIDUAL_OVERLAY] = shifted_values
     payload.overlays[FIT_RESIDUAL_ZERO_OVERLAY] = np.array([offset, offset])
     payload.metadata[f"overlay_x_{FIT_RESIDUAL_ZERO_OVERLAY}"] = np.array(
         [float(np.nanmin(x_values)), float(np.nanmax(x_values))]

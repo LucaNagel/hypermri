@@ -54,6 +54,7 @@ from hypermri.visualization.fit_tool import (
     set_fit_option,
     store_fit_on_scan,
     stored_fit,
+    voxel_start_values,
 )
 from hypermri.visualization.ideal_tool import (
     ECHO_DIM,
@@ -83,8 +84,11 @@ from hypermri.visualization.signal_decay_tool import (
     FILTER_OPTIONS,
     SignalDecayState,
     confirm_signal_decay,
+    new_signal_decay_state,
     set_signal_decay_option,
     signal_decay_filter_params,
+    signal_decay_reference_curves,
+    signal_decay_reference_name,
     signal_decay_settings,
 )
 from hypermri.visualization.spatial_overlay import (
@@ -210,6 +214,37 @@ class _Tools:
             "search_bands": self._search_bands(),
             "history": self._fit_history.browser_items(),
         }
+        self._update_fit_starts()
+
+    def _seeding_fit(self) -> xr.Dataset | None:
+        """Return the earlier fit that gives a spectral fit its start values.
+
+        Only an earlier fit with the repetition averaging of the fitted
+        spectra (:meth:`_fit_input`) seeds, because only then are its voxels
+        the same.
+        """
+        earlier = None if self._earlier_fit is None else self._earlier_fit[1]
+        averaged = self._averaged_repetitions()
+        if earlier is not None and averaged_range(earlier) != averaged:
+            return None
+        return earlier
+
+    def _update_fit_starts(self) -> None:
+        """Send the start values a fit run gives the table rows in the selected voxel.
+
+        Rows that start from the earlier fit start at a different value in
+        every voxel; the values come from
+        :func:`~hypermri.visualization.fit_tool.voxel_start_values`. Empty
+        while the spectral fit tool is not offered.
+        """
+        if not self._fit_tool_offered():
+            self._fit_starts = []
+            return
+        self._fit_starts = voxel_start_values(
+            self._fit_tool_state,
+            self._seeding_fit(),
+            self.state.spatial.slice_indices,
+        )
 
     def _search_bands(self) -> list[dict[str, list[float] | None]]:
         """Return the frequency search range of every table line.
@@ -352,11 +387,11 @@ class _Tools:
         the same averaging, because its voxels are the same.
         """
         data = self._fit_input()
-        earlier = None if self._earlier_fit is None else self._earlier_fit[1]
-        if earlier is not None and averaged_range(earlier) != averaged_range(data):
-            earlier = None
         fit_params, fit_results = run_fit(
-            self._fit_tool_state, data, scan=self._scan, earlier_fit=earlier
+            self._fit_tool_state,
+            data,
+            scan=self._scan,
+            earlier_fit=self._seeding_fit(),
         )
         carry_averaged_range(fit_params, data)
         carry_averaged_range(fit_results, data)
@@ -538,7 +573,7 @@ class _Tools:
         """Return the curve-fit model of the shown curve axis, or None."""
         if self._variable is not None:
             return None
-        return curve_model(self._data, self._curve_dim)
+        return curve_model(self._data, self._curve_dim, self._curve_fit_state)
 
     def _send_curve_fit_tool(self) -> None:
         """Send model and settings of the quantitative fit tool to the browser.
@@ -549,7 +584,7 @@ class _Tools:
         model = self._shown_curve_model()
         echoes = self._echoes_as_curve()
         if model is None and echoes is not None:
-            model = curve_model(echoes, ECHO_DIM)
+            model = curve_model(echoes, ECHO_DIM, self._curve_fit_state)
         self._curve_fit_tool = {
             **curve_fit_settings(self._curve_fit_state, model),
             "fitted": self._curve_fit is not None
@@ -716,10 +751,81 @@ class _Tools:
         self._filter_signal_decay()
         self.tool = "signal_decay"
 
-    def _send_signal_decay_tool(self) -> None:
-        """Send choices and decay curves of the signal-decay tool."""
+    def _scan_offers_signal_decay(self) -> bool:
+        """Return whether the scan of the view has CSI raw data for the tool.
+
+        True for a scan with ``plot_signal_decay`` (CSI) whose raw data
+        (``rawdatajob0`` or ``fid``) are loaded. Reads attributes only; the
+        raw data are prepared when the tool is first chosen.
+        """
+        scan = self._scan
+        if scan is None or not callable(getattr(scan, "plot_signal_decay", None)):
+            return False
+        handler = getattr(scan, "handler", None)
+        return any(
+            getattr(handler, name, None) is not None for name in ("rawdatajob0", "fid")
+        )
+
+    def _switch_signal_decay(self, chosen: bool) -> None:
+        """Show the filtered raw data while the tool is chosen in a scan view.
+
+        In a view of a CSI scan (not opened by
+        :func:`~hypermri.visualization.signal_decay.plot_signal_decay`),
+        choosing the tool the first time prepares the raw data of the scan
+        (:class:`~hypermri.visualization.signal_decay._SignalDecayData`,
+        no filter) and shows its reconstruction; choosing another tool shows
+        the data of the view again. Filter and choices are kept for the next
+        time. The raw data on the scan are never changed.
+        """
+        if self._signal_decay is not None and self._signal_decay_restore is None:
+            return
+        if chosen:
+            if self._signal_decay is None:
+                if not self._scan_offers_signal_decay():
+                    return
+                from hypermri.visualization.signal_decay import _SignalDecayData
+
+                try:
+                    prepared = _SignalDecayData(self._scan, None)
+                except (ValueError, RuntimeError, NotImplementedError) as error:
+                    self._signal_decay_prepare_error = (
+                        f"Signal decay: the raw data of the scan cannot be "
+                        f"prepared: {error}"
+                    )
+                    self._send_signal_decay_tool()
+                    return
+                self._signal_decay_restore = self._data
+                self._offer_signal_decay(prepared, new_signal_decay_state(prepared))
+            else:
+                self._signal_decay_restore = self._data
+                self._filter_signal_decay(refilter=False)
+            return
+        if self._signal_decay_restore is not None:
+            self._show_data(self._signal_decay_restore)
+
+    def _signal_decay_shows_raw_data(self) -> bool:
+        """Return whether the view shows the data of the signal-decay tool."""
         if self._signal_decay is None:
-            self._signal_decay_tool = {}
+            return False
+        return self._signal_decay_restore is None or self.tool == "signal_decay"
+
+    def _send_signal_decay_tool(self) -> None:
+        """Send choices and decay curves of the signal-decay tool.
+
+        Before the tool was first chosen in a view of a CSI scan with raw
+        data, only ``{"offered": True, "pending": True, "message"}`` is sent.
+        """
+        if self._signal_decay is None:
+            self._signal_decay_tool = (
+                {
+                    "offered": True,
+                    "pending": True,
+                    "message": self._signal_decay_prepare_error
+                    or "Preparing the raw data of the scan …",
+                }
+                if self._scan_offers_signal_decay()
+                else {}
+            )
             return
         prepared, state = self._signal_decay
         repetition = int(self.state.spatial.slice_indices.get("repetition_idx", 0))
@@ -735,8 +841,10 @@ class _Tools:
             name = str(content.get("name"))
             set_signal_decay_option(state, name, content.get("value"))
             state.message = ""
-            if name in FILTER_OPTIONS or name == "show_filtered":
-                self._filter_signal_decay(refilter=name != "show_filtered")
+            if name in FILTER_OPTIONS or name == "shown_data":
+                self._filter_signal_decay(refilter=name != "shown_data")
+            elif name in ("show_reference", "show_residual"):
+                self._update_signal_decay_reference()
         elif action == "confirm":
             if self._signal_decay_error is not None:
                 raise ValueError(
@@ -750,9 +858,11 @@ class _Tools:
     def _filter_signal_decay(self, *, refilter: bool = True) -> None:
         """Filter the raw data with the chosen filter and show the result.
 
-        The view shows the filtered reconstruction, or the unfiltered one
-        when ``show_filtered`` is off or the filter fails; the failure is
-        kept for the tool's message and disables "Confirm".
+        The view shows the reconstruction ``state.shown_data`` names
+        (filtered, original or their difference), or the original one when
+        the filter fails; the failure is kept for the tool's message and
+        disables "Confirm". Nothing is shown while another tool is chosen
+        in a scan view.
         """
         prepared, state = self._signal_decay
         if refilter:
@@ -765,12 +875,88 @@ class _Tools:
                 state.message = f"Filter failed: {error}"
             else:
                 self._signal_decay_error = None
-        shown = (
-            prepared.filtered
-            if state.show_filtered and self._signal_decay_error is None
-            else prepared.original
+        if self._signal_decay_error is None:
+            try:
+                shown = prepared.shown(state.shown_data)
+            except ValueError as error:
+                state.message = str(error)
+                shown = prepared.original
+        else:
+            shown = prepared.original
+        if self._signal_decay_shows_raw_data():
+            self._show_data(shown)
+
+    def _signal_decay_reference_data(self) -> xr.DataArray | None:
+        """Return the reference reconstruction of the signal-decay tool, or None.
+
+        None while the view does not show the data of the tool, the filter failed, the difference is
+        shown or neither reference nor residual is switched on.
+        """
+        if (
+            not self._signal_decay_shows_raw_data()
+            or self._signal_decay_error is not None
+        ):
+            return None
+        prepared, state = self._signal_decay
+        name = signal_decay_reference_name(state)
+        return None if name is None else prepared.shown(name)
+
+    def _update_signal_decay_reference(self) -> None:
+        """Send the reference curve and residual of the selected voxel.
+
+        The reference reconstruction is processed like the shown data (same
+        render state, spatial filter and image or k-space), once per render;
+        the curve of the selected voxel is then taken from its curve block,
+        so a new selection needs no new processing. Nothing is sent without
+        a curve panel, without reference (see
+        :func:`~hypermri.visualization.signal_decay_tool.signal_decay_reference_name`)
+        or when the reference block does not match the shown block.
+        """
+        reference = self._signal_decay_reference_data()
+        if reference is None or self._curve_dim is None:
+            self._signal_decay_reference_block = None
+            self._reference_curves = {}
+            return
+        cached = self._signal_decay_reference_block
+        if cached is None or cached[0] is not reference:
+            min_to_nan = self.state.spatial.min_to_nan
+            self.state.spatial.min_to_nan = False
+            try:
+                payload = self._model.get_render_payload(
+                    self._shown_data(data=reference),
+                    self.state,
+                    include_curve_block=True,
+                )
+            finally:
+                self.state.spatial.min_to_nan = min_to_nan
+            block = payload.curve_block
+            cached = (
+                reference,
+                None if block is None else np.asarray(block, dtype=float),
+            )
+            self._signal_decay_reference_block = cached
+        block = cached[1]
+        if block is None or block.shape != self._plane_curves.shape:
+            self._reference_curves = {}
+            return
+        selection = self._selection_from_state(n_curve=max(self._curve_x.size, 1))
+        row, column = selection["row"], selection["column"]
+        curves = signal_decay_reference_curves(
+            self._signal_decay[1],
+            self._curve_x,
+            self._plane_curves[row, column],
+            block[row, column],
         )
-        self._show_data(shown)
+        self._reference_curves = (
+            {
+                "row": row,
+                "column": column,
+                "x": self._curve_x.tolist(),
+                "curves": curves,
+            }
+            if curves
+            else {}
+        )
 
     # ── IDEAL tool ─────────────────────────────────────────────────────
 

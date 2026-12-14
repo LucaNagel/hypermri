@@ -398,6 +398,8 @@ class _Rendering:
             finally:
                 self._applying_python_selection = False
             self._update_fit_curves(force=True)
+            self._signal_decay_reference_block = None
+            self._update_signal_decay_reference()
             self._update_other_metabolite(force=True)
             self._slice_lines = self._current_slice_lines()
             self._pointer_plane = self._current_pointer_plane()

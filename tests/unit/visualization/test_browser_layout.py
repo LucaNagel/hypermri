@@ -1149,3 +1149,172 @@ def test_curve_panel_draws_the_repetition_spread_below_the_mean():
         "tonexty",
         [],
     ]
+
+
+def test_fit_table_marks_settings_that_other_settings_override():
+    script = browser_script()
+    helper = re.search(
+        r"function fitCellOverride\(peak, column\) \{(.*?)\n\}", script, re.S
+    )
+    table = re.search(
+        r"function fitTable\(v, peaks, advanced\) \{(.*?)\n\}", script, re.S
+    )
+    assert "fitCellOverride(peak, column)" in table.group(1)
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    body = """
+    const plain = { fixed_freq: false, fixed_t2: false, freq_from_fit: false,
+      t2_from_fit: false, t2_window_ms: 0 };
+    const cell = (changes, column) => {
+      const result = fitCellOverride({ ...plain, ...changes }, column);
+      return result === null ? null : (result.text || "fallback");
+    };
+    console.log(JSON.stringify([
+      cell({}, "freq_range_hz"),
+      cell({ fixed_freq: true }, "freq_range_hz"),
+      cell({ fixed_t2: true }, "min_t2_ms"),
+      cell({ fixed_t2: true }, "max_t2_ms"),
+      cell({ fixed_t2: true, t2_from_fit: true }, "t2_window_ms"),
+      cell({}, "t2_window_ms"),
+      cell({ t2_from_fit: true }, "t2_window_ms"),
+      cell({ t2_from_fit: true }, "min_t2_ms"),
+      cell({ t2_from_fit: true, t2_window_ms: 4 }, "min_t2_ms"),
+      cell({}, "freq_hz"),
+      cell({ freq_from_fit: true }, "freq_hz"),
+      cell({ t2_from_fit: true }, "initial_t2_ms"),
+      cell({ fixed_freq: true }, "freq_hz"),
+    ]));
+    """
+    result = subprocess.run(
+        [node],
+        input=helper.group(0) + body,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    # A fixed frequency has no search range and a fixed T2* no bounds or
+    # window; a T2* window replaces min/max; a start from the earlier fit
+    # leaves the typed start only as fallback for voxels without one.
+    assert json.loads(result.stdout) == [
+        None,
+        "fixed",
+        "fixed",
+        "fixed",
+        "fixed",
+        "–",
+        None,
+        None,
+        "window",
+        None,
+        "fallback",
+        "fallback",
+        None,
+    ]
+
+
+def test_fitted_peaks_replace_the_search_ranges_in_the_spectrum():
+    script = browser_script()
+    names = [
+        "fitLineColour",
+        "fitResultColour",
+        "searchBandShapes",
+        "fittedPeakShapes",
+        "fitToolShapes",
+    ]
+    parts = [
+        re.search(rf"function {name}\(.*?\) \{{.*?\n\}}", script, re.S).group(0)
+        for name in names
+    ]
+    assert "...fitToolShapes(v)," in script
+    assert 'labelled("fitted peaks", showPeaks)' in script
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    colours = re.search(r"const FIT_LINE_COLOURS = \[.*?\];", script, re.S).group(0)
+    body = """
+    const state = {
+      tool: "spectral_fit",
+      _controls: { spec_unit: "ppm", processing: {} },
+      _fit_tool: {
+        peaks: [{ name: "pyruvate", fit: false }, { name: "lactate" }],
+        search_bands: [{ Hz: [-5, 5], ppm: [170, 172] }, { Hz: [385, 395], ppm: [182, 184] }],
+      },
+      _fit_table: { rows: [{ line: "lactate", freq_hz: 391, freq_ppm: 183.2 }] },
+    };
+    const v = { fitShowPeaks: false, view: { spectroscopic: true },
+      model: { get: (name) => state[name] } };
+    const kinds = () => fitToolShapes(v).map((shape) => shape.type);
+    const off = kinds();
+    v.fitShowPeaks = true;
+    const shape = fitToolShapes(v)[0];
+    state._controls.spec_unit = "Hz";
+    const hz = fitToolShapes(v)[0].x0;
+    state._fit_table = {};
+    const noFit = kinds();
+    console.log(JSON.stringify([
+      off, shape.type, shape.x0, shape.label.text, shape.line.color === fitLineColour(1),
+      hz, noFit,
+    ]));
+    """
+    result = subprocess.run(
+        [node],
+        input=colours + "\n".join(parts) + body,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    # Off: the search range of every line in the fit. On: one dashed line at
+    # the fitted frequency in the shown unit, in the colour of its table row,
+    # instead of the ranges; without a fit the ranges come back.
+    assert json.loads(result.stdout) == [
+        ["rect"],
+        "line",
+        183.2,
+        "lactate",
+        True,
+        391,
+        ["rect"],
+    ]
+
+
+def test_faded_start_inputs_show_the_start_of_the_selected_voxel():
+    script = browser_script()
+    helpers = "\n".join(
+        re.search(rf"function {name}\(.*?\n\}}", script, re.S).group(0)
+        for name in ("fitVoxelStart", "showVoxelStart")
+    )
+    assert '"change:_fit_starts": onFitStarts' in script
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    body = """
+    globalThis.document = { activeElement: null };
+    let starts = [{ freq_hz: 183.25 }, {}];
+    const input = (row) => ({ hmStarts: () => starts, hmRow: row,
+      hmColumn: "freq_hz", hmTyped: 180, hmFallback: "From the earlier fit" });
+    const seeded = input(0);
+    const unseeded = input(1);
+    showVoxelStart(seeded);
+    showVoxelStart(unseeded);
+    const before = [seeded.value, unseeded.value, seeded.title.includes("180")];
+    starts = [{ freq_hz: 190 }, {}];
+    document.activeElement = seeded;
+    showVoxelStart(seeded);
+    const focused = seeded.value;
+    document.activeElement = null;
+    showVoxelStart(seeded);
+    console.log(JSON.stringify([...before, focused, seeded.value,
+      fitVoxelStart(undefined, 0, "freq_hz")]));
+    """
+    result = subprocess.run(
+        [node],
+        input=helpers + body,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert json.loads(result.stdout) == ["183.25", "180", True, "183.25", "190", None]
