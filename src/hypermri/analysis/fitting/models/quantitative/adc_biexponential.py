@@ -199,6 +199,7 @@ def prepare_adc_biexp_fit_params_dataset(
     if return_params_info:
         return None
     attrs = {
+        # fit_type duplicates model_id and is to be replaced by it.
         "fit_type": MODEL_ID,
         "model_id": MODEL_ID,
         "model_name": RESULT_MODEL_NAME,

@@ -180,8 +180,9 @@ def prepare_ideal_fit_params_dataset(
     attrs = dict(base_attrs or {})
     attrs.update(
         {
-            "fit_type": "ideal",
-            "model_id": "ideal",
+            # fit_type duplicates model_id and is to be replaced by it.
+            "fit_type": MODEL_ID,
+            "model_id": MODEL_ID,
             "model_name": RESULT_MODEL_NAME,
             "relative_frequencies_Hz": _resolve_relative_frequencies(fit_params),
             "echo_spacing_s": fit_params.get("echo_spacing_s"),

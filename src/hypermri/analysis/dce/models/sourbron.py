@@ -630,8 +630,9 @@ def prepare_sourbron_fit_params_dataset(
     time_points_s = fit_params.get("time_points_s", data.coords.get(dynamic_dim, None))
     attrs.update(
         {
-            "fit_type": "sourbron",
-            "model_id": "sourbron",
+            # fit_type duplicates model_id and is to be replaced by it.
+            "fit_type": MODEL_ID,
+            "model_id": MODEL_ID,
             "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "time_points_s": time_points_s,

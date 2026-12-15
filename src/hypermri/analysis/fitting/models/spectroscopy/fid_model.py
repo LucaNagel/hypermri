@@ -526,7 +526,8 @@ def def_fit_params(
     attrs = {
         **fit_params,
         "model_name": RESULT_MODEL_NAME,
-        "fit_type": "fid_pseudo_inv",
+        # fit_type is to be replaced by model_id, the name used by the other models.
+        "fit_type": MODEL_ID,
     }
 
     spectral_dim = attrs.get("spectral_dim", "acquisition_idx")

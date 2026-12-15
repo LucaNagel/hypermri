@@ -17,6 +17,18 @@ response or review time is guaranteed.
    contact details, or research data that is not explicitly cleared for public
    release.
 
+## Docstrings
+
+Every public module, class, function and method has a NumPy-style docstring.
+It starts with a one-line summary and documents every parameter, the result
+and the expected exceptions, with units, array dimensions and their order,
+and the failure behaviour (for example which voxels become NaN).
+
+Each docstring is self-contained: it describes the object's own behaviour
+completely instead of by comparison with another function, solver or model
+(not "as for the default solver"). A `See Also` entry or a link for further
+reading is fine, but the description must not depend on it.
+
 Changes to numerical methods should identify the scientific reference, expected
 result, and tolerance used for validation. A result must not be presented as a
 new scientific reference value until the maintainer has reviewed it.

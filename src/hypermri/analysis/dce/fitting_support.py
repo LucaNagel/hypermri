@@ -1038,6 +1038,7 @@ def fit_two_c_irf_model(
     dataset.attrs.update(
         {
             "dynamic_dim": "repetition_idx",
+            # fit_type is to be replaced by model_id, the name used by the other models.
             "fit_type": "2c_irf",
             "model_name": "2c_irf",
             "model_equation": (
@@ -1150,6 +1151,7 @@ def fit_empirical_log_logistic_model(
     dataset.attrs.update(
         {
             "dynamic_dim": "repetition_idx",
+            # fit_type is to be replaced by model_id, the name used by the other models.
             "fit_type": "empirical_log_logistic",
             "model_name": "empirical_log_logistic",
             "model_equation": _EMPIRICAL_LOG_LOGISTIC_MODEL_EQUATION,

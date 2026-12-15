@@ -192,6 +192,7 @@ def prepare_t2_fit_params_dataset(
     if return_params_info:
         return None
     attrs = {
+        # fit_type duplicates model_id and is to be replaced by it.
         "fit_type": MODEL_ID,
         "model_id": MODEL_ID,
         "model_name": RESULT_MODEL_NAME,
@@ -266,8 +267,8 @@ def fit_t2_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Datase
     """Fit T2 for every voxel at once via a vectorized golden-section search.
 
     Only finite magnitudes above the signal threshold are fitted, in float64
-    and seconds. As for the default solver, a voxel with fewer than three such
-    echoes or without two distinct echo times is NaN. T2 is searched between
+    and seconds. A voxel with fewer than three such echoes or without two
+    distinct echo times is NaN. T2 is searched between
     ``minimum_t2_ms`` and ``maximum_t2_ms`` of the prepared settings. The
     search assumes one minimum of the squared residuals in that range. S0
     follows in closed form and is never negative, because magnitudes are not.

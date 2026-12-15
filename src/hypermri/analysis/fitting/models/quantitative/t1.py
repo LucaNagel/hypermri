@@ -150,8 +150,9 @@ def prepare_t1_fit_params_dataset(
     dynamic_dim = fit_params.get("dynamic_dim", "inversion_idx")
     attrs.update(
         {
-            "fit_type": "t1",
-            "model_id": "t1",
+            # fit_type duplicates model_id and is to be replaced by it.
+            "fit_type": MODEL_ID,
+            "model_id": MODEL_ID,
             "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "t1_values_s": t1_values_s,

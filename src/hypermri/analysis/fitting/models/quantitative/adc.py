@@ -26,6 +26,7 @@ MODEL_EQUATION = "s0 * exp(-b * adc)"
 OUTPUT_PARAM_NAMES = ["adc", "s0", "rss_adc"]
 # Samples are kept strictly above it, so 0 leaves out only exact zeros (log(0)).
 _DEFAULT_SIGNAL_THRESHOLD = 0.0
+_MINIMUM_VALID_SAMPLES = 2
 
 
 def get_adc_params_info() -> dict[str, object]:
@@ -65,8 +66,9 @@ def prepare_adc_fit_params_dataset(
     dynamic_dim = fit_params.get("dynamic_dim", "bvalue_idx")
     attrs.update(
         {
-            "fit_type": "adc",
-            "model_id": "adc",
+            # fit_type duplicates model_id and is to be replaced by it.
+            "fit_type": MODEL_ID,
+            "model_id": MODEL_ID,
             "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "signal_threshold": fit_params.get(
@@ -150,7 +152,7 @@ def fit_adc_monoexponential_helper(
     magnitude_signal = np.abs(signal)
     valid_indices = (magnitude_signal > signal_threshold) & (b_values >= 0)
 
-    if np.sum(valid_indices) < 2:
+    if np.sum(valid_indices) < _MINIMUM_VALID_SAMPLES:
         return {"adc": np.nan, "s0": np.nan, "rss_adc": np.nan}
 
     b_values_filt = b_values[valid_indices]

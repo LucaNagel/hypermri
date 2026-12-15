@@ -133,8 +133,9 @@ def prepare_b1_fit_params_dataset(
     attrs = dict(base_attrs or {})
     attrs.update(
         {
-            "fit_type": "b1",
-            "model_id": "b1",
+            # fit_type duplicates model_id and is to be replaced by it.
+            "fit_type": MODEL_ID,
+            "model_id": MODEL_ID,
             "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "refpower_W": power_values,
