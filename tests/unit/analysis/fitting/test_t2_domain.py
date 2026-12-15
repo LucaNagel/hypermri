@@ -48,7 +48,7 @@ def test_t2_recovery_labels_reconstruction_and_preservation(transpose, complex_s
     assert result.t2.attrs["unit"] == "ms"
     assert result.rss_t2.attrs["unit"] == "(a.u.)^2"
     assert result.attrs["fit_uncertainty"] == "not calculated"
-    assert result.attrs["minimum_valid_echoes"] == 3
+    assert result.attrs["minimum_valid_echoes"] == 2
     assert result.attrs["fit_package_version"]
     prediction = result.hp.reconstruct()
     xr.testing.assert_allclose(
@@ -107,7 +107,7 @@ def test_t2_serial_threaded_and_generic_routes_agree():
 
 
 @pytest.mark.parametrize(
-    "values", [[0, 0, 0, 0, 0], [np.nan] * 5, [np.inf] * 5, [1, 0.5, 0, 0, 0]]
+    "values", [[0, 0, 0, 0, 0], [np.nan] * 5, [np.inf] * 5, [1, 0, 0, 0, 0]]
 )
 def test_t2_invalid_or_insufficient_echo_signal_yields_nan(values):
     data = _echo_data().isel(voxel=0).copy()
@@ -154,7 +154,7 @@ def test_t2_rejects_invalid_echo_coordinates(change):
             echo_idx=("echo_idx", [np.nan, 0.02, 0.04, 0.08, 0.16], {"unit": "s"})
         )
     elif change == "short":
-        data = data.isel(echo_idx=slice(2))
+        data = data.isel(echo_idx=slice(1))
     elif change == "constant":
         data = data.assign_coords(echo_idx=("echo_idx", [0.01] * 5, {"unit": "s"}))
     with pytest.raises(ValueError):

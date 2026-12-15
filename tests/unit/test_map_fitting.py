@@ -504,7 +504,7 @@ def test_selected_scanner_echo_times_override_method_without_guessed_source(
 @pytest.mark.parametrize(
     "change,reason",
     [
-        ("single", "three"),
+        ("single", "two"),
         ("missing", "EffectiveTE"),
         ("wrong", "differ"),
         ("indices", "unit"),

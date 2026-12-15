@@ -138,7 +138,7 @@ def test_axis_check_needs_the_coordinate_along_the_curve():
     ("coord", "message"),
     [
         (("echo_idx", [0.01, 0.02, 0.04], {"unit": "ms"}), "unit"),
-        (("echo_idx", [0.01, 0.01, 0.04], {"unit": "s"}), "distinct"),
+        (("echo_idx", [0.01, 0.01, 0.01], {"unit": "s"}), "distinct"),
         (("echo_idx", [0.01, np.nan, 0.04], {"unit": "s"}), "finite"),
     ],
 )

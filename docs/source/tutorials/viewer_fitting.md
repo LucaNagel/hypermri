@@ -164,8 +164,8 @@ with the echo time $t$ in s and $T_2$ reported in ms.
 nonlinear least squares in signal space, without an offset. A log-linear fit
 gives the start values. The bounds are $S_0 \ge 0$ and
 $0 < T_2 \le$ `maximum_t2_ms`. The echo times come from the coordinate of
-`echo_idx`, which must have the unit `s`; at least three echoes per voxel
-must lie above the threshold.
+`echo_idx`, which must have the unit `s`; at least two echoes per voxel,
+at different echo times, must lie above the threshold.
 
 | Option ({class}`~hypermri.analysis.quantitative.T2FitOptions`) | Default | Meaning |
 | --- | --- | --- |

@@ -341,8 +341,8 @@ def fit_t2(
     ----------
     data : xarray.DataArray
         Real or complex echo images. The dynamic coordinate (default echo_idx)
-        must declare unit='s', contain at least three finite nonnegative echo
-        times and at least two distinct times. All other dimensions are fitted
+        must declare unit='s' and contain at least two finite nonnegative echo
+        times, two of them distinct. All other dimensions are fitted
         independently, retaining their order, coordinates and orientation.
     fit_params : T2FitOptions or dict or xarray.Dataset or None, optional
         Signal threshold, upper T2 bound in ms, dynamic_dim and shared worker
@@ -380,8 +380,9 @@ def fit_t2(
     The bound is applied during optimization and recorded as maximum_t2_s in
     result attributes. A voxel whose T2 lies at the bound decays more slowly
     than the bound allows; raise the bound or treat its T2 as a lower limit.
-    Only finite magnitudes strictly above threshold participate; at least three
-    valid echoes and two distinct times are required per voxel. A log regression
+    Only finite magnitudes strictly above threshold participate; at least two
+    valid echoes at distinct times are required per voxel; with exactly two
+    the fit passes through both and rss_t2 is 0. A log regression
     initializes the signal-space solver.
     Signal normalization improves conditioning without changing the RSS objective.
     Internal times and optimization use seconds; one model-owned conversion

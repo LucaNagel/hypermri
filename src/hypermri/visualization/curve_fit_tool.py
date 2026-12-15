@@ -184,7 +184,7 @@ CURVE_MODELS: dict[str, CurveModel] = {
             "s",
             "t2",
             "ms",
-            3,
+            2,
             "S(TE) = S0 · exp(−TE / T2)",
             "Nonlinear least squares of the magnitude, with T2 between min and max T2.",
         ),

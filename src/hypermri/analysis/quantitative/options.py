@@ -225,7 +225,7 @@ class T2FitOptions:
     -----
     Frozen settings; construction reads no data and creates no cache. Validation
     occurs before fitting. The approved model uses unweighted nonlinear least
-    squares in magnitude signal space, no offset, all echoes, at least three
+    squares in magnitude signal space, no offset, all echoes, at least two
     valid echoes, S0 >= 0 and 0 < T2 <= ``maximum_t2_ms``. S0 has no finite
     upper bound. The map is ms; internal time is seconds. No uncertainty is
     calculated.
