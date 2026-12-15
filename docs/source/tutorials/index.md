@@ -26,6 +26,7 @@ pyruvate_phip_rat_kidney
 loading
 reconstruction
 spectroscopy_fitting
+dce_fitting
 viewer
 viewer_fitting
 ```
@@ -96,6 +97,19 @@ reconstruction options and where a result came from.
 ```
 
 Fit a synthetic two-peak FID, check the fit and estimate uncertainties.
+Runs without any downloaded data.
+:::
+
+:::{grid-item-card} {octicon}`graph` DCE fitting
+:link: dce_fitting
+:link-type: doc
+
+```{raw} html
+<img class="hm-card-thumb" src="../_static/thumbnails/dce_fitting.png"
+     alt="Tissue concentration curve with its Tofts fit" loading="lazy" onerror="this.remove()">
+```
+
+DCE models with references, S0, excluded time points and the fit options.
 Runs without any downloaded data.
 :::
 

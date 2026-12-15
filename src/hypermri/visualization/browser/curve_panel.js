@@ -170,17 +170,29 @@ function spreadTraces(v, row, column) {
 
 // Traces of a curve set `{row, column, x, curves}` from Python
 // (`_fit_curves`, `_reference_curves`) when it belongs to the selected voxel.
+// A curve is `{name, y, color}` with an optional own axis `x`, a line style
+// `dash` or a marker symbol `marker` (drawn as markers without a line).
 function curveSetTraces(fit, row, column) {
   if (!fit.curves || fit.row !== row || fit.column !== column) return [];
-  return fit.curves.map((curve) => ({
-    type: "scatter",
-    mode: "lines",
-    name: curve.name,
-    x: curve.x || fit.x,
-    y: curve.y,
-    line: { width: curve.dash ? 1 : 1.3, color: curve.color, dash: curve.dash || "solid" },
-    hovertemplate: `${curve.name}: %{y:.4g}<extra></extra>`,
-  }));
+  return fit.curves.map((curve) => {
+    const trace = {
+      type: "scatter",
+      name: curve.name,
+      x: curve.x || fit.x,
+      y: curve.y,
+      hovertemplate: `${curve.name}: %{y:.4g}<extra></extra>`,
+    };
+    // A curve with a marker symbol marks single samples, for example the
+    // frames a DCE fit left out.
+    if (curve.marker) {
+      trace.mode = "markers";
+      trace.marker = { symbol: curve.marker, size: 8, color: curve.color, line: { width: 1.5, color: curve.color } };
+      return trace;
+    }
+    trace.mode = "lines";
+    trace.line = { width: curve.dash ? 1 : 1.3, color: curve.color, dash: curve.dash || "solid" };
+    return trace;
+  });
 }
 
 // While the spectral fit tool is open: the frequency search range of every table

@@ -34,6 +34,7 @@ from hypermri.visualization.metabolite_split import (
 from hypermri.visualization.render_data import (
     FIT_RESIDUAL_OVERLAY,
     FIT_RESIDUAL_ZERO_OVERLAY,
+    _is_dce_signal_fit,
     add_fit_residual_overlay,
 )
 from hypermri.visualization.saved_fits import (
@@ -368,6 +369,13 @@ class _FitResults:
             if self._curve_dim == SPECTRAL_DIM and self.state.spectral.show_fit
             else {}
         )
+        if self._curve_dim != SPECTRAL_DIM and self.state.spectral.show_fit:
+            # A Tofts DCE fit is drawn over the time course in signal units.
+            fits = {
+                name: fit
+                for name, fit in self._fit_datasets().items()
+                if _is_dce_signal_fit(fit, self._curve_dim)
+            }
         if self._curve_dim == SPECTRAL_DIM and self.state.overlay.visible:
             fits.update(
                 {
@@ -594,7 +602,9 @@ class _FitResults:
         With ``residual`` and ``state.spectral.show_fit_residual``, the fit
         residual and its zero line follow, shifted below the curves as in
         ``plot`` (:func:`add_fit_residual_overlay`); a curve on its own axis,
-        such as the two-point zero line, carries that axis as ``x``.
+        such as the two-point zero line, carries that axis as ``x``. A
+        curve drawn as markers only, such as the frames a DCE fit left out,
+        carries the Plotly marker symbol as ``marker``.
 
         Raises
         ------
@@ -629,6 +639,7 @@ class _FitResults:
                 number % len(OVERLAY_SPECTRUM_COLOURS)
             ]
         labels = payload.metadata.get("spectral_overlay_legend_labels", {})
+        markers = payload.metadata.get("overlay_markers", {})
         curves = []
         for name, y in payload.overlays.items():
             if y is None:
@@ -651,5 +662,7 @@ class _FitResults:
                 continue
             if name == FIT_RESIDUAL_ZERO_OVERLAY:
                 curve["dash"] = "dash"
+            if name in markers:
+                curve["marker"] = markers[name]
             curves.append(curve)
         return x, curves
