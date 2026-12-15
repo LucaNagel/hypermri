@@ -35,13 +35,13 @@ def _fitted_case(case, transpose=False):
         field = field.transpose()
     names = {
         "patlak": {"K_trans": 0.003, "Vp": 0.08},
-        "tofts_1comp": {"Ktrans_1c": 0.005, "kep_1c": 0.02, "rss_1c": 0.01},
+        "tofts_1comp": {"Ktrans_1comp": 0.005, "kep_1comp": 0.02, "rss_1comp": 0.01},
         "tofts_2comp": {
-            "Ktrans_2c": 0.005,
-            "kep_2c": 0.02,
-            "vp_2c": 0.08,
-            "ve_2c": 0.25,
-            "rss_2c": 0.001,
+            "Ktrans_2comp": 0.005,
+            "kep_2comp": 0.02,
+            "vp_2comp": 0.08,
+            "ve_2comp": 0.25,
+            "rss_2comp": 0.001,
         },
         "sourbron": {"vp": 0.25, "Ft": 0.03, "Tt": 60.0},
         "sourbron_tp": {"vp": 0.25, "Ft": 0.03, "Tt": 60.0, "Tp": 5.0},
@@ -93,14 +93,14 @@ def _named_reconstruction(dataset, times, plasma, model):
             **{
                 name: dataset.get(name)
                 for name in (
-                    "Ktrans_1c",
-                    "kep_1c",
-                    "Ktrans_2c",
-                    "kep_2c",
-                    "vp_2c",
-                    "ve_2c",
-                    "rss_1c",
-                    "rss_2c",
+                    "Ktrans_1comp",
+                    "kep_1comp",
+                    "Ktrans_2comp",
+                    "kep_2comp",
+                    "vp_2comp",
+                    "ve_2comp",
+                    "rss_1comp",
+                    "rss_2comp",
                 )
             },
         )

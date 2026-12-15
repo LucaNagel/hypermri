@@ -14,7 +14,7 @@ from .fitting_support import (
     select_fit_window,
     two_c_irf_model,
 )
-from .pipeline import run_dce_pipeline  # , run_dce_pipeline_legacy_signal_fit
+from .pipeline import run_dce_pipeline
 from .preprocessing import (
     align_t1_to_dce_grid,
     combine_multichannel_data,
@@ -40,7 +40,6 @@ __all__ = [
     "prepare_dce_metadata",
     "two_c_irf_model",
     "run_dce_pipeline",
-    # "run_dce_pipeline_legacy_signal_fit",
     "select_fit_window",
     "standardize_t1_map_units",
     "validate_aif",

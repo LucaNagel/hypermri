@@ -24,7 +24,12 @@ def _prepare_dce_params(data, model_id, fit_params=None, return_params_info=Fals
 
 
 def _fit_dce_maps(data, model_id, fit_params=None, return_params_info=False):
-    """Prepare once and run the existing model callback through one voxel loop."""
+    """Prepare once and run the existing model callback through one voxel loop.
+
+    With ``return_params_info`` the options are prepared and validated, and
+    None is returned without fitting; the public ``fit`` documents this
+    validation-only mode.
+    """
     if not isinstance(fit_params, xr.Dataset):
         fit_params = _prepare_dce_params(data, model_id, fit_params)
     if return_params_info:

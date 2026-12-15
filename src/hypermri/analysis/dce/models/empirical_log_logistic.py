@@ -47,6 +47,8 @@ class EmpiricalLogLogisticFitOptions:
         Explicit sample indices; negative entries follow NumPy indexing.
     fit_times_s : tuple[float, ...] | None, optional
         Requested times in seconds; select the nearest sample, first on ties.
+        Times more than half a sample spacing outside the acquisition raise
+        ``ValueError`` when the window is built.
     initial_parameters : tuple[float, ...] | None, optional
         Initial parameters in the order and units described below.
     lower_bounds : tuple[float, ...] | None, optional

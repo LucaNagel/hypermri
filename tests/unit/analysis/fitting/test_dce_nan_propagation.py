@@ -92,10 +92,14 @@ def test_run_dce_pipeline_tofts_returns_nan_params_when_signal_contains_nan():
     )
 
     assert np.isnan(
-        float(result["Ktrans_1c"].isel(read_idx=0, phase_idx=0, slice_idx=0))
+        float(result["Ktrans_1comp"].isel(read_idx=0, phase_idx=0, slice_idx=0))
     )
-    assert np.isnan(float(result["kep_1c"].isel(read_idx=0, phase_idx=0, slice_idx=0)))
-    assert np.isnan(float(result["rss_1c"].isel(read_idx=0, phase_idx=0, slice_idx=0)))
+    assert np.isnan(
+        float(result["kep_1comp"].isel(read_idx=0, phase_idx=0, slice_idx=0))
+    )
+    assert np.isnan(
+        float(result["rss_1comp"].isel(read_idx=0, phase_idx=0, slice_idx=0))
+    )
 
 
 def test_run_dce_pipeline_empirical_log_logistic_does_not_require_t1():

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from typing import Any
 
 import numpy as np
 import xarray as xr
@@ -16,6 +17,155 @@ from .shared import (
     _spatial_template,
     _to_numpy,
 )
+
+
+def _dce_signal_magnitude(dce_data: xr.DataArray) -> xr.DataArray:
+    """Return the magnitude of a complex DCE signal series.
+
+    The conversion from signal to contrast concentration needs a real,
+    non-negative signal, so complex reconstructions are reduced to their
+    magnitude once, before channel combination, baseline estimation, AIF
+    extraction and motion correction. Real input is returned unchanged.
+
+    Parameters
+    ----------
+    dce_data : xr.DataArray
+        DCE signal series in arbitrary scanner units, with any dimensions.
+
+    Returns
+    -------
+    xr.DataArray
+        ``dce_data`` itself when it is real. For complex input, a new array
+        ``abs(dce_data)`` with the same dimensions, coordinates, name and
+        attributes; complex64 becomes float32 and complex128 becomes float64.
+        The input is not modified, and lazy (dask) data stays lazy.
+
+    Examples
+    --------
+    >>> data = xr.DataArray([3 + 4j, -5 + 0j], dims="repetition_idx")
+    >>> _dce_signal_magnitude(data).values
+    array([5., 5.])
+    """
+    if not np.iscomplexobj(dce_data):
+        return dce_data
+    return np.abs(dce_data).assign_attrs(dce_data.attrs).rename(dce_data.name)
+
+
+def _scan_data(scan: Any, *, argument_name: str) -> xr.DataArray:
+    """Return the primary reconstruction of a loaded scan for a DCE pipeline."""
+    data = getattr(scan, "primary_data", None)
+    if not isinstance(data, xr.DataArray):
+        raise TypeError(
+            f"{argument_name} must be a loaded scan with reconstructed data "
+            f"(scan.primary_data); got {type(scan).__name__}. Pass a "
+            "DataArray through the matching *_data argument instead."
+        )
+    return data
+
+
+def _resolve_dce_scan_inputs(
+    *,
+    dce_data: xr.DataArray | None,
+    dce_scan: Any | None,
+    t1_data: xr.DataArray | None,
+    t1_scan: Any | None,
+    tr_s: float | None,
+    fa_deg: float | None,
+    time_points_s: np.ndarray | xr.DataArray | None,
+    aif_times: np.ndarray | xr.DataArray | None,
+) -> dict:
+    """Choose the DCE and T1 inputs of a pipeline from data or loaded scans.
+
+    Exactly one of ``dce_data`` and ``dce_scan`` is required; ``t1_data`` and
+    ``t1_scan`` are optional and mutually exclusive. A scan supplies its primary
+    reconstruction (``scan.primary_data``). The DCE scan also supplies the
+    repetition time (``repetition_time_ms``, converted to s), the flip angle
+    (``flipangle_deg``) and the acquisition time of each repetition
+    (``frame_time_s``); a value given explicitly always takes precedence, and a
+    scan value that is missing stays ``None``. Scans and arrays are not copied
+    or modified; reading ``primary_data`` may start the scan's lazy
+    reconstruction.
+
+    Parameters
+    ----------
+    dce_data : xarray.DataArray or None
+        DCE signal series with a ``repetition_idx`` dimension.
+    dce_scan : object or None
+        Loaded DCE scan, for example a ``FLASH`` sequence object.
+    t1_data : xarray.DataArray or None
+        T1 data to fit.
+    t1_scan : object or None
+        Loaded T1 scan whose primary reconstruction is fitted.
+    tr_s : float or None
+        Explicit repetition time in s.
+    fa_deg : float or None
+        Explicit flip angle in degrees.
+    time_points_s : numpy.ndarray or xarray.DataArray or None
+        Explicit acquisition time of each repetition in s.
+    aif_times : numpy.ndarray or xarray.DataArray or None
+        Legacy name of ``time_points_s``; when given, the scan time axis is not
+        used.
+
+    Returns
+    -------
+    dict
+        New mapping with keys ``dce_data``, ``t1_data``, ``tr_s``, ``fa_deg``,
+        ``time_points_s`` (s) and ``dce_input_source`` (``"data"`` or
+        ``"scan"``).
+
+    Raises
+    ------
+    ValueError
+        If neither or both of ``dce_data`` and ``dce_scan``, or both
+        ``t1_data`` and ``t1_scan``, are given.
+    TypeError
+        If a scan argument has no reconstructed ``DataArray``, or if
+        ``dce_data`` or ``t1_data`` is not a ``DataArray`` (the message names
+        the matching scan argument when a loaded scan was passed).
+    """
+    if (dce_data is None) == (dce_scan is None):
+        raise ValueError(
+            "Pass exactly one DCE input: dce_scan (a loaded scan) or dce_data "
+            "(a DataArray with repetition_idx)."
+        )
+    if t1_data is not None and t1_scan is not None:
+        raise ValueError("Pass t1_scan or t1_data, not both.")
+    for name, data in (("dce_data", dce_data), ("t1_data", t1_data)):
+        if data is None or isinstance(data, xr.DataArray):
+            continue
+        scan_argument = name.replace("_data", "_scan")
+        hint = (
+            f" It is a loaded scan: pass it as {scan_argument}=scan instead "
+            f"of {name}=scan, or pass its data as {name}=scan.data."
+            if hasattr(data, "primary_data")
+            else ""
+        )
+        raise TypeError(
+            f"{name} must be an xarray.DataArray; got {type(data).__name__}.{hint}"
+        )
+
+    source = "data"
+    if dce_scan is not None:
+        source = "scan"
+        dce_data = _scan_data(dce_scan, argument_name="dce_scan")
+        if tr_s is None:
+            tr_ms = getattr(dce_scan, "repetition_time_ms", None)
+            tr_s = None if tr_ms is None else float(tr_ms) / 1000.0
+        if fa_deg is None:
+            fa_deg = getattr(dce_scan, "flipangle_deg", None)
+        if time_points_s is None and aif_times is None:
+            time_points_s = getattr(dce_scan, "frame_time_s", None)
+    if t1_scan is not None:
+        t1_data = _scan_data(t1_scan, argument_name="t1_scan")
+
+    return {
+        "dce_data": dce_data,
+        "t1_data": t1_data,
+        "tr_s": tr_s,
+        "fa_deg": fa_deg,
+        "time_points_s": time_points_s,
+        "dce_input_source": source,
+    }
 
 
 def prepare_dce_metadata(
@@ -38,7 +188,9 @@ def prepare_dce_metadata(
 
     if require_acquisition_params and (tr_s is None or fa_deg is None):
         raise ValueError(
-            "TR (seconds) and flip angle (degrees) must be provided or present in dce_data.attrs."
+            "TR and flip angle are missing: pass dce_scan instead of dce_data, "
+            "or give tr_s (seconds) and fa_deg (degrees), or store "
+            "repetition_time_ms and flipangle_deg in dce_data.attrs."
         )
 
     if "repetition_idx" not in dce_data.dims:
@@ -183,6 +335,7 @@ def align_t1_to_dce_grid(
     fit_params_t1: dict | None = None,
     use_multiprocessing: bool = True,
     return_debug_maps: bool = False,
+    verbose: bool = False,
 ) -> (
     tuple[xr.DataArray, xr.DataArray | None]
     | tuple[xr.DataArray, xr.DataArray | None, dict[str, xr.DataArray]]
@@ -204,6 +357,10 @@ def align_t1_to_dce_grid(
     return_debug_maps : bool, default False
         Whether to return additional debug maps (e.g., RSS of T1 fit) when fitted_t1 is provided and contains them.
          Ignored if fitted_t1 is not provided.
+    verbose : bool, default False
+        Print one line per step: which DCE slices were matched to which T1
+        slices, and whether the T1 map is fitted or taken from ``fitted_t1``.
+        The messages go to standard output and do not change the result.
 
     Returns
     -------
@@ -262,12 +419,19 @@ def align_t1_to_dce_grid(
             raise ValueError(
                 "No overlapping slice positions were found between DCE and T1 data."
             )
+        if verbose:
+            print(
+                f"T1 alignment: matched DCE slices {list(dce_slice_indices)} "
+                f"to T1 slices {list(t1_slice_indices)}."
+            )
 
     if fitted_t1_ds is None:
         t1_input = t1_data
         if t1_slice_indices is not None:
             t1_input = t1_data.isel(slice_idx=t1_slice_indices)
 
+        if verbose:
+            print("T1 alignment: fitting the T1 map from the T1 data.")
         fit_params_t1["use_multiprocessing"] = use_multiprocessing
         t1_results_subset = fit(
             data=t1_input,
@@ -275,6 +439,8 @@ def align_t1_to_dce_grid(
             fit_params=fit_params_t1,
         )
     else:
+        if verbose:
+            print("T1 alignment: using the given fitted T1 map.")
         t1_results_subset = fitted_t1_ds
         if t1_slice_indices is not None and "slice_idx" in t1_results_subset.dims:
             t1_results_subset = t1_results_subset.isel(slice_idx=t1_slice_indices)

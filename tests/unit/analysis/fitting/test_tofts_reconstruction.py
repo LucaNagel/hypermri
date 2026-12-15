@@ -40,8 +40,8 @@ def _reconstruct(**kwargs):
         TIMES_S,
         AIF_MM,
         model_mode="1comp",
-        Ktrans_1c=_map([0.18, 0.30]),
-        kep_1c=_map([0.55, 0.80]),
+        Ktrans_1comp=_map([0.18, 0.30]),
+        kep_1comp=_map([0.55, 0.80]),
         tr_s=TR_S,
         fa_deg=FA_DEG,
         r1=R1_PER_MM_S,
@@ -99,8 +99,8 @@ def test_signal_reconstruction_rejects_unlabelled_s0_arrays():
 def test_dataset_reconstruct_reads_s0_and_t1_maps_in_signal_space():
     fit_result = xr.Dataset(
         {
-            "Ktrans_1c": _map([0.18, 0.30]),
-            "kep_1c": _map([0.55, 0.80]),
+            "Ktrans_1comp": _map([0.18, 0.30]),
+            "kep_1comp": _map([0.55, 0.80]),
             "s0_map": _map(S0),
             "t1_map": _map(T10_MS),
             "time_points_s": ("repetition_idx", TIMES_S),

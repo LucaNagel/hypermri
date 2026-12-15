@@ -54,6 +54,8 @@ class ToftsFitOptions:
         Explicit sample indices; negative entries follow NumPy indexing.
     fit_times_s : tuple[float, ...] | None, optional
         Requested times in seconds; select the nearest sample, first on ties.
+        Times more than half a sample spacing outside the acquisition raise
+        ``ValueError`` when the window is built.
     initial_1comp_per_s : tuple[float, float] | None, optional
         Initial (Ktrans, kep) values in 1/s.
     lower_1comp_per_s : tuple[float, float] | None, optional
@@ -204,14 +206,14 @@ def get_tofts_params_info() -> dict[str, object]:
             "number_of_cpu_cores": "Number of joblib workers for voxelwise processing (-1 uses all). Default: -1",
         },
         "output_parameters": {
-            "Ktrans_1c": "Ktrans from 1-compartment Tofts model",
-            "kep_1c": "kep from 1-compartment Tofts model",
-            "Ktrans_2c": "Ktrans from 2-compartment Extended Tofts model",
-            "kep_2c": "kep from 2-compartment Extended Tofts model",
-            "vp_2c": "vp from 2-compartment Extended Tofts model",
-            "ve_2c": "Ktrans/kep clipped to [0, 1] from the 2-compartment model",
-            "rss_1c": "Residual sum of squares of the 1-compartment fit in mM^2",
-            "rss_2c": "Residual sum of squares of the 2-compartment fit in mM^2",
+            "Ktrans_1comp": "Ktrans from 1-compartment Tofts model",
+            "kep_1comp": "kep from 1-compartment Tofts model",
+            "Ktrans_2comp": "Ktrans from 2-compartment Extended Tofts model",
+            "kep_2comp": "kep from 2-compartment Extended Tofts model",
+            "vp_2comp": "vp from 2-compartment Extended Tofts model",
+            "ve_2comp": "Ktrans/kep clipped to [0, 1] from the 2-compartment model",
+            "rss_1comp": "Residual sum of squares of the 1-compartment fit in mM^2",
+            "rss_2comp": "Residual sum of squares of the 2-compartment fit in mM^2",
         },
         "model_equation": MODEL_EQUATION,
     }
@@ -490,6 +492,12 @@ def fit_single_voxel_tofts_helper(
     ... )  # doctest: +SKIP
     """
 
+    if model_type not in {"1comp", "2comp"}:
+        raise ValueError(
+            f"Unknown Tofts model_type {model_type!r}; use '1comp' or '2comp'."
+        )
+    n_params = 2 if model_type == "1comp" else 3
+
     if options is not None:
         if any(
             value is not None
@@ -512,7 +520,6 @@ def fit_single_voxel_tofts_helper(
         )
 
     def nan_result():
-        n_params = 2 if model_type == "1comp" else 3
         return (np.full(n_params, np.nan, dtype=np.float64), np.nan)
 
     if x0_1comp is None:
@@ -541,13 +548,8 @@ def fit_single_voxel_tofts_helper(
     if np.all(c_t_measured <= 0):
         # The model with zero parameters is zero, so the residual is the curve.
         zero_model_rss = float(_sum_squared_residuals(c_t_measured[valid_mask]))
-        return (
-            ((0, 0), zero_model_rss)
-            if model_type == "1comp"
-            else ((0, 0, 0), zero_model_rss)
-        )
+        return np.zeros(n_params, dtype=np.float64), zero_model_rss
 
-    n_params = 2 if model_type == "1comp" else 3
     if int(np.sum(valid_mask)) < n_params:
         return nan_result()
 
@@ -566,20 +568,18 @@ def fit_single_voxel_tofts_helper(
         except (RuntimeError, ValueError, TypeError):
             return nan_result()
         return (res.x, _residual_sum_of_squares(res)) if res.success else nan_result()
-    if model_type == "2comp":
-        try:
-            res = least_squares(
-                lambda p: residual_func(
-                    extended_tofts_model_2comp(t, p[0], p[1], p[2], cp_func)
-                ),
-                x0=np.array(x0_2comp, dtype=np.float64),
-                bounds=bounds_2comp,
-                ftol=1e-3,
-            )
-        except (RuntimeError, ValueError, TypeError):
-            return nan_result()
-        return (res.x, _residual_sum_of_squares(res)) if res.success else nan_result()
-    raise ValueError(f"Unknown model_type: {model_type}")
+    try:
+        res = least_squares(
+            lambda p: residual_func(
+                extended_tofts_model_2comp(t, p[0], p[1], p[2], cp_func)
+            ),
+            x0=np.array(x0_2comp, dtype=np.float64),
+            bounds=bounds_2comp,
+            ftol=1e-3,
+        )
+    except (RuntimeError, ValueError, TypeError):
+        return nan_result()
+    return (res.x, _residual_sum_of_squares(res)) if res.success else nan_result()
 
 
 def build_tofts_fit_mask(
@@ -597,7 +597,8 @@ def build_tofts_fit_mask(
         (alias ``fit_stop_index``), inclusive ``fit_start_time_s`` and
         ``fit_end_time_s`` (alias ``fit_stop_time_s``), ``fit_indices`` and
         ``fit_times_s``. Time bounds default to infinity. Explicit times select
-        the nearest sample; a tie selects the first index. Negative explicit
+        the nearest sample; a tie selects the first index; times more than half
+        a sample spacing outside the acquisition are rejected. Negative explicit
         indices follow NumPy indexing. A negative end index follows Python
         slicing from the end; this differs from the other DCE model windows.
 
@@ -614,7 +615,8 @@ def build_tofts_fit_mask(
     TypeError
         If the squeezed input is scalar or a selector is not numeric.
     ValueError
-        If selectors cannot be converted to their required numeric form.
+        If selectors cannot be converted to their required numeric form, or a
+        requested ``fit_times_s`` lies outside the acquisition.
 
     Examples
     --------
@@ -688,10 +690,10 @@ def fit_single_curve_tofts(
     Returns
     -------
     dict
-        ``"Ktrans_1c"``, ``"kep_1c"`` (1/s) and ``"rss_1c"`` (mM^2) for
-        ``model_mode`` ``"1comp"`` or ``"both"``, and ``"Ktrans_2c"``,
-        ``"kep_2c"`` (1/s), ``"vp_2c"``, ``"ve_2c"`` (fractions) and
-        ``"rss_2c"`` (mM^2) for ``"2comp"`` or ``"both"``. ``ve_2c`` is
+        ``"Ktrans_1comp"``, ``"kep_1comp"`` (1/s) and ``"rss_1comp"`` (mM^2) for
+        ``model_mode`` ``"1comp"`` or ``"both"``, and ``"Ktrans_2comp"``,
+        ``"kep_2comp"`` (1/s), ``"vp_2comp"``, ``"ve_2comp"`` (fractions) and
+        ``"rss_2comp"`` (mM^2) for ``"2comp"`` or ``"both"``. ``ve_2comp`` is
         clipped to [0, 1]; the public DCE dataset workflows separately report
         unbounded ``ve_equivalent`` and boolean ``ve_was_clipped`` after fitting.
         All values are NaN
@@ -709,15 +711,17 @@ def fit_single_curve_tofts(
     def empty_result(current_model_mode: str) -> dict:
         result = {}
         if current_model_mode in ["1comp", "both"]:
-            result.update({"Ktrans_1c": np.nan, "kep_1c": np.nan, "rss_1c": np.nan})
+            result.update(
+                {"Ktrans_1comp": np.nan, "kep_1comp": np.nan, "rss_1comp": np.nan}
+            )
         if current_model_mode in ["2comp", "both"]:
             result.update(
                 {
-                    "Ktrans_2c": np.nan,
-                    "kep_2c": np.nan,
-                    "vp_2c": np.nan,
-                    "ve_2c": np.nan,
-                    "rss_2c": np.nan,
+                    "Ktrans_2comp": np.nan,
+                    "kep_2comp": np.nan,
+                    "vp_2comp": np.nan,
+                    "ve_2comp": np.nan,
+                    "rss_2comp": np.nan,
                 }
             )
         return result
@@ -811,23 +815,23 @@ def fit_single_curve_tofts(
         p1, cost_1c = fit_single_voxel_tofts_helper(
             fit_times, c_t, cp_func, "1comp", fit_mask=valid_mask
         )
-        fit_results["Ktrans_1c"] = p1[0]
-        fit_results["kep_1c"] = p1[1]
-        fit_results["rss_1c"] = cost_1c
+        fit_results["Ktrans_1comp"] = p1[0]
+        fit_results["kep_1comp"] = p1[1]
+        fit_results["rss_1comp"] = cost_1c
 
     if model_mode in ["2comp", "both"]:
         p2, cost_2c = fit_single_voxel_tofts_helper(
             fit_times, c_t, cp_func, "2comp", fit_mask=valid_mask
         )
-        fit_results["Ktrans_2c"] = p2[0]
-        fit_results["kep_2c"] = p2[1]
-        fit_results["vp_2c"] = p2[2]
-        fit_results["ve_2c"] = (
+        fit_results["Ktrans_2comp"] = p2[0]
+        fit_results["kep_2comp"] = p2[1]
+        fit_results["vp_2comp"] = p2[2]
+        fit_results["ve_2comp"] = (
             np.clip(p2[0] / p2[1], 0, 1)
             if np.isfinite(p2[0]) and np.isfinite(p2[1]) and p2[1] > 0
             else np.nan
         )
-        fit_results["rss_2c"] = cost_2c
+        fit_results["rss_2comp"] = cost_2c
 
     return fit_results
 
@@ -918,14 +922,14 @@ def tofts_model_reconstruction(
     aif_signal: np.ndarray,
     aif_times: np.ndarray = None,
     model_mode: str = "both",
-    Ktrans_1c: xr.DataArray = None,
-    kep_1c: xr.DataArray = None,
-    Ktrans_2c: xr.DataArray = None,
-    kep_2c: xr.DataArray = None,
-    vp_2c: xr.DataArray = None,
-    ve_2c: xr.DataArray = None,
-    rss_1c: xr.DataArray = None,
-    rss_2c: xr.DataArray = None,
+    Ktrans_1comp: xr.DataArray = None,
+    kep_1comp: xr.DataArray = None,
+    Ktrans_2comp: xr.DataArray = None,
+    kep_2comp: xr.DataArray = None,
+    vp_2comp: xr.DataArray = None,
+    ve_2comp: xr.DataArray = None,
+    rss_1comp: xr.DataArray = None,
+    rss_2comp: xr.DataArray = None,
     selected_model: xr.DataArray = None,
     s0: xr.DataArray | float = None,
     t10_ms: xr.DataArray | float = None,
@@ -950,20 +954,22 @@ def tofts_model_reconstruction(
         Plasma concentration in mM, shape ``(n_time,)``.
     aif_times : numpy.ndarray, optional
         Strictly increasing times of ``aif_signal`` in s.  The AIF is
-        interpolated linearly, with extrapolation, onto ``time_points_s``.
-        Defaults to ``time_points_s``.
+        interpolated linearly, with extrapolation, onto ``time_points_s``,
+        which may then hold any number of samples, for example a dense axis
+        for display.  Defaults to ``time_points_s``, which then must have
+        the length of ``aif_signal``.
     model_mode : {"1comp", "2comp", "both"}, default "both"
         Model to reconstruct.
-    Ktrans_1c, kep_1c : xarray.DataArray, optional
+    Ktrans_1comp, kep_1comp : xarray.DataArray, optional
         Standard Tofts parameter maps in 1/s.
-    Ktrans_2c, kep_2c : xarray.DataArray, optional
+    Ktrans_2comp, kep_2comp : xarray.DataArray, optional
         Extended Tofts parameter maps in 1/s.
-    vp_2c : xarray.DataArray, optional
+    vp_2comp : xarray.DataArray, optional
         Plasma volume fraction map of the extended model.
-    ve_2c : xarray.DataArray, optional
+    ve_2comp : xarray.DataArray, optional
         Extravascular extracellular volume fraction map.  Accepted with the
         fit results and not used.
-    rss_1c, rss_2c : xarray.DataArray, optional
+    rss_1comp, rss_2comp : xarray.DataArray, optional
         Residual sums of squares in mM^2 used to choose the model per voxel
         when ``selected_model`` is missing.
     selected_model : xarray.DataArray, optional
@@ -1002,17 +1008,21 @@ def tofts_model_reconstruction(
     ------
     ValueError
         If a time axis is not finite and strictly increasing, the AIF
-        lengths do not match the time axes, or ``s0`` or ``t10_ms`` is an
+        length does not match ``aif_times`` (or ``time_points_s`` when
+        ``aif_times`` is not given), or ``s0`` or ``t10_ms`` is an
         unlabelled array with more than zero dimensions.
     """
     time_points_s = _validate_dce_time_axis(
         name="time_points_s", values=np.asarray(time_points_s, dtype=np.float64)
     )
     aif_signal = np.asarray(aif_signal, dtype=np.float64).squeeze()
-    if len(aif_signal) != len(time_points_s):
-        raise ValueError("aif_signal and time_points_s must have the same length.")
-
-    if aif_times is not None:
+    if aif_times is None:
+        if len(aif_signal) != len(time_points_s):
+            raise ValueError(
+                "aif_signal and time_points_s must have the same length when "
+                "aif_times is not given."
+            )
+    else:
         aif_times = _validate_dce_time_axis(
             name="aif_times", values=np.asarray(aif_times, dtype=np.float64)
         )
@@ -1061,25 +1071,29 @@ def tofts_model_reconstruction(
     recon_1c = None
     recon_2c = None
 
-    if model_mode in {"1comp", "both"} and Ktrans_1c is not None and kep_1c is not None:
+    if (
+        model_mode in {"1comp", "both"}
+        and Ktrans_1comp is not None
+        and kep_1comp is not None
+    ):
         recon_1c = _apply_model(
-            Ktrans_1c,
-            kep_1c,
-            xr.zeros_like(Ktrans_1c),
-            xr.zeros_like(Ktrans_1c),
+            Ktrans_1comp,
+            kep_1comp,
+            xr.zeros_like(Ktrans_1comp),
+            xr.zeros_like(Ktrans_1comp),
         )
 
     if (
         model_mode in {"2comp", "both"}
-        and Ktrans_2c is not None
-        and kep_2c is not None
-        and vp_2c is not None
+        and Ktrans_2comp is not None
+        and kep_2comp is not None
+        and vp_2comp is not None
     ):
         recon_2c = _apply_model(
-            Ktrans_2c,
-            kep_2c,
-            vp_2c,
-            xr.ones_like(Ktrans_2c) * 2,
+            Ktrans_2comp,
+            kep_2comp,
+            vp_2comp,
+            xr.ones_like(Ktrans_2comp) * 2,
         )
 
     if model_mode == "1comp":
@@ -1088,11 +1102,13 @@ def tofts_model_reconstruction(
         return recon_2c
 
     selector = selected_model
-    if selector is None and rss_1c is not None and rss_2c is not None:
-        selector = xr.where(rss_2c < rss_1c, 2, 1).astype(np.int8)
+    if selector is None and rss_1comp is not None and rss_2comp is not None:
+        selector = xr.where(rss_2comp < rss_1comp, 2, 1).astype(np.int8)
 
     if selector is None:
-        selector = xr.zeros_like(Ktrans_1c if recon_1c is not None else Ktrans_2c) + 1
+        selector = (
+            xr.zeros_like(Ktrans_1comp if recon_1c is not None else Ktrans_2comp) + 1
+        )
 
     if recon_1c is None:
         return recon_2c
@@ -1123,24 +1139,24 @@ def _annotate_model_output(dataset: xr.Dataset):
     """Attach the existing model-specific descriptions in place."""
     for var_name, units, description in (
         (
-            "Ktrans_1c",
+            "Ktrans_1comp",
             "s^-1",
             "Tofts 1-compartment transfer parameter. Do not equate this with GFR.",
         ),
         (
-            "kep_1c",
+            "kep_1comp",
             "s^-1",
             "Tofts 1-compartment efflux rate constant.",
         ),
         (
-            "Ktrans_2c",
+            "Ktrans_2comp",
             "s^-1",
             "Extended Tofts transfer parameter. Do not equate this with GFR.",
         ),
-        ("kep_2c", "s^-1", "Extended Tofts efflux rate constant."),
-        ("vp_2c", "1", "Extended Tofts plasma volume fraction."),
+        ("kep_2comp", "s^-1", "Extended Tofts efflux rate constant."),
+        ("vp_2comp", "1", "Extended Tofts plasma volume fraction."),
         (
-            "ve_2c",
+            "ve_2comp",
             "1",
             "Extended Tofts extracellular volume fraction clipped to [0, 1]; "
             "ve_equivalent retains the unbounded ratio.",
@@ -1239,14 +1255,14 @@ def _reconstruction_parameters(
         "model_mode": kwargs.get(
             "model_mode", data_to_reconstruct.attrs.get("model_mode", "both")
         ),
-        "Ktrans_1c": data_to_reconstruct.get("Ktrans_1c"),
-        "kep_1c": data_to_reconstruct.get("kep_1c"),
-        "Ktrans_2c": data_to_reconstruct.get("Ktrans_2c"),
-        "kep_2c": data_to_reconstruct.get("kep_2c"),
-        "vp_2c": data_to_reconstruct.get("vp_2c"),
-        "ve_2c": data_to_reconstruct.get("ve_2c"),
-        "rss_1c": data_to_reconstruct.get("rss_1c"),
-        "rss_2c": data_to_reconstruct.get("rss_2c"),
+        "Ktrans_1comp": data_to_reconstruct.get("Ktrans_1comp"),
+        "kep_1comp": data_to_reconstruct.get("kep_1comp"),
+        "Ktrans_2comp": data_to_reconstruct.get("Ktrans_2comp"),
+        "kep_2comp": data_to_reconstruct.get("kep_2comp"),
+        "vp_2comp": data_to_reconstruct.get("vp_2comp"),
+        "ve_2comp": data_to_reconstruct.get("ve_2comp"),
+        "rss_1comp": data_to_reconstruct.get("rss_1comp"),
+        "rss_2comp": data_to_reconstruct.get("rss_2comp"),
         "selected_model": data_to_reconstruct.get("selected_tofts_model"),
         "s0": s0_val,
         "t10_ms": t10_val,
@@ -1277,18 +1293,18 @@ def _output_param_names(params: dict):
     """Return the existing ordered output names for these options."""
     model_mode = str(params.get("model_mode", "both")).lower()
     if model_mode == "1comp":
-        return ["Ktrans_1c", "kep_1c", "rss_1c"]
+        return ["Ktrans_1comp", "kep_1comp", "rss_1comp"]
     if model_mode == "2comp":
-        return ["Ktrans_2c", "kep_2c", "vp_2c", "ve_2c", "rss_2c"]
+        return ["Ktrans_2comp", "kep_2comp", "vp_2comp", "ve_2comp", "rss_2comp"]
     return [
-        "Ktrans_1c",
-        "kep_1c",
-        "rss_1c",
-        "Ktrans_2c",
-        "kep_2c",
-        "vp_2c",
-        "ve_2c",
-        "rss_2c",
+        "Ktrans_1comp",
+        "kep_1comp",
+        "rss_1comp",
+        "Ktrans_2comp",
+        "kep_2comp",
+        "vp_2comp",
+        "ve_2comp",
+        "rss_2comp",
     ]
 
 
@@ -1322,8 +1338,8 @@ def _quality_inputs(
     selected_tofts_model = None
     if model_mode == "1comp":
         parameter_count = 2
-        finite_params = np.isfinite(fit_results["Ktrans_1c"]) & np.isfinite(
-            fit_results["kep_1c"]
+        finite_params = np.isfinite(fit_results["Ktrans_1comp"]) & np.isfinite(
+            fit_results["kep_1comp"]
         )
         hit_bound = _parameters_at_bounds(
             fit_results, _TOFTS_1COMP_NAMES, TOFTS_1COMP_BOUNDS, atol=tol
@@ -1331,25 +1347,25 @@ def _quality_inputs(
     elif model_mode == "2comp":
         parameter_count = 3
         finite_params = (
-            np.isfinite(fit_results["Ktrans_2c"])
-            & np.isfinite(fit_results["kep_2c"])
-            & np.isfinite(fit_results["vp_2c"])
+            np.isfinite(fit_results["Ktrans_2comp"])
+            & np.isfinite(fit_results["kep_2comp"])
+            & np.isfinite(fit_results["vp_2comp"])
         )
         hit_bound = _parameters_at_bounds(
             fit_results, _TOFTS_2COMP_NAMES, TOFTS_2COMP_BOUNDS, atol=tol
         )
     else:
         selected_tofts_model = xr.where(
-            fit_results["rss_2c"] < fit_results["rss_1c"], 2, 1
+            fit_results["rss_2comp"] < fit_results["rss_1comp"], 2, 1
         ).astype(np.int8)
         parameter_count = xr.where(selected_tofts_model == 2, 3, 2).astype(np.int8)
-        finite_1c = np.isfinite(fit_results["Ktrans_1c"]) & np.isfinite(
-            fit_results["kep_1c"]
+        finite_1c = np.isfinite(fit_results["Ktrans_1comp"]) & np.isfinite(
+            fit_results["kep_1comp"]
         )
         finite_2c = (
-            np.isfinite(fit_results["Ktrans_2c"])
-            & np.isfinite(fit_results["kep_2c"])
-            & np.isfinite(fit_results["vp_2c"])
+            np.isfinite(fit_results["Ktrans_2comp"])
+            & np.isfinite(fit_results["kep_2comp"])
+            & np.isfinite(fit_results["vp_2comp"])
         )
         hit_bound_1c = _parameters_at_bounds(
             fit_results, _TOFTS_1COMP_NAMES, TOFTS_1COMP_BOUNDS, atol=tol
@@ -1365,14 +1381,14 @@ def _quality_inputs(
         np.asarray(aif_concentration, dtype=np.float64),
         aif_times=np.asarray(aif_time_s, dtype=np.float64),
         model_mode=model_mode,
-        Ktrans_1c=fit_results.get("Ktrans_1c"),
-        kep_1c=fit_results.get("kep_1c"),
-        Ktrans_2c=fit_results.get("Ktrans_2c"),
-        kep_2c=fit_results.get("kep_2c"),
-        vp_2c=fit_results.get("vp_2c"),
-        ve_2c=fit_results.get("ve_2c"),
-        rss_1c=fit_results.get("rss_1c"),
-        rss_2c=fit_results.get("rss_2c"),
+        Ktrans_1comp=fit_results.get("Ktrans_1comp"),
+        kep_1comp=fit_results.get("kep_1comp"),
+        Ktrans_2comp=fit_results.get("Ktrans_2comp"),
+        kep_2comp=fit_results.get("kep_2comp"),
+        vp_2comp=fit_results.get("vp_2comp"),
+        ve_2comp=fit_results.get("ve_2comp"),
+        rss_1comp=fit_results.get("rss_1comp"),
+        rss_2comp=fit_results.get("rss_2comp"),
         selected_model=selected_tofts_model,
     )
     prediction = prediction.assign_coords(repetition_idx=rep_coord)
@@ -1386,8 +1402,8 @@ _describe_params = get_tofts_params_info
 _reconstruct = tofts_model_reconstruction
 _OUTPUT_DTYPES = {}
 _DEFAULT_MODEL_MODE = "both"
-_TOFTS_1COMP_NAMES = ("Ktrans_1c", "kep_1c")
-_TOFTS_2COMP_NAMES = ("Ktrans_2c", "kep_2c", "vp_2c")
+_TOFTS_1COMP_NAMES = ("Ktrans_1comp", "kep_1comp")
+_TOFTS_2COMP_NAMES = ("Ktrans_2comp", "kep_2comp", "vp_2comp")
 
 
 def _quality_window(times, plasma, params):

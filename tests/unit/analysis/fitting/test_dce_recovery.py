@@ -199,7 +199,7 @@ CASES = {
             fit_params=dict(_WHOLE_CURVE),
             use_multiprocessing=False,
         ),
-        expected={"Ktrans_standard": 0.005, "kep_standard": 0.02},
+        expected={"Ktrans_1comp": 0.005, "kep_1comp": 0.02},
     ),
     "extended_tofts": _RecoveryCase(
         reference=lambda t: _tofts_reference(t, ktrans_s=0.005, kep_s=0.02, vp=0.05),
@@ -210,7 +210,7 @@ CASES = {
             fit_params=dict(_WHOLE_CURVE),
             use_multiprocessing=False,
         ),
-        expected={"Ktrans_extended": 0.005, "kep_extended": 0.02, "vp_plasma": 0.05},
+        expected={"Ktrans_2comp": 0.005, "kep_2comp": 0.02, "vp_2comp": 0.05},
     ),
     "sourbron": _RecoveryCase(
         reference=lambda t: _sourbron_reference(t, vp=0.25, ft_s=0.03, tt_s=60.0),

@@ -411,22 +411,30 @@ def convert_signal_to_concentration_map(
     return concentration_map
 
 
-def _add_clear_model_aliases(dataset: xr.Dataset) -> xr.Dataset:
-    """Attach consistently named aliases for the supported DCE models."""
+def _add_clear_model_aliases(
+    dataset: xr.Dataset, *, renal_names: bool = False
+) -> xr.Dataset:
+    """Return a copy of a DCE fit dataset with its derived output names.
+
+    Adds the equivalent volumes ``ve_equivalent``/``ve_was_clipped``, the
+    standard Tofts volume ``ve_1comp = Ktrans_1comp / kep_1comp``, the plasma
+    and renal flow quantities of models that fit them, and, through
+    ``renal_names``, the Sourbron and kidney names of an extended Tofts fit
+    used by renal summaries. Existing variables are kept unchanged.
+    """
     dataset = dataset.copy()
     dataset = _add_equivalent_volume_outputs(dataset)
     has_tp_parameter = "Tp" in dataset.data_vars
 
-    if "Ktrans_1c" in dataset and "kep_1c" in dataset:
-        dataset["Ktrans_standard"] = dataset["Ktrans_1c"].copy(deep=True)
-        dataset["kep_standard"] = dataset["kep_1c"].copy(deep=True)
-        dataset["ve_standard"] = xr.where(
-            dataset["kep_1c"] > 0,
-            dataset["Ktrans_1c"] / dataset["kep_1c"],
-            np.nan,
-        )
+    if "Ktrans_1comp" in dataset and "kep_1comp" in dataset:
+        if "ve_1comp" not in dataset:
+            dataset["ve_1comp"] = xr.where(
+                dataset["kep_1comp"] > 0,
+                dataset["Ktrans_1comp"] / dataset["kep_1comp"],
+                np.nan,
+            )
 
-    dataset = _add_extended_compartment_aliases(dataset)
+    dataset = _add_extended_compartment_aliases(dataset, renal_names=renal_names)
 
     if has_tp_parameter:
         if "plasma_transit_time_s" not in dataset:
@@ -541,7 +549,6 @@ def fit_patlak_model(
             "aif_signal": np.asarray(aif_concentration, dtype=np.float64),
             "time_points_s": np.asarray(aif_time_s, dtype=np.float64),
             "use_multiprocessing": use_multiprocessing,
-            "_allow_integer_second_time_axis": True,
             "fit_end_index": params.get(
                 "fit_end_index", params.get("fit_stop_index", None)
             ),
@@ -597,8 +604,8 @@ def fit_tofts_model(
         Float64 parameter/RSS maps with the non-temporal input dimension order,
         compatible coordinates, model metadata and reconstruction inputs.
         Ktrans/kep are in 1/s, vp/ve dimensionless and RSS in mM².
-        The extended fit retains ``ve_2c`` clipped to [0, 1] and additionally
-        reports unbounded ``ve_equivalent = Ktrans_2c / kep_2c`` (float64) and
+        The extended fit retains ``ve_2comp`` clipped to [0, 1] and additionally
+        reports unbounded ``ve_equivalent = Ktrans_2comp / kep_2comp`` (float64) and
         ``ve_was_clipped`` (boolean), both with units ``1``. NaN/invalid parameters
         give NaN equivalent volume and false clipping; the flag is not a success
         or physical-validity assessment. Standard-only fits have no such outputs.
@@ -668,7 +675,7 @@ def fit_standard_tofts_model(
 
     This is a thin wrapper around :func:`fit_tofts_model` that forces
     ``model_mode="1comp"`` and adds clearer aliases such as
-    ``Ktrans_standard``, ``kep_standard``, and ``ve_standard``.
+    ``Ktrans_1comp``, ``kep_1comp``, and ``ve_1comp``.
 
     The underlying equation is implemented by
     :func:`hypermri.analysis.dce.models.tofts.tofts_model_1comp`.
@@ -733,10 +740,10 @@ def fit_extended_tofts_model(
     -------
     xarray.Dataset
         Float64 maps in non-temporal input dimension order, with retained
-        coordinates/provenance. ``Ktrans_extended``/``Ft`` and ``kep_extended``
+        coordinates/provenance. ``Ktrans_2comp``/``Ft`` and ``kep_2comp``
         are 1/s, vp/ve dimensionless, ``Tt`` seconds and RSS mM². Converted
         flow aliases are mL/min/100 mL, not absolute volume flow.
-        Existing ``ve_2c``/``ve_extended`` retain clipping to [0, 1]. The added
+        Existing ``ve_2comp``/``ve_2comp`` retain clipping to [0, 1]. The added
         ``ve_equivalent`` is the unbounded quotient, and boolean ``ve_was_clipped``
         marks values outside that interval. Both have units ``1``. Unavailable or
         invalid decay parameters give NaN equivalent volume and false clipping;
@@ -830,7 +837,7 @@ def fit_sourbron_model(
         RSS is mM², RMSE mM and R² dimensionless. Success is boolean and selected
         sample counts int32. Covariance is not estimated; check ``fit_success``
         before using finite unsuccessful results.
-        The reduced model retains clipped ``ve_2c``/``ve_extended`` and adds
+        The reduced model retains clipped ``ve_2comp``/``ve_2comp`` and adds
         unbounded ``ve_equivalent = Ft * Tt`` (float64) plus ``ve_was_clipped``
         (boolean), with units ``1``. The flag marks values outside [0, 1]; NaN or
         invalid parameters yield NaN volume and false clipping. It does not assess
@@ -1441,53 +1448,11 @@ def _annotate_output_dataset(dataset: xr.Dataset, *, fit_type: str) -> xr.Datase
 
     for var_name, long_name, units, description, model in (
         (
-            "Ktrans_standard",
-            "Standard Tofts Ktrans",
-            "s^-1",
-            "Clear-name alias of the standard Tofts transfer parameter.",
-            "tofts",
-        ),
-        (
-            "kep_standard",
-            "Standard Tofts kep",
-            "s^-1",
-            "Clear-name alias of the standard Tofts efflux rate constant.",
-            "tofts",
-        ),
-        (
-            "ve_standard",
+            "ve_1comp",
             "Standard Tofts ve",
             "1",
-            "Extracellular volume fraction derived from the standard Tofts parameterization.",
-            "tofts",
-        ),
-        (
-            "Ktrans_extended",
-            "Extended Tofts Ktrans",
-            "s^-1",
-            "Clear-name alias of the extended Tofts transfer parameter.",
-            "tofts",
-        ),
-        (
-            "kep_extended",
-            "Extended Tofts kep",
-            "s^-1",
-            "Clear-name alias of the extended Tofts efflux rate constant.",
-            "tofts",
-        ),
-        (
-            "ve_extended",
-            "Extended Tofts ve",
-            "1",
-            "Clear-name alias of the legacy extracellular volume clipped to [0, 1]; "
-            "ve_equivalent retains the unbounded value.",
-            "tofts",
-        ),
-        (
-            "vp_plasma",
-            "Extended Tofts vp",
-            "1",
-            "Clear-name alias of the extended Tofts plasma volume fraction.",
+            "Extravascular extracellular volume fraction Ktrans_1comp / kep_1comp "
+            "of the standard Tofts fit; derived, not fitted.",
             "tofts",
         ),
         (

@@ -11,7 +11,7 @@ import xarray as xr
 from hypermri.analysis.dce.conversions import resolve_relaxivity
 from hypermri.analysis.motion_correction import apply_motion_corrector
 
-from .aif import prepare_aif
+from .aif import _require_aif_source, prepare_aif
 from .fitting_support import (
     _add_clear_model_aliases,
     _annotate_output_dataset,
@@ -27,6 +27,8 @@ from .fitting_support import (
 )
 from .model_selection import _DCE_MODELS, _fit_pipeline_model
 from .preprocessing import (
+    _dce_signal_magnitude,
+    _resolve_dce_scan_inputs,
     align_t1_to_dce_grid,
     combine_multichannel_data,
     compute_s0_map,
@@ -216,9 +218,25 @@ def _debug_plot_dce_pipeline(
     plt.close(fig)
 
 
+_AIF_SOURCE_LABELS = {
+    "mask": "mean signal in the AIF mask",
+    "voxel": "signal of the AIF voxel",
+    "signal_input": "given AIF signal",
+    "concentration_input": "given AIF concentration",
+}
+
+
+def _report_step(verbose: bool, message: str) -> None:
+    """Print one DCE pipeline progress line when ``verbose`` is true."""
+    if verbose:
+        print(f"DCE pipeline: {message}")
+
+
 def _run_dce_pipeline_core(
-    dce_data: xr.DataArray,
+    dce_data: xr.DataArray | None = None,
     *,
+    dce_scan=None,
+    t1_scan=None,
     t1_data: xr.DataArray | None = None,
     fitted_t1: xr.Dataset | xr.DataArray | None = None,
     aif_signal: np.ndarray | xr.DataArray | None = None,
@@ -245,6 +263,7 @@ def _run_dce_pipeline_core(
     apply_renal_postprocessing: bool = False,
     skip_fit_quality_metrics: bool = False,
     debug_display: bool = False,
+    verbose: bool = True,
 ) -> xr.Dataset:
     fit_type = str(fit_type).lower()
     requested_fit_label = str(
@@ -262,6 +281,38 @@ def _run_dce_pipeline_core(
             f"Unsupported DCE fit_type '{fit_type}'; choose one of {tuple(_DCE_MODELS)}."
         )
     model = _DCE_MODELS[fit_type]
+    inputs = _resolve_dce_scan_inputs(
+        dce_data=dce_data,
+        dce_scan=dce_scan,
+        t1_data=t1_data,
+        t1_scan=t1_scan,
+        tr_s=tr_s,
+        fa_deg=fa_deg,
+        time_points_s=time_points_s,
+        aif_times=aif_times,
+    )
+    dce_signal_was_complex = bool(np.iscomplexobj(inputs["dce_data"]))
+    _report_step(
+        verbose,
+        "read DCE data from the "
+        f"{'scan' if inputs['dce_input_source'] == 'scan' else 'DataArray'} "
+        f"(sizes {dict(inputs['dce_data'].sizes)}).",
+    )
+    if dce_signal_was_complex:
+        _report_step(verbose, "taking the magnitude of the complex DCE signal.")
+    dce_data = _dce_signal_magnitude(inputs["dce_data"])
+    t1_data = inputs["t1_data"]
+    tr_s = inputs["tr_s"]
+    fa_deg = inputs["fa_deg"]
+    time_points_s = inputs["time_points_s"]
+    if model.requires_aif:
+        _require_aif_source(
+            aif_signal=aif_signal,
+            aif_signal_concentration=aif_signal_concentration,
+            aif_voxel=aif_voxel,
+            aif_mask=aif_mask,
+            fit_type=requested_fit_label,
+        )
     can_fit_empirical_without_t1 = (
         not model.requires_aif and t1_data is None and fitted_t1 is None
     )
@@ -270,6 +321,7 @@ def _run_dce_pipeline_core(
         fit_params_pk=fit_params_pk,
         default_model_mode=default_model_mode,
     )
+    n_precontrast = int(fit_params_pk.get("n_precontrast", 5))
     metadata = prepare_dce_metadata(
         dce_data,
         tr_s=tr_s,
@@ -280,13 +332,16 @@ def _run_dce_pipeline_core(
     )
 
     if motion_corrector is not None:
+        _report_step(verbose, "applying motion correction.")
         dce_data = apply_motion_corrector(dce_data, motion_corrector)
 
     if can_fit_empirical_without_t1:
+        _report_step(verbose, "no T1 input; the signal curves are fitted directly.")
         t1_map = None
         weights = None
         t1_debug_maps = {}
     else:
+        _report_step(verbose, "aligning the T1 map to the DCE slices.")
         t1_map, weights, t1_debug_maps = align_t1_to_dce_grid(
             dce_data,
             t1_data,
@@ -294,6 +349,7 @@ def _run_dce_pipeline_core(
             fit_params_t1=fit_params_t1,
             use_multiprocessing=use_multiprocessing,
             return_debug_maps=True,
+            verbose=verbose,
         )
         _warn_if_all_nonfinite(
             t1_map,
@@ -301,10 +357,18 @@ def _run_dce_pipeline_core(
             hint="Check fitted_t1 contents, slice overlap between DCE and T1, and T1 units.",
         )
 
+    if "channel_idx" in dce_data.dims and dce_data.sizes["channel_idx"] > 1:
+        _report_step(
+            verbose,
+            f"combining {dce_data.sizes['channel_idx']} receive channels.",
+        )
     dce_combined = combine_multichannel_data(dce_data, weights=weights)
+    _report_step(
+        verbose, f"computing S0 from the mean of the first {n_precontrast} frames."
+    )
     s0_map, s0_std_map = compute_s0_map(
         dce_combined,
-        n_precontrast=int(fit_params_pk.get("n_precontrast", 5)),
+        n_precontrast=n_precontrast,
     )
 
     normalized_fit_type = fit_type
@@ -326,7 +390,7 @@ def _run_dce_pipeline_core(
             aif_times=metadata["time_points_s"],
             aif_voxel=aif_voxel,
             aif_mask=aif_mask,
-            n_precontrast=int(fit_params_pk.get("n_precontrast", 5)),
+            n_precontrast=n_precontrast,
             tr_s=metadata["tr_s"],
             fa_deg=metadata["fa_deg"],
             r1=r1,
@@ -336,10 +400,17 @@ def _run_dce_pipeline_core(
             aif_t1_ms=aif_t1_ms,
             aif_t1_s=aif_t1_s,
         )
+        aif_label = _AIF_SOURCE_LABELS.get(
+            str(aif_info.get("aif_source")), str(aif_info.get("aif_source"))
+        )
+        n_aif_voxels = int(aif_info.get("aif_mask_voxel_count", 0) or 0)
+        if aif_info.get("aif_source") == "mask" and n_aif_voxels:
+            aif_label += f", {n_aif_voxels} voxel{'s' if n_aif_voxels != 1 else ''}"
+        _report_step(verbose, f"prepared the AIF ({aif_label}).")
     if debug_display and aif_info is not None:
         _debug_print_aif_summary(
             aif_info=aif_info,
-            n_precontrast=int(fit_params_pk.get("n_precontrast", 5)),
+            n_precontrast=n_precontrast,
             tr_s=metadata["tr_s"],
             fa_deg=metadata["fa_deg"],
         )
@@ -361,6 +432,11 @@ def _run_dce_pipeline_core(
             }
         )
     else:
+        conversion_mode = str(fit_params_pk.get("signal_to_concentration_mode", "spgr"))
+        _report_step(
+            verbose,
+            f"converting signal to concentration ({conversion_mode}, r1={r1:g}).",
+        )
         concentration_map = convert_signal_to_concentration_map(
             dce_combined,
             s0_map,
@@ -368,7 +444,7 @@ def _run_dce_pipeline_core(
             tr_s=metadata["tr_s"],
             fa_deg=metadata["fa_deg"],
             r1=r1,
-            mode=str(fit_params_pk.get("signal_to_concentration_mode", "spgr")),
+            mode=conversion_mode,
             linear_scale=fit_params_pk.get("signal_to_concentration_scale", 1.0),
             time_points_s=metadata["time_points_s"],
             saturation_threshold=float(fit_params_pk.get("saturation_threshold", 0.98)),
@@ -388,10 +464,15 @@ def _run_dce_pipeline_core(
                     t1_map=t1_map,
                     concentration_map=concentration_map,
                     aif_info=aif_info,
-                    n_precontrast=int(fit_params_pk.get("n_precontrast", 5)),
+                    n_precontrast=n_precontrast,
                     fit_type=fit_type,
                 )
 
+    n_time = int(np.asarray(metadata["time_points_s"]).size)
+    n_curves = int(concentration_map.size // n_time) if n_time else 0
+    _report_step(
+        verbose, f"fitting the {requested_fit_label} model to {n_curves} voxels."
+    )
     fit_results = _fit_pipeline_model(
         concentration_map,
         fit_type=normalized_fit_type,
@@ -413,8 +494,9 @@ def _run_dce_pipeline_core(
         else np.zeros_like(quality_time_s, dtype=np.float64)
     )
     if skip_fit_quality_metrics:
-        final_ds = _add_clear_model_aliases(fit_results)
+        final_ds = fit_results
     else:
+        _report_step(verbose, "computing fit quality metrics.")
         fit_quality = compute_fit_quality_metrics(
             fit_results,
             concentration_map,
@@ -423,10 +505,10 @@ def _run_dce_pipeline_core(
             aif_time_s=quality_time_s,
             fit_params=fit_params_pk,
         )
-        final_ds = xr.merge(
-            [_add_clear_model_aliases(fit_results), fit_quality], compat="override"
-        )
-    final_ds = _add_clear_model_aliases(final_ds)
+        final_ds = xr.merge([fit_results, fit_quality], compat="override")
+    final_ds = _add_clear_model_aliases(
+        final_ds, renal_names=apply_renal_postprocessing
+    )
     if t1_map is not None:
         final_ds["t1_map"] = t1_map
     final_ds["s0_map"] = s0_map
@@ -488,6 +570,9 @@ def _run_dce_pipeline_core(
             else fit_params_pk.get("model_mode"),
             "tr_s": metadata["tr_s"],
             "fa_deg": metadata["fa_deg"],
+            "n_precontrast": n_precontrast,
+            "dce_input_source": inputs["dce_input_source"],
+            "dce_signal_was_complex": dce_signal_was_complex,
             "r1": float(r1),
             "motion_corrected": bool(motion_corrector is not None),
             "fit_input_space": "signal"
@@ -559,6 +644,7 @@ def _run_dce_pipeline_core(
             summarize_renal_parameters,
         )
 
+        _report_step(verbose, "computing renal ROI fits and summaries.")
         final_ds = _apply_model_specific_outputs(final_ds, fit_type)
 
         roi_dataset = _fit_roi_models(
@@ -578,7 +664,7 @@ def _run_dce_pipeline_core(
             concentration_map,
             aif_info,
             renal_masks=renal_masks,
-            n_precontrast=int(fit_params_pk.get("n_precontrast", 5)),
+            n_precontrast=n_precontrast,
         )
         if qc_messages:
             final_ds.attrs["qc_messages"] = qc_messages
@@ -590,11 +676,12 @@ def _run_dce_pipeline_core(
         )
 
     final_ds = _annotate_output_dataset(final_ds, fit_type=fit_type)
+    _report_step(verbose, "done.")
     return final_ds
 
 
 def run_dce_pipeline(
-    dce_data: xr.DataArray,
+    dce_data: xr.DataArray | None = None,
     t1_data: xr.DataArray = None,
     aif_signal: np.ndarray = None,
     aif_signal_concentration: np.ndarray = None,
@@ -615,6 +702,8 @@ def run_dce_pipeline(
     aif_hematocrit: float | None = None,
     skip_fit_quality_metrics: bool | None = None,
     *,
+    dce_scan=None,
+    t1_scan=None,
     fitted_t1: xr.Dataset | xr.DataArray | None = None,
     motion_correct_dce: Callable[[xr.DataArray], xr.DataArray]
     | Mapping[str, object]
@@ -626,6 +715,7 @@ def run_dce_pipeline(
     aif_t1_s: float | None = None,
     blood_to_plasma: bool | None = None,
     hematocrit: float | None = None,
+    verbose: bool = True,
 ) -> xr.Dataset:
     """
     Run the canonical high-level DCE fitting pipeline.
@@ -674,15 +764,19 @@ def run_dce_pipeline(
 
     Parameters
     ----------
-    dce_data : xr.DataArray
+    dce_data : xr.DataArray, optional
         DCE signal series in arbitrary scanner units.  Must contain the
         ``repetition_idx`` dimension; the spatial dimensions (for example
         ``read_idx``, ``phase_idx``, ``slice_idx``) are kept in the output.  An
-        optional ``channel_idx`` dimension is combined before fitting.  The
-        input is not modified.
+        optional ``channel_idx`` dimension is combined before fitting.  A
+        complex series is reduced to its magnitude first, so phase is not
+        used.  The input is not modified.  TR and flip angle come from ``tr_s`` and
+        ``fa_deg`` or from ``attrs["repetition_time_ms"]`` and
+        ``attrs["flipangle_deg"]``.  Give either ``dce_data`` or ``dce_scan``.
     t1_data : xr.DataArray, optional
-        Variable-flip-angle or inversion-recovery T1 data to fit when
-        ``fitted_t1`` is not given.
+        Inversion-recovery T1 data with an ``inversion_idx`` dimension whose
+        coordinate holds the inversion times in ms, fitted when ``fitted_t1``
+        is not given.  Mutually exclusive with ``t1_scan``.
     aif_signal : np.ndarray, optional
         Raw arterial signal over time, one value per repetition, converted to
         concentration with ``r1``.
@@ -734,6 +828,17 @@ def run_dce_pipeline(
     skip_fit_quality_metrics : bool, optional
         Skip the residual-based QC metrics.  Defaults to the
         ``skip_fit_quality_metrics`` entry of the fit options, else ``False``.
+    dce_scan : MRIExperiment, optional
+        Loaded DCE scan, for example a ``FLASH`` sequence object, used instead
+        of ``dce_data``.  The magnitude of its primary reconstruction is
+        fitted; its
+        ``repetition_time_ms``, ``flipangle_deg`` and ``frame_time_s``
+        provide TR, flip angle and the time axis unless ``tr_s``, ``fa_deg``,
+        ``time_points_s`` or ``aif_times`` are given.  The scan is not
+        modified; accessing its data may start its lazy reconstruction.
+    t1_scan : MRIExperiment, optional
+        Loaded inversion-recovery T1 scan whose primary reconstruction is
+        fitted, used instead of ``t1_data``.
     fitted_t1 : xr.Dataset or xr.DataArray, optional
         Pre-fitted spatial T1 map in ms, or a dataset containing ``t1``. This
         takes precedence over fitting ``t1_data``; existing spatial alignment,
@@ -761,6 +866,16 @@ def run_dce_pipeline(
     hematocrit : float, optional
         Compatibility fraction alias used only when ``aif_hematocrit`` is None;
         a supplied canonical value retains precedence.
+    verbose : bool, default True
+        Print one ``DCE pipeline: ...`` line to standard output per processing
+        step: reading the input, taking the magnitude of complex data, motion
+        correction, matching the DCE slices to the T1 slices and fitting or
+        reusing the T1 map, combining channels, computing S0, preparing the
+        AIF, converting signal to concentration, fitting the model (with the
+        number of voxels), computing the fit quality and, for renal fits, the
+        ROI summaries. The messages do not change the result. ``False``
+        prints none of them; warnings and the fit progress bar are not
+        affected.
 
     Returns
     -------
@@ -768,8 +883,11 @@ def run_dce_pipeline(
         Model parameter maps on the spatial dimensions of ``dce_data``, the
         concentration curves, AIF information and QC metrics.  ``attrs``
         record the effective fit type, model mode, ``tr_s``, ``fa_deg``,
-        ``r1`` in 1/(mM s), the signal-to-concentration mode and AIF
-        provenance.
+        ``n_precontrast`` (the number of leading frames whose mean gives
+        ``s0_map``), ``r1`` in 1/(mM s), the signal-to-concentration mode, AIF provenance
+        ``dce_input_source`` (``"scan"`` or ``"data"``) and
+        ``dce_signal_was_complex`` (True when the magnitude of a complex
+        signal was fitted).
         Concentration calculations and continuous DCE maps use float64;
         model-specific count/boolean fields retain their documented precision.
         Spatial dimension order and compatible coordinates follow the selected
@@ -778,13 +896,20 @@ def run_dce_pipeline(
     Raises
     ------
     ValueError
-        If ``r1`` and ``fit_params_pk["r1"]`` disagree, if the relaxivity is
-        not positive and finite, if TR or flip angle are missing, or if the
+        If neither or both of ``dce_data`` and ``dce_scan`` are given, if both
+        ``t1_data`` and ``t1_scan`` are given, if a model that needs an AIF
+        gets none of ``aif_signal``, ``aif_signal_concentration``,
+        ``aif_voxel`` and ``aif_mask`` (checked before the T1 fit), if ``r1``
+        and ``fit_params_pk["r1"]`` disagree, if the relaxivity is not
+        positive and finite, if TR or flip angle are missing, or if the
         timing inputs are inconsistent.
     NotImplementedError
         If ``fit_type="auto"`` is requested.
     TypeError
-        If an unknown keyword is supplied. Python rejects it before metadata,
+        If ``dce_scan`` or ``t1_scan`` has no reconstructed data, if
+        ``dce_data`` or ``t1_data`` is not a ``DataArray`` (for example a
+        loaded scan, which belongs in ``dce_scan`` or ``t1_scan``), or if an
+        unknown keyword is supplied. Python rejects it before metadata,
         conversion, motion correction or fitting; the message names that keyword.
 
     Notes
@@ -797,6 +922,17 @@ def run_dce_pipeline(
 
     Examples
     --------
+    A loaded scan supplies TR, flip angle and time axis itself:
+
+    >>> result = run_dce_pipeline(  # doctest: +SKIP
+    ...     dce_scan=dce,
+    ...     t1_scan=t1,
+    ...     aif_mask=dce.masks["AIF"],
+    ...     fit_type="tofts",
+    ... )
+
+    A DataArray needs them in its attributes or as arguments:
+
     >>> result = run_dce_pipeline(  # doctest: +SKIP
     ...     dce_data=dce.scanner_data,
     ...     aif_mask=dce.masks["AIF"],
@@ -843,6 +979,8 @@ def run_dce_pipeline(
 
     return _run_dce_pipeline_core(
         dce_data,
+        dce_scan=dce_scan,
+        t1_scan=t1_scan,
         t1_data=t1_data,
         fitted_t1=fitted_t1,
         aif_signal=aif_signal,
@@ -868,6 +1006,7 @@ def run_dce_pipeline(
         dispatch_metadata=dispatch_metadata,
         skip_fit_quality_metrics=bool(skip_fit_quality_metrics),
         debug_display=debug_display,
+        verbose=verbose,
     )
 
 
