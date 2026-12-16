@@ -122,6 +122,8 @@ def _fit_prepared_quantitative_maps(data, model, fit_params):
         fitted = b1.fit_b1_region_growing_dataset(data, params, executor)
     elif model == t2.MODEL and params.get("solver") == "golden_section":
         fitted = t2.fit_t2_golden_section_dataset(data, params)
+    elif model == t1.MODEL and params.get("solver") == "golden_section":
+        fitted = t1.fit_t1_golden_section_dataset(data, params)
     else:
         fitted = executor.execute(
             data=data,
@@ -217,6 +219,11 @@ def fit_t1(
     relative bounds. Finite bounds select bounded least squares, which does not
     apply ridge regularization. Complex coefficients use the same bounds for
     their real and imaginary parts independently.
+
+    ``solver="golden_section"`` fits every voxel at once with a vectorized
+    golden-section search of the same squared residuals, between the minimum
+    and maximum of ``t1_values_s``; faster, and always fits A and B freely
+    (``fit_baseline`` has no effect for it, unlike the default solver above).
 
     Examples
     --------

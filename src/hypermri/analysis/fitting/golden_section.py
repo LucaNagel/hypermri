@@ -3,11 +3,15 @@
 :func:`fit_exponential_decay` fits ``y = scale * exp(-decay * x)`` and
 :func:`fit_exponential_decay_with_offset` fits
 ``y = offset + scale * exp(-decay * x)``, independently for every "pixel"
-along the leading axes of an array. A golden-section search finds the decay
-rate; the linear parameters (scale, and offset if present) are solved in
-closed form at each candidate decay. ``y`` is treated as complex; real input
-returns a scale/offset without imaginary part. Weights and physical units are
-the caller's responsibility.
+along the leading axes of an array. The inversion-recovery model
+``A * (1 - 2*exp(-t/T1)) + B`` is also ``fit_exponential_decay_with_offset``
+under ``offset = A + B``, ``scale = -2*A``: its decay never reaches zero, so
+it needs no dedicated no-offset fitter the way T2/ADC-style decay to zero
+does. A golden-section search finds the decay rate; the linear parameters
+(scale, and offset if present) are solved in closed form at each candidate
+decay. ``y`` is treated as complex; real input returns a scale/offset
+without imaginary part. Weights and physical units are the caller's
+responsibility.
 """
 
 from __future__ import annotations

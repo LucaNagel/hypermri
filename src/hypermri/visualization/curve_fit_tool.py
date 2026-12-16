@@ -280,8 +280,14 @@ class CurveFitState:
         model (s/mm² for b-values, s for echo times, ms for inversion
         times), both ends included. None leaves that end open.
     solver : str
-        T2 only: ``"least_squares"`` or ``"golden_section"``
-        (:class:`~hypermri.analysis.quantitative.T2FitOptions`).
+        T1 and T2 only, shared by both models: ``"grid_search"`` or
+        ``"golden_section"`` for T1
+        (:class:`~hypermri.analysis.quantitative.T1FitOptions`),
+        ``"least_squares"`` or ``"golden_section"`` for T2
+        (:class:`~hypermri.analysis.quantitative.T2FitOptions`). A value left
+        over from the other model maps to this model's own default solver
+        (see :func:`_effective_solver`). For T1, golden section always fits
+        A and B freely, ignoring ``fit_baseline``.
     message : str
         Last note or error shown below the tool.
     """
@@ -356,8 +362,11 @@ class CurveFitRun:
                     settings.minimum_adc_mm2_per_s, settings.maximum_adc_mm2_per_s
                 )
             )
-        elif self.curve_model.model == "t1" and settings.fit_baseline:
-            details.append("baseline")
+        elif self.curve_model.model == "t1":
+            if settings.solver == "golden_section":
+                details.append("golden section")
+            elif settings.fit_baseline:
+                details.append("baseline")
         if settings.signal_threshold is not None:
             details.append(f"threshold {settings.signal_threshold:g}")
         if settings.axis_minimum is not None or settings.axis_maximum is not None:
@@ -533,8 +542,22 @@ _OPTION_KINDS: dict[str, tuple[str | tuple[str, ...], str]] = {
     "signal_threshold": ("optional", "threshold"),
     "axis_minimum": ("axis", "sample window start"),
     "axis_maximum": ("axis", "sample window end"),
-    "solver": (("least_squares", "golden_section"), "solver"),
+    "solver": (("least_squares", "grid_search", "golden_section"), "solver"),
 }
+
+# Own solvers of each model that shares the one CurveFitState.solver field.
+_T1_SOLVERS = ("grid_search", "golden_section")
+_T2_SOLVERS = ("least_squares", "golden_section")
+
+
+def _effective_solver(solver: str, valid: tuple[str, ...], default: str) -> str:
+    """Return ``solver`` if one of ``valid``, else ``default``.
+
+    One ``CurveFitState.solver`` field is shared by T1 and T2; this maps a
+    choice left over from switching from the other model to this model's own
+    default, instead of an invalid value reaching its fit or its dropdown.
+    """
+    return solver if solver in valid else default
 
 
 def set_curve_fit_option(state: CurveFitState, name: str, value: Any) -> None:
@@ -740,7 +763,7 @@ def run_curve_fit(
                 signal_threshold=state.signal_threshold,
                 maximum_t2_ms=state.maximum_t2_ms,
                 minimum_t2_ms=state.minimum_t2_ms,
-                solver=state.solver,
+                solver=_effective_solver(state.solver, _T2_SOLVERS, "least_squares"),
                 execution=execution,
             ),
         )
@@ -750,6 +773,7 @@ def run_curve_fit(
             t1_values_s=_t1_grid_s(state, curve_model),
             fit_baseline=state.fit_baseline,
             signal_threshold=state.signal_threshold,
+            solver=_effective_solver(state.solver, _T1_SOLVERS, "grid_search"),
             execution=execution,
         ),
     )
@@ -1236,6 +1260,12 @@ def curve_fit_settings(
             formula=curve_model.formula,
             method=curve_model.method,
         )
+        if model.key == "t1":
+            settings["solver"] = _effective_solver(state.solver, _T1_SOLVERS, "grid_search")
+        elif model.key == "t2":
+            settings["solver"] = _effective_solver(
+                state.solver, _T2_SOLVERS, "least_squares"
+            )
     return settings
 
 

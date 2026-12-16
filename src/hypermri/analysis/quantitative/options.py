@@ -65,6 +65,12 @@ class T1FitOptions:
         magnitude is at or below it, or not finite, are left out of the fit.
         Fewer than one sample more than the number of fitted coefficients
         leaves the voxel NaN. None keeps every sample (the default).
+    solver : str or None, optional
+        ``"grid_search"`` (default) fits every voxel with the grid search
+        above. ``"golden_section"`` fits every voxel at once with a
+        vectorized golden-section search of the same squared residuals,
+        between the minimum and maximum of ``t1_values_s``; faster, and
+        always fits A and B freely (``fit_baseline`` has no effect for it).
 
     Notes
     -----
@@ -93,6 +99,7 @@ class T1FitOptions:
     inversion_imperfection: float | None = None
     regularization_alpha: float | None = None
     signal_threshold: float | None = None
+    solver: str | None = None
 
     def __post_init__(self):
         _freeze_sequences(self, ("t1_values_s", "bounds_a", "bounds_b"))
