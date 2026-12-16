@@ -179,7 +179,7 @@ def set_reconstruction_variable(
 def attach_reconstruction_schema(
     output_dataset: xr.Dataset,
     *,
-    fit_type: str,
+    model: str,
     fit_params: dict,
     dynamic_dim_name: str,
     data: xr.DataArray,
@@ -190,9 +190,11 @@ def attach_reconstruction_schema(
     ----------
     output_dataset : xarray.Dataset
         Caller-owned fitted result updated in place; parameter values are retained.
-    fit_type : str
-        Canonical model key. DCE schemas come from its dictionary-selected module;
-        ADC, T1 and B1 retain their existing legacy schemas.
+    model : str
+        Name of the fitted model, for example ``"t1"`` or ``"tofts"``. DCE
+        models attach the reconstruction arrays defined in their own module;
+        ADC, T1 and B1 attach b-values, inversion times or RF powers. Other
+        models attach nothing.
     fit_params : dict
         Effective scientific options, preserved. DCE time/AIF values use seconds/mM.
     dynamic_dim_name : str
@@ -213,21 +215,22 @@ def attach_reconstruction_schema(
         If supplied reconstruction arrays and labelled dimensions cannot be aligned.
     """
     from hypermri.analysis.dce.model_selection import _DCE_MODELS
+    from hypermri.analysis.fitting.models.quantitative import adc, b1, t1
 
-    model = _DCE_MODELS.get(fit_type)
-    if model is not None:
-        attach = getattr(model.module, "_attach_reconstruction_arrays", None)
+    dce_model = _DCE_MODELS.get(model)
+    if dce_model is not None:
+        attach = getattr(dce_model.module, "_attach_reconstruction_arrays", None)
         if attach is not None:
             attach(output_dataset, fit_params, dynamic_dim_name, data)
         return
 
-    if fit_type == "adc":
+    if model == adc.MODEL:
         b_values_used = fit_params.get("b_values")
         if b_values_used is not None:
             output_dataset.attrs["b_values"] = list(b_values_used)
         return
 
-    if fit_type == "t1":
+    if model == t1.MODEL:
         inversion_times_coord = data.coords.get(dynamic_dim_name)
         if inversion_times_coord is not None:
             output_dataset["inversion_times_ms"] = inversion_times_coord
@@ -240,7 +243,7 @@ def attach_reconstruction_schema(
             )
         return
 
-    if fit_type == "b1":
+    if model == b1.MODEL:
         refpower_W = fit_params.get("refpower_W")
         if refpower_W is not None:
             output_dataset.attrs["refpower_W"] = list(refpower_W)
@@ -315,7 +318,7 @@ def inherit_input_xarray_metadata(
 def attach_fit_metadata(
     output_dataset: xr.Dataset,
     data: xr.DataArray,
-    fit_type: str,
+    model: str,
     fit_params: dict,
     model_name: str,
     model_equation: str,
@@ -325,7 +328,7 @@ def attach_fit_metadata(
 
     Copies the input attributes and compatible coordinates, records the
     model, the fit options needed to interpret the result and the arrays
-    needed by ``Dataset.hp.reconstruct``.  For ``fit_type="tofts"`` the
+    needed by ``Dataset.hp.reconstruct``.  For ``model="tofts"`` the
     attribute ``"r1"`` holds the relaxivity in 1/(mM s), by default
     :data:`~hypermri.analysis.dce.conversions.DEFAULT_R1_PER_MM_S`.
 
@@ -335,8 +338,8 @@ def attach_fit_metadata(
         Fit result.  Its attributes are updated in place.
     data : xarray.DataArray
         Fitted data whose attributes and coordinates are inherited.
-    fit_type : str
-        Registered fit type, for example ``"t1"``, ``"tofts"`` or
+    model : str
+        Name of the fitted model, for example ``"t1"``, ``"tofts"`` or
         ``"sourbron"``; selects the recorded options.
     fit_params : dict
         Effective fit options; not modified.
@@ -369,7 +372,9 @@ def attach_fit_metadata(
     if dynamic_dim:
         output_dataset.attrs["dynamic_dim"] = dynamic_dim
 
-    if fit_type == "t1":
+    from hypermri.analysis.fitting.models.quantitative import t1
+
+    if model == t1.MODEL:
         # Public T1 grids are supplied in seconds, while both model time axes and
         # fitted T1 maps use milliseconds. Keep the contract machine-readable on
         # the result rather than relying on parameter names or documentation.
@@ -400,15 +405,15 @@ def attach_fit_metadata(
     dynamic_dim_name = dynamic_dim or "repetition_idx"
     from hypermri.analysis.dce.model_selection import _DCE_MODELS
 
-    model = _DCE_MODELS.get(fit_type)
-    if model is not None:
-        attach = getattr(model.module, "_attach_fit_options", None)
+    dce_model = _DCE_MODELS.get(model)
+    if dce_model is not None:
+        attach = getattr(dce_model.module, "_attach_fit_options", None)
         if attach is not None:
             attach(output_dataset, fit_params)
 
     attach_reconstruction_schema(
         output_dataset,
-        fit_type=fit_type,
+        model=model,
         fit_params=fit_params,
         dynamic_dim_name=dynamic_dim_name,
         data=data,

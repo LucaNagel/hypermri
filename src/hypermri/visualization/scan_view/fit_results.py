@@ -199,7 +199,7 @@ class _FitResults:
         ):
             model, result = self._curve_fit
             fits["quantitative"] = (
-                SavedFit(model.key, result),
+                SavedFit(model.model, result),
                 QUANTITATIVE_FIT_OVERLAY_NAME,
             )
         if self._ideal is not None and IDEAL_OVERLAY_NAME in self._overlays:

@@ -18,7 +18,7 @@ import xarray as xr
 
 from hypermri.analysis.fitting.execution import copy_execution_params
 
-MODEL_ID = "ideal"
+MODEL = "ideal"
 RESULT_MODEL_NAME = "ideal"
 MODEL_EQUATION = "S(t_n) = sum_m [ rho_m * exp(2*pi*i*(f_m + f_offset)*t_n) ]"
 _ACTIVE_SOLVER_SETTINGS = (
@@ -180,9 +180,7 @@ def prepare_ideal_fit_params_dataset(
     attrs = dict(base_attrs or {})
     attrs.update(
         {
-            # fit_type duplicates model_id and is to be replaced by it.
-            "fit_type": MODEL_ID,
-            "model_id": MODEL_ID,
+            "model": MODEL,
             "model_name": RESULT_MODEL_NAME,
             "relative_frequencies_Hz": _resolve_relative_frequencies(fit_params),
             "echo_spacing_s": fit_params.get("echo_spacing_s"),

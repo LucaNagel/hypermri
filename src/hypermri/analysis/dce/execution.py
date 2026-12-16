@@ -13,17 +13,17 @@ import xarray as xr
 from hypermri.analysis.fitting.voxelwise import VoxelwiseExecutor
 
 
-def _prepare_dce_params(data, model_id, fit_params=None, return_params_info=False):
+def _prepare_dce_params(data, model, fit_params=None, return_params_info=False):
     """Delegate once to the model's established parameter preparer."""
     from .model_selection import _DCE_MODELS
 
-    prepare = getattr(_DCE_MODELS[model_id].module, "_prepare_fit_params", None)
+    prepare = getattr(_DCE_MODELS[model].module, "_prepare_fit_params", None)
     if prepare is None:
-        raise ValueError(f"Model '{model_id}' does not provide parameter preparation.")
+        raise ValueError(f"Model '{model}' does not provide parameter preparation.")
     return prepare(data, fit_params, return_params_info)
 
 
-def _fit_dce_maps(data, model_id, fit_params=None, return_params_info=False):
+def _fit_dce_maps(data, model, fit_params=None, return_params_info=False):
     """Prepare once and run the existing model callback through one voxel loop.
 
     With ``return_params_info`` the options are prepared and validated, and
@@ -31,23 +31,23 @@ def _fit_dce_maps(data, model_id, fit_params=None, return_params_info=False):
     validation-only mode.
     """
     if not isinstance(fit_params, xr.Dataset):
-        fit_params = _prepare_dce_params(data, model_id, fit_params)
+        fit_params = _prepare_dce_params(data, model, fit_params)
     if return_params_info:
         return None
-    return _fit_prepared_dce_maps(data, model_id, dict(fit_params.attrs))
+    return _fit_prepared_dce_maps(data, model, dict(fit_params.attrs))
 
 
-def _fit_prepared_dce_maps(data, model_id, params):
+def _fit_prepared_dce_maps(data, model, params):
     """Run an already-prepared legacy or domain parameter mapping once."""
     from .model_selection import _DCE_MODELS
 
-    model = _DCE_MODELS[model_id].module
+    module = _DCE_MODELS[model].module
     return VoxelwiseExecutor().execute(
         data=data,
-        model_id=model_id,
+        model=model,
         fit_params=params,
-        single_voxel_fit_func=model._fit_voxel,
-        output_param_names=model._output_param_names(params),
+        single_voxel_fit_func=module._fit_voxel,
+        output_param_names=module._output_param_names(params),
         dynamic_dim=params.get("dynamic_dim", "repetition_idx"),
-        model_name=model.RESULT_MODEL_NAME,
+        model_name=module.RESULT_MODEL_NAME,
     )

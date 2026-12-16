@@ -168,7 +168,7 @@ class ToftsFitOptions:
         return {name: value for name, value in values.items() if value is not None}
 
 
-MODEL_ID = "tofts"
+MODEL = "tofts"
 RESULT_MODEL_NAME = "tofts_model"
 MODEL_EQUATION = "Ct(t) = vp*Cp(t) + Ktrans * integral(Cp(tau)*exp(-kep*(t-tau))dtau)"
 
@@ -1127,7 +1127,7 @@ __all__ = [
     "build_tofts_fit_mask",
     "fit_single_curve_tofts",
     "tofts_model_reconstruction",
-    "MODEL_ID",
+    "MODEL",
     "RESULT_MODEL_NAME",
     "MODEL_EQUATION",
     "TOFTS_1COMP_BOUNDS",
@@ -1168,7 +1168,7 @@ def _annotate_model_output(dataset: xr.Dataset):
             long_name=var_name,
             description=description,
             units=units,
-            model="tofts",
+            model=MODEL,
         )
     _set_var_attrs(
         dataset,
@@ -1176,7 +1176,7 @@ def _annotate_model_output(dataset: xr.Dataset):
         long_name="Selected Tofts Submodel",
         description="1 for standard Tofts, 2 for extended Tofts when model_mode='both'.",
         units="index",
-        model="tofts",
+        model=MODEL,
     )
 
 

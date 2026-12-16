@@ -20,7 +20,7 @@ from scipy.optimize import lsq_linear
 
 from hypermri.analysis.fitting.execution import copy_execution_params
 
-MODEL_ID = "adc"
+MODEL = "adc"
 RESULT_MODEL_NAME = "monoexponential_adc"
 MODEL_EQUATION = "s0 * exp(-b * adc)"
 OUTPUT_PARAM_NAMES = ["adc", "s0", "rss_adc"]
@@ -66,9 +66,7 @@ def prepare_adc_fit_params_dataset(
     dynamic_dim = fit_params.get("dynamic_dim", "bvalue_idx")
     attrs.update(
         {
-            # fit_type duplicates model_id and is to be replaced by it.
-            "fit_type": MODEL_ID,
-            "model_id": MODEL_ID,
+            "model": MODEL,
             "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "signal_threshold": fit_params.get(

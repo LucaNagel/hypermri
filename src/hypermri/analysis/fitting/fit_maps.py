@@ -1,7 +1,7 @@
 """Model-key entry points for voxel-wise quantitative fits.
 
 :func:`fit_quantitative_maps` and :func:`def_fit_params` select a fit model by
-its registry key (``fit_type``) and delegate once to
+its name (``model``) and delegate once to
 :func:`hypermri.analysis.fitting.api.fit` and
 :func:`hypermri.analysis.fitting.api.prepare_fit_params`.  The named domain
 functions such as :func:`hypermri.analysis.quantitative.fit_t1` run the same
@@ -21,11 +21,11 @@ from .registry import get_registry
 
 def def_fit_params(
     data: xr.DataArray = None,
-    fit_type: str = "t1",
+    model: str = "t1",
     fit_params: dict = None,
     return_params_info: bool = False,
 ) -> xr.Dataset:
-    """Prepare the parameter dataset of a quantitative fit by its model key.
+    """Prepare the parameter dataset of a quantitative fit by its model name.
 
     The call delegates once to
     :func:`hypermri.analysis.fitting.api.prepare_fit_params`; see there for the
@@ -37,8 +37,8 @@ def def_fit_params(
         Labelled acquired samples with the dimensions, coordinates and units
         that the selected model requires.  ``None`` is accepted only by models
         that can describe their options without data.
-    fit_type : str, optional
-        Registry key or supported alias of the model, such as ``"t1"``,
+    model : str, optional
+        Name or supported alias of the model, such as ``"t1"``,
         ``"adc"``, ``"b1"`` or ``"ideal"``.  The default is ``"t1"``.
     fit_params : dict or None, optional
         Scientific and execution settings in the model's documented units.
@@ -56,26 +56,26 @@ def def_fit_params(
     Raises
     ------
     KeyError
-        If ``fit_type`` is not a known model key or alias.
+        If ``model`` is not a known model name or alias.
     ValueError
         If the scientific inputs are invalid for the selected model.
     """
     return _api_prepare_fit_params(
         data=data,
-        model=fit_type,
+        model=model,
         fit_params=fit_params,
         return_params_info=return_params_info,
     )
 
 
-def _print_params_info(fit_type: str):
-    """Print parameter information for a given fit_type."""
-    spec = get_registry().get(fit_type)
+def _print_params_info(model: str):
+    """Print parameter information for a given model."""
+    spec = get_registry().get(model)
     if spec.describe_params:
         info = spec.describe_params()
         # Print parameter information in a nice format (simplified mirror of legacy)
         print("=" * 80)
-        print(f"Parameter Information for fit_type='{fit_type}'")
+        print(f"Parameter Information for model='{model}'")
         print("=" * 80)
         if "model_equation" in info:
             print(f"\nModel Equation:\n  {info['model_equation']}")
@@ -90,16 +90,16 @@ def _print_params_info(fit_type: str):
             print(f"  • {param}\n      {desc}")
         print("=" * 80)
     else:
-        print(f"No parameter information available for '{fit_type}'.")
+        print(f"No parameter information available for '{model}'.")
 
 
 def fit_quantitative_maps(
     data: xr.DataArray = None,
-    fit_type: str = "t1",
+    model: str = "t1",
     fit_params: dict = None,
     return_params_info: bool = False,
 ):
-    """Fit a quantitative model voxel-wise, selected by its model key.
+    """Fit a quantitative model voxel-wise, selected by its model name.
 
     The call delegates once to :func:`hypermri.analysis.fitting.api.fit`, so
     results equal those of that function and of the named domain functions
@@ -110,9 +110,9 @@ def fit_quantitative_maps(
     data : xarray.DataArray or None, optional
         Labelled acquired samples with the dimensions, coordinates and units
         that the selected model requires.  The input is not modified.
-    fit_type : str, optional
-        Registry key or supported alias of the model, such as ``"t1"``,
-        ``"adc"``, ``"b1"``, ``"ideal"`` or a DCE model key.  The default is
+    model : str, optional
+        Name or supported alias of the model, such as ``"t1"``,
+        ``"adc"``, ``"b1"``, ``"ideal"`` or a DCE model name.  The default is
         ``"t1"``.
     fit_params : dict or None, optional
         Scientific and execution settings in the model's documented units.
@@ -131,24 +131,24 @@ def fit_quantitative_maps(
     Raises
     ------
     ValueError
-        If ``fit_type`` is not a known model key or alias, or the scientific
+        If ``model`` is not a known model name or alias, or the scientific
         inputs or options are inconsistent.
 
     Examples
     --------
-    >>> maps = fit_quantitative_maps(ir_data, fit_type="t1")  # doctest: +SKIP
-    >>> fit_quantitative_maps(fit_type="adc", return_params_info=True)  # doctest: +SKIP
+    >>> maps = fit_quantitative_maps(ir_data, model="t1")  # doctest: +SKIP
+    >>> fit_quantitative_maps(model="adc", return_params_info=True)  # doctest: +SKIP
     """
     if return_params_info:
-        _print_params_info(fit_type)
+        _print_params_info(model)
         return None
 
     try:
         return _api_fit(
             data=data,
-            model=fit_type,
+            model=model,
             fit_params=fit_params,
             return_params_info=return_params_info,
         )
     except KeyError as exc:
-        raise ValueError(f"Unsupported fit_type '{fit_type}'.") from exc
+        raise ValueError(f"Unsupported model '{model}'.") from exc

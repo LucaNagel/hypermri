@@ -18,7 +18,7 @@ from scipy.optimize import lsq_linear
 
 from hypermri.analysis.fitting.execution import copy_execution_params
 
-MODEL_ID = "t1"
+MODEL = "t1"
 RESULT_MODEL_NAME = "t1_inversion_recovery"
 T1_GRID_INPUT_UNIT = "s"
 T1_OUTPUT_UNIT = "ms"
@@ -150,9 +150,7 @@ def prepare_t1_fit_params_dataset(
     dynamic_dim = fit_params.get("dynamic_dim", "inversion_idx")
     attrs.update(
         {
-            # fit_type duplicates model_id and is to be replaced by it.
-            "fit_type": MODEL_ID,
-            "model_id": MODEL_ID,
+            "model": MODEL,
             "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "t1_values_s": t1_values_s,

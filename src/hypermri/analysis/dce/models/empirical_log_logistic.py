@@ -24,6 +24,9 @@ from ..fit_quality import _dataarray_isclose, _parameters_at_bounds
 from ..result_metadata import _attach_dce_reconstruction_arrays, _set_var_attrs
 from ..sampling import _derive_time_points_from_concentration_map
 
+#: Name that selects this model, for example in ``attrs["model"]``.
+MODEL = "empirical_log_logistic"
+
 
 @dataclass(frozen=True)
 class EmpiricalLogLogisticFitOptions:
@@ -168,7 +171,7 @@ _EMPIRICAL_HALF_RISE_TIME_ATTRS = {
         "baseline and washout; bolus_arrival_s + rise_time_s."
     ),
     "units": "s",
-    "model": "empirical_log_logistic",
+    "model": MODEL,
 }
 
 
@@ -404,7 +407,7 @@ def fit_empirical_log_logistic_curve(
         select_fit_window(
             time_points,
             fit_params,
-            fit_type="empirical_log_logistic",
+            fit_type=MODEL,
         ).values,
         dtype=bool,
     )
@@ -570,6 +573,7 @@ def empirical_log_logistic_reconstruction(
 
 
 __all__ = [
+    "MODEL",
     "EmpiricalLogLogisticFitOptions",
     "empirical_log_logistic_model",
     "fit_empirical_log_logistic_curve",
@@ -621,7 +625,7 @@ def _annotate_model_output(dataset: xr.Dataset):
             long_name=var_name,
             description=description,
             units=units,
-            model="empirical_log_logistic",
+            model=MODEL,
         )
     if "half_rise_time_s" in dataset:
         dataset["half_rise_time_s"].attrs.update(_EMPIRICAL_HALF_RISE_TIME_ATTRS)
@@ -804,7 +808,7 @@ RESULT_MODEL_NAME = "empirical_log_logistic"
 _reconstruct = empirical_log_logistic_reconstruction
 _fit_voxel = _fit_empirical_log_logistic_voxel
 _OUTPUT_DTYPES = {"fit_success": bool, "n_points_fit": np.int64}
-_DEFAULT_MODEL_MODE = "empirical_log_logistic"
+_DEFAULT_MODEL_MODE = MODEL
 _quality_time_points = _derive_time_points_from_concentration_map
 
 
@@ -813,7 +817,7 @@ def _output_param_names(params):
 
 
 def _quality_window(times, plasma, params):
-    return select_fit_window(times, params, fit_type="empirical_log_logistic").values
+    return select_fit_window(times, params, fit_type=MODEL).values
 
 
 _BACKEND_DESCRIPTION = "direct concentration-space empirical fit"

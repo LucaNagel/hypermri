@@ -150,7 +150,7 @@ class SourbronFitOptions:
         return {name: value for name, value in values.items() if value is not None}
 
 
-MODEL_ID = "sourbron"
+MODEL = "sourbron"
 RESULT_MODEL_NAME = "sourbron_separable_compartment"
 _PER_S_TO_ML_MIN_PER_100ML = 6000.0
 _FINITE_TRANSIT_MAX_STEP_S = 0.1
@@ -640,9 +640,7 @@ def prepare_sourbron_fit_params_dataset(
     time_points_s = fit_params.get("time_points_s", data.coords.get(dynamic_dim, None))
     attrs.update(
         {
-            # fit_type duplicates model_id and is to be replaced by it.
-            "fit_type": MODEL_ID,
-            "model_id": MODEL_ID,
+            "model": MODEL,
             "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "time_points_s": time_points_s,
@@ -912,7 +910,7 @@ __all__ = [
     "prepare_sourbron_fit_params_dataset",
     "fit_sourbron_separable_compartment_curve",
     "sourbron_model_reconstruction",
-    "MODEL_ID",
+    "MODEL",
     "RESULT_MODEL_NAME",
 ]
 
@@ -982,7 +980,7 @@ def _annotate_model_output(dataset: xr.Dataset):
             long_name=var_name,
             description=description,
             units=units,
-            model="sourbron",
+            model=MODEL,
         )
 
 
@@ -1159,7 +1157,7 @@ _prepare_fit_params = prepare_sourbron_fit_params_dataset
 _describe_params = get_sourbron_params_info
 _reconstruct = sourbron_model_reconstruction
 _OUTPUT_DTYPES = {"fit_success": bool, "n_points_fit": np.int32}
-_DEFAULT_MODEL_MODE = "sourbron"
+_DEFAULT_MODEL_MODE = MODEL
 
 
 def _quality_window(times, plasma, params):

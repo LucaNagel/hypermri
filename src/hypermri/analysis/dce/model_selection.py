@@ -42,8 +42,8 @@ class _DceModel:
 
 
 _DCE_MODELS = {
-    "patlak": _DceModel(patlak, fit_patlak_model),
-    "tofts": _DceModel(
+    patlak.MODEL: _DceModel(patlak, fit_patlak_model),
+    tofts.MODEL: _DceModel(
         tofts,
         fit_tofts_model,
         request_aliases=(
@@ -57,9 +57,9 @@ _DCE_MODELS = {
             ("kidney_2comp_outflow", fit_extended_tofts_model, "2comp", True),
         ),
     ),
-    "sourbron": _DceModel(sourbron, fit_sourbron_model),
-    "2c_irf": _DceModel(two_c_irf, fit_two_c_irf_model),
-    "empirical_log_logistic": _DceModel(
+    sourbron.MODEL: _DceModel(sourbron, fit_sourbron_model),
+    two_c_irf.MODEL: _DceModel(two_c_irf, fit_two_c_irf_model),
+    empirical_log_logistic.MODEL: _DceModel(
         empirical_log_logistic,
         fit_empirical_log_logistic_model,
         requires_aif=False,

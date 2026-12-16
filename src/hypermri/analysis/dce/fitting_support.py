@@ -33,6 +33,11 @@ from hypermri.analysis.fitting import api as _fitting_api
 
 from .execution import _fit_dce_maps
 from .fit_quality import _parameters_at_bounds as _parameters_at_bounds
+from .models import empirical_log_logistic as _empirical_log_logistic
+from .models import patlak as _patlak
+from .models import sourbron as _sourbron
+from .models import tofts as _tofts
+from .models import two_c_irf as _two_c_irf
 from .models.empirical_log_logistic import (
     _reconstruct_empirical_log_logistic_prediction as _reconstruct_empirical_log_logistic_prediction,
 )
@@ -559,7 +564,7 @@ def fit_patlak_model(
     )
     return _fit_dce_maps(
         data=concentration_map,
-        model_id="patlak",
+        model=_patlak.MODEL,
         fit_params=params,
     )
 
@@ -656,7 +661,7 @@ def fit_tofts_model(
     return _add_equivalent_volume_outputs(
         _fit_dce_maps(
             data=concentration_map,
-            model_id="tofts",
+            model=_tofts.MODEL,
             fit_params=params,
         )
     )
@@ -889,7 +894,7 @@ def fit_sourbron_model(
     return _add_clear_model_aliases(
         _fit_dce_maps(
             data=concentration_map,
-            model_id="sourbron",
+            model=_sourbron.MODEL,
             fit_params=params,
         )
     )
@@ -994,7 +999,7 @@ def fit_two_c_irf_model(
     params["aif_concentration"] = aif
     dataset = VoxelwiseExecutor()._execute_fits(
         data=concentration_map.astype(np.float64, copy=False),
-        model_id="2c_irf",
+        model=_two_c_irf.MODEL,
         fit_params=params,
         single_voxel_fit_func=_fit_two_c_irf_voxel,
         output_param_names=_TWO_C_IRF_OUTPUT_NAMES,
@@ -1005,7 +1010,7 @@ def fit_two_c_irf_model(
     fit_window_mask = select_fit_window(
         time_points_s,
         params,
-        fit_type="2c_irf",
+        fit_type=_two_c_irf.MODEL,
     ).assign_coords(repetition_idx=concentration_map.coords["repetition_idx"])
     if "time_s" in concentration_map.coords:
         fit_window_mask = fit_window_mask.assign_coords(
@@ -1045,9 +1050,9 @@ def fit_two_c_irf_model(
     dataset.attrs.update(
         {
             "dynamic_dim": "repetition_idx",
-            # fit_type is to be replaced by model_id, the name used by the other models.
-            "fit_type": "2c_irf",
-            "model_name": "2c_irf",
+            # DCE results keep the name fit_type; other results use "model".
+            "fit_type": _two_c_irf.MODEL,
+            "model_name": _two_c_irf.RESULT_MODEL_NAME,
             "model_equation": (
                 "Ccortex(t) = Cp(t) * Rcortex(t), where Rcortex is the cortical "
                 "piecewise-exponential 2C-IRF retention kernel of Chen et al. (2014)."
@@ -1122,19 +1127,19 @@ def fit_empirical_log_logistic_model(
 
     dataset = VoxelwiseExecutor().execute(
         data=concentration_map.astype(np.float64, copy=False),
-        model_id="empirical_log_logistic",
+        model=_empirical_log_logistic.MODEL,
         fit_params=params,
         single_voxel_fit_func=_fit_empirical_log_logistic_voxel,
         output_param_names=_EMPIRICAL_LOG_LOGISTIC_OUTPUT_NAMES,
         dynamic_dim="repetition_idx",
-        model_name="empirical_log_logistic",
+        model_name=_empirical_log_logistic.RESULT_MODEL_NAME,
         model_equation=_EMPIRICAL_LOG_LOGISTIC_MODEL_EQUATION,
     )
 
     fit_window_mask = select_fit_window(
         time_points_s,
         params,
-        fit_type="empirical_log_logistic",
+        fit_type=_empirical_log_logistic.MODEL,
     )
     fit_window_mask = fit_window_mask.assign_coords(
         repetition_idx=concentration_map.coords["repetition_idx"]
@@ -1158,9 +1163,9 @@ def fit_empirical_log_logistic_model(
     dataset.attrs.update(
         {
             "dynamic_dim": "repetition_idx",
-            # fit_type is to be replaced by model_id, the name used by the other models.
-            "fit_type": "empirical_log_logistic",
-            "model_name": "empirical_log_logistic",
+            # DCE results keep the name fit_type; other results use "model".
+            "fit_type": _empirical_log_logistic.MODEL,
+            "model_name": _empirical_log_logistic.RESULT_MODEL_NAME,
             "model_equation": _EMPIRICAL_LOG_LOGISTIC_MODEL_EQUATION,
         }
     )
@@ -1453,112 +1458,112 @@ def _annotate_output_dataset(dataset: xr.Dataset, *, fit_type: str) -> xr.Datase
             "1",
             "Extravascular extracellular volume fraction Ktrans_1comp / kep_1comp "
             "of the standard Tofts fit; derived, not fitted.",
-            "tofts",
+            _tofts.MODEL,
         ),
         (
             "vp",
             "Sourbron-Equivalent vp",
             "1",
             "Plasma volume fraction exposed through the Sourbron-equivalent parameterization of extended Tofts.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "Ft",
             "Sourbron-Equivalent Ft",
             "s^-1",
             "Transfer parameter exposed as the Sourbron-equivalent tubular flow term.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "Tt",
             "Sourbron-Equivalent Tt",
             "s",
             "Transit time exposed through the Sourbron-equivalent parameterization of extended Tofts.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "tubular_flow_s",
             "Tubular Flow",
             "s^-1",
             "Tubular flow term in per-second units.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "tubular_flow_ml_min_100ml",
             "Tubular Flow",
             "mL/min/100mL",
             "Tubular flow converted to mL/min/100mL.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "tubular_transit_time_s",
             "Tubular Transit Time",
             "s",
             "Tubular transit time in seconds.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "kidney_plasma_volume_fraction",
             "Kidney Plasma Volume Fraction",
             "1",
             "Clear-name alias of the renal two-compartment plasma volume fraction.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "kidney_outflow_rate_s",
             "Kidney Outflow Rate",
             "s^-1",
             "Clear-name alias of the renal outflow term.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "kidney_outflow_ml_min_100ml",
             "Kidney Outflow",
             "mL/min/100mL",
             "Renal outflow term converted to mL/min/100mL.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "kidney_transit_time_s",
             "Kidney Transit Time",
             "s",
             "Clear-name alias of the renal transit-time parameter.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "gfr_s",
             "2C-IRF GFR",
             "s^-1",
             "Clear-name alias of the normalized 2C-IRF GFR term.",
-            "2c_irf",
+            _two_c_irf.MODEL,
         ),
         (
             "rpf_s",
             "2C-IRF RPF",
             "s^-1",
             "Clear-name alias of the normalized 2C-IRF RPF term.",
-            "2c_irf",
+            _two_c_irf.MODEL,
         ),
         (
             "gfr_ml_min_100ml",
             "2C-IRF GFR",
             "mL/min/100mL",
             "Normalized 2C-IRF GFR converted to mL/min/100mL.",
-            "2c_irf",
+            _two_c_irf.MODEL,
         ),
         (
             "rpf_ml_min_100ml",
             "2C-IRF RPF",
             "mL/min/100mL",
             "Normalized 2C-IRF RPF converted to mL/min/100mL.",
-            "2c_irf",
+            _two_c_irf.MODEL,
         ),
         (
             "filtration_fraction",
             "2C-IRF Filtration Fraction",
             "1",
             "Derived filtration fraction from the 2C-IRF fit.",
-            "2c_irf",
+            _two_c_irf.MODEL,
         ),
     ):
         _set_var_attrs(

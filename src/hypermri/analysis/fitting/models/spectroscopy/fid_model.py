@@ -27,7 +27,7 @@ from hypermri.compatibility import resolve_frequency_axis
 
 from .diagnostics import FIDNumericalError
 
-MODEL_ID = "fid_pseudo_inv"
+MODEL = "fid_pseudo_inv"
 RESULT_MODEL_NAME = "FID"
 DEFAULT_MIN_PEAK_SEPARATION_HZ = 5.0
 NPOINTS_DEFAULT = 31
@@ -189,7 +189,9 @@ _ACCEPTED_FIT_PARAM_KEYS = frozenset(
         *_PARAMS_INFO["required_fit_params"],
         *_PARAMS_INFO["optional_fit_params"],
         "metabs_freqs_Hz",
+        "model",
         "model_name",
+        # Name of "model" in prepared options of older versions.
         "fit_type",
     }
 )
@@ -526,8 +528,7 @@ def def_fit_params(
     attrs = {
         **fit_params,
         "model_name": RESULT_MODEL_NAME,
-        # fit_type is to be replaced by model_id, the name used by the other models.
-        "fit_type": MODEL_ID,
+        "model": MODEL,
     }
 
     spectral_dim = attrs.get("spectral_dim", "acquisition_idx")
@@ -4213,7 +4214,7 @@ def final_fit_errors(
 __all__ = [
     "count_free_parameters",
     "fitted_sample_count",
-    "MODEL_ID",
+    "MODEL",
     "RESULT_MODEL_NAME",
     "DEFAULT_MIN_PEAK_SEPARATION_HZ",
     "NPOINTS_DEFAULT",

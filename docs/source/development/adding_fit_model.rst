@@ -37,7 +37,7 @@ Step 1: the model module
 ------------------------
 
 Create ``src/hypermri/analysis/fitting/models/quantitative/<id>.py``. ``<id>``
-is the short model name used everywhere (``t2``). The module holds the
+is the model name, the value of ``MODEL`` (``t2``). The module holds the
 science of one voxel and nothing about voxel loops, widgets or plotting.
 
 Model constants
@@ -45,15 +45,16 @@ Model constants
 
    .. code-block:: python
 
-      MODEL_ID = "t2"
+      MODEL = "t2"
       RESULT_MODEL_NAME = "monoexponential_t2"
       MODEL_EQUATION = "s0 * exp(-echo_time_s / (t2 / 1000))"
       OUTPUT_PARAM_NAMES = ["t2", "s0", "rss_t2"]
 
-   ``RESULT_MODEL_NAME`` is stored in every result and selects the
-   reconstruction later. ``OUTPUT_PARAM_NAMES`` are the result variables, one
-   number per voxel. Keep a residual (``rss_<id>``) so that a bad fit is
-   visible.
+   ``MODEL`` selects the model, for example in ``fit(data, "t2")`` and in
+   ``attrs["model"]`` of the prepared options. ``RESULT_MODEL_NAME`` is
+   stored in every result and selects the reconstruction later.
+   ``OUTPUT_PARAM_NAMES`` are the result variables, one number per voxel.
+   Keep a residual (``rss_<id>``) so that a bad fit is visible.
 
 Option check
    ``_validate_options(params)`` accepts the scientific options and the
@@ -128,7 +129,7 @@ Fit function
    #. add a voxel wrapper ``_fit_<id>_voxel(signal, dynamic_coords,
       fit_params, indices)`` that calls the single-voxel fit and returns
       ``(result, indices)``, and list it in ``_QUANTITATIVE_VOXELS``;
-   #. add ``"<id>": (module, fit_<id>, <Id>FitOptions)`` to
+   #. add ``<id>.MODEL: (module, fit_<id>, <Id>FitOptions)`` to
       ``_QUANTITATIVE_MODELS``;
    #. add the default sampling dimension to the dictionary in
       ``_fit_prepared_quantitative_maps``. That function stores
@@ -136,7 +137,7 @@ Fit function
       adds units and the echo times with ``t2._attach_metadata``;
    #. write ``fit_<id>(data, fit_params=None, return_params_info=False)``
       with a complete docstring. Its body is one line:
-      ``return _fit_quantitative_maps(data, "<id>", fit_params,
+      ``return _fit_quantitative_maps(data, <id>.MODEL, fit_params,
       return_params_info)``.
 
    The voxel loop, the parallel execution and the progress bar come from
@@ -203,11 +204,11 @@ A model along the curve axis: the quantitative fit tool
              "Nonlinear least squares of the magnitude.",
          )
 
-      The fields are key, label, curve dimension, required unit of its
+      The fields are model name, label, curve dimension, required unit of its
       coordinate, result variable shown as map, unit of that map, the
       minimum number of points, the fitted formula and the fit method; the
       browser shows the formula in the row "Model".
-   #. Add a branch for the key to ``run_curve_fit`` (call ``fit_<id>`` with
+   #. Add a branch for the model to ``run_curve_fit`` (call ``fit_<id>`` with
       its options) and to ``model_signal`` (call the model function of
       step 1, which draws the fitted curve over the voxel's data).
    #. Add the table columns to ``_TABLE_COLUMNS``.

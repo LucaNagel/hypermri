@@ -12,7 +12,7 @@ from hypermri.analysis.fitting.execution import copy_execution_params
 from hypermri.analysis.fitting.voxelwise import VoxelwiseExecutor
 from hypermri.utils.system.logging import debug_log
 
-MODEL_ID = "b1"
+MODEL = "b1"
 RESULT_MODEL_NAME = "b1_sinusoidal"
 MODEL_EQUATION = "S(sqrt(P)) = A * sin(π / period * sqrt(P))"
 OUTPUT_PARAM_NAMES = [
@@ -133,9 +133,7 @@ def prepare_b1_fit_params_dataset(
     attrs = dict(base_attrs or {})
     attrs.update(
         {
-            # fit_type duplicates model_id and is to be replaced by it.
-            "fit_type": MODEL_ID,
-            "model_id": MODEL_ID,
+            "model": MODEL,
             "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "refpower_W": power_values,
@@ -299,7 +297,7 @@ def _configure_b1_fit(
             fit_params["seed_first_iteration_result"] = seed_first_iteration_result
 
     if fit_params.get("db_mode", False):
-        print(f"Fitting {MODEL_ID} with the following parameters:")
+        print(f"Fitting {MODEL} with the following parameters:")
         print(f"  - dynamic_dim: {dynamic_dim}")
         print(f"  - period_min: {fit_params['period_min']}")
         print(f"  - period_max: {fit_params['period_max']}")
@@ -989,7 +987,7 @@ def fit_b1_region_growing_dataset(
 
         return executor.execute(
             data=data,
-            model_id=MODEL_ID,
+            model=MODEL,
             fit_params=fit_params,
             single_voxel_fit_func=lookup_result,
             output_param_names=OUTPUT_PARAM_NAMES,

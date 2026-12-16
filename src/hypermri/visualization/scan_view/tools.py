@@ -679,12 +679,12 @@ class _Tools:
 
     def _show_curve_fit(self, run: CurveFitRun) -> None:
         """Make a run of the curve-fit history the shown fit and draw its map."""
-        self._curve_fit = (run.model, run.result)
+        self._curve_fit = (run.curve_model, run.result)
         self._curve_test_fit = None
         self._show_result_maps(
             QUANTITATIVE_FIT_OVERLAY_NAME,
             run.result,
-            run.model.result_variable,
+            run.curve_model.result_variable,
             first_range_mode="Values",
         )
 

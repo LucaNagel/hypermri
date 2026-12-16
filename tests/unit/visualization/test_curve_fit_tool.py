@@ -51,11 +51,11 @@ def _signal(dim, axis, unit, curve):
 
 def test_model_follows_curve_axis():
     data = _signal("bvalue_idx", [0, 500, 1000], "s/mm2", lambda b, s: s * 1.0 + 0 * b)
-    assert curve_model(data, "bvalue_idx").key == "adc"
+    assert curve_model(data, "bvalue_idx").model == "adc"
     assert curve_model(data, "echo_idx") is None
     assert curve_model(data, "x") is None
     assert curve_model(data, None) is None
-    assert {m.key for m in CURVE_MODELS.values()} == {"adc", "t2", "t1"}
+    assert {m.model for m in CURVE_MODELS.values()} == {"adc", "t2", "t1"}
 
 
 def test_adc_fit_recovers_diffusion_coefficient():
@@ -320,7 +320,7 @@ def _biexp_signal(slow=1e-3, fast=2e-2, fraction=0.3):
 def test_adc_model_setting_chooses_the_biexponential_fit():
     data = _biexp_signal()
     state = CurveFitState()
-    assert curve_model(data, "bvalue_idx", state).key == "adc"
+    assert curve_model(data, "bvalue_idx", state).model == "adc"
     set_curve_fit_option(state, "adc_model", "biexponential")
     model = curve_model(data, "bvalue_idx", state)
     assert model is ADC_BIEXPONENTIAL_MODEL

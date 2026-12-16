@@ -85,7 +85,7 @@ class PatlakFitOptions:
         return {name: value for name, value in values.items() if value is not None}
 
 
-MODEL_ID = "patlak"
+MODEL = "patlak"
 RESULT_MODEL_NAME = "patlak"
 MODEL_EQUATION = "Ct(T) = K_trans * integral(Cp(t)dt) + Vp * Cp(T)"
 OUTPUT_PARAM_NAMES = ["K_trans", "Vp", "rss_patlak"]
@@ -207,9 +207,7 @@ def prepare_patlak_fit_params_dataset(
         _reject_index_time_axis(time_points_s, dynamic_dim)
     attrs.update(
         {
-            # fit_type duplicates model_id and is to be replaced by it.
-            "fit_type": MODEL_ID,
-            "model_id": MODEL_ID,
+            "model": MODEL,
             "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "time_points_s": time_points_s,
@@ -423,7 +421,7 @@ __all__ = [
     "prepare_patlak_fit_params_dataset",
     "fit_single_voxel_patlak_helper",
     "patlak_model",
-    "MODEL_ID",
+    "MODEL",
     "RESULT_MODEL_NAME",
     "MODEL_EQUATION",
     "OUTPUT_PARAM_NAMES",
@@ -442,7 +440,7 @@ def _annotate_model_output(dataset: xr.Dataset):
         long_name="Patlak Slope",
         description=description,
         units="s^-1",
-        model="patlak",
+        model=MODEL,
     )
     _set_var_attrs(
         dataset,
@@ -450,7 +448,7 @@ def _annotate_model_output(dataset: xr.Dataset):
         long_name="Patlak Intercept",
         description="Patlak intercept representing the vascular/plasma term in the linear model.",
         units="1",
-        model="patlak",
+        model=MODEL,
     )
     _set_var_attrs(
         dataset,
@@ -458,7 +456,7 @@ def _annotate_model_output(dataset: xr.Dataset):
         long_name="Patlak Slope",
         description=description,
         units="s^-1",
-        model="patlak",
+        model=MODEL,
     )
     _set_var_attrs(
         dataset,
@@ -466,7 +464,7 @@ def _annotate_model_output(dataset: xr.Dataset):
         long_name="Patlak Intercept",
         description="Renal-facing alias for the Patlak intercept term.",
         units="1",
-        model="patlak",
+        model=MODEL,
     )
     _set_var_attrs(
         dataset,
@@ -477,7 +475,7 @@ def _annotate_model_output(dataset: xr.Dataset):
             "It should be treated as a filtration-related uptake parameter, not direct GFR."
         ),
         units="s^-1",
-        model="patlak",
+        model=MODEL,
     )
 
 

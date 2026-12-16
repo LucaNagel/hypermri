@@ -30,6 +30,9 @@ from hypermri.analysis.fitting.result_metadata import select_reconstruction_arra
 from ..fit_quality import _dataarray_isclose, _parameters_at_bounds
 from ..result_metadata import _attach_dce_reconstruction_arrays, _set_var_attrs
 
+#: Name that selects this model, for example in ``attrs["model"]``.
+MODEL = "2c_irf"
+
 
 @dataclass(frozen=True)
 class TwoCIrfFitOptions:
@@ -611,7 +614,7 @@ def fit_two_c_irf_curve(
         select_fit_window(
             time_points,
             fit_params,
-            fit_type="2c_irf",
+            fit_type=MODEL,
         ).values,
         dtype=bool,
     )
@@ -935,6 +938,7 @@ def _reconstruct_two_c_irf_curve_scalar(
 
 
 __all__ = [
+    "MODEL",
     "TwoCIrfFitOptions",
     "two_c_irf_retention_function",
     "two_c_irf_model",
@@ -1019,7 +1023,7 @@ def _annotate_model_output(dataset: xr.Dataset):
             long_name=var_name,
             description=description,
             units=units,
-            model="2c_irf",
+            model=MODEL,
         )
 
 
@@ -1206,7 +1210,7 @@ RESULT_MODEL_NAME = "2c_irf"
 _reconstruct = two_c_irf_reconstruction
 _fit_voxel = _fit_two_c_irf_voxel
 _OUTPUT_DTYPES = {"fit_success": bool, "n_points_fit": np.int64}
-_DEFAULT_MODEL_MODE = "2c_irf"
+_DEFAULT_MODEL_MODE = MODEL
 
 
 def _output_param_names(params):
@@ -1214,7 +1218,7 @@ def _output_param_names(params):
 
 
 def _quality_window(times, plasma, params):
-    return select_fit_window(times, params, fit_type="2c_irf").values
+    return select_fit_window(times, params, fit_type=MODEL).values
 
 
 _BACKEND_DESCRIPTION = "direct concentration-space 2C-IRF fit"

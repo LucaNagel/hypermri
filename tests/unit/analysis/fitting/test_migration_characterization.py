@@ -148,7 +148,7 @@ def test_central_api_wraps_existing_quantitative_entry_points():
     )
     reconstructed = api.reconstruct_fit(result)
 
-    assert prepared.attrs["fit_type"] == "t1"
+    assert prepared.attrs["model"] == "t1"
     assert result.attrs["model_name"] == "t1_inversion_recovery"
     assert reconstructed.dims == ("read_idx", "phase_idx", "slice_idx", "inversion_idx")
 
@@ -428,7 +428,7 @@ def test_b1_fit_preserves_public_metadata_and_reconstruction(monkeypatch):
 
     result = fit_maps.fit_quantitative_maps(
         data=input_data,
-        fit_type="b1",
+        model="b1",
         fit_params={
             "fa_deg": 90.0,
             "trf_ms": 1.0,

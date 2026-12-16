@@ -72,19 +72,19 @@ def _fit_b1_voxel(signal, dynamic_coords, fit_params, indices):
 
 
 _QUANTITATIVE_VOXELS = {
-    "t1": _fit_t1_voxel,
-    "adc": _fit_adc_voxel,
-    "adc_biexp": _fit_adc_biexp_voxel,
-    "b1": _fit_b1_voxel,
-    "t2": _fit_t2_voxel,
+    t1.MODEL: _fit_t1_voxel,
+    adc.MODEL: _fit_adc_voxel,
+    adc_biexponential.MODEL: _fit_adc_biexp_voxel,
+    b1.MODEL: _fit_b1_voxel,
+    t2.MODEL: _fit_t2_voxel,
 }
 
 
-def _normalize_options(model_id, fit_params):
-    option_type = _QUANTITATIVE_MODELS[model_id][2]
+def _normalize_options(model, fit_params):
+    option_type = _QUANTITATIVE_MODELS[model][2]
     if isinstance(fit_params, option_type):
         if (
-            model_id == "t2"
+            model == t2.MODEL
             and fit_params.execution is not None
             and not isinstance(fit_params.execution, ExecutionConfig)
         ):
@@ -95,55 +95,55 @@ def _normalize_options(model_id, fit_params):
     if isinstance(fit_params, xr.Dataset):
         return dict(fit_params.attrs)
     raise TypeError(
-        f"{model_id} fitting requires {option_type.__name__}, dict, prepared Dataset or None."
+        f"{model} fitting requires {option_type.__name__}, dict, prepared Dataset or None."
     )
 
 
-def _prepare_quantitative_params(data, model_id, fit_params, return_params_info=False):
-    module = _QUANTITATIVE_MODELS[model_id][0]
+def _prepare_quantitative_params(data, model, fit_params, return_params_info=False):
+    module = _QUANTITATIVE_MODELS[model][0]
     if isinstance(fit_params, xr.Dataset):
-        return getattr(module, f"prepare_{model_id}_fit_params_dataset")(
+        return getattr(module, f"prepare_{model}_fit_params_dataset")(
             data, fit_params, return_params_info
         )
-    return getattr(module, f"prepare_{model_id}_fit_params_dataset")(
-        data, _normalize_options(model_id, fit_params), return_params_info
+    return getattr(module, f"prepare_{model}_fit_params_dataset")(
+        data, _normalize_options(model, fit_params), return_params_info
     )
 
 
-def _fit_prepared_quantitative_maps(data, model_id, fit_params):
-    params = _normalize_options(model_id, fit_params)
+def _fit_prepared_quantitative_maps(data, model, fit_params):
+    params = _normalize_options(model, fit_params)
     executor = VoxelwiseExecutor()
-    module = _QUANTITATIVE_MODELS[model_id][0]
-    if model_id == "ideal":
+    module = _QUANTITATIVE_MODELS[model][0]
+    if model == ideal.MODEL:
         fitted, _, model_equation, _ = ideal.fit_ideal_dataset(data, params)
         fitted.attrs["model_equation"] = model_equation
-    elif model_id == "b1" and params.get("use_region_growing", False):
+    elif model == b1.MODEL and params.get("use_region_growing", False):
         fitted = b1.fit_b1_region_growing_dataset(data, params, executor)
-    elif model_id == "t2" and params.get("solver") == "golden_section":
+    elif model == t2.MODEL and params.get("solver") == "golden_section":
         fitted = t2.fit_t2_golden_section_dataset(data, params)
     else:
         fitted = executor.execute(
             data=data,
-            model_id=model_id,
+            model=model,
             fit_params=params,
-            single_voxel_fit_func=_QUANTITATIVE_VOXELS[model_id],
+            single_voxel_fit_func=_QUANTITATIVE_VOXELS[model],
             output_param_names=module.OUTPUT_PARAM_NAMES,
             dynamic_dim=params.get(
                 "dynamic_dim",
                 {
-                    "t1": "inversion_idx",
-                    "adc": "bvalue_idx",
-                    "adc_biexp": "bvalue_idx",
-                    "b1": "rfpower_idx",
-                    "t2": "echo_idx",
-                }[model_id],
+                    t1.MODEL: "inversion_idx",
+                    adc.MODEL: "bvalue_idx",
+                    adc_biexponential.MODEL: "bvalue_idx",
+                    b1.MODEL: "rfpower_idx",
+                    t2.MODEL: "echo_idx",
+                }[model],
             ),
             model_name=module.RESULT_MODEL_NAME,
             model_equation=module.MODEL_EQUATION,
         )
-    if model_id == "t2":
+    if model == t2.MODEL:
         t2._attach_metadata(fitted, data, params)
-    elif model_id == "adc_biexp":
+    elif model == adc_biexponential.MODEL:
         adc_biexponential.attach_adc_biexp_metadata(fitted, data)
     from hypermri import __version__
 
@@ -152,17 +152,17 @@ def _fit_prepared_quantitative_maps(data, model_id, fit_params):
     return fitted
 
 
-def _fit_quantitative_maps(data, model_id, fit_params, return_params_info):
+def _fit_quantitative_maps(data, model, fit_params, return_params_info):
     if isinstance(fit_params, xr.Dataset):
-        if model_id == "t2":
+        if model == t2.MODEL:
             t2._validate_prepared(data, fit_params.attrs)
     else:
-        fit_params = _prepare_quantitative_params(data, model_id, fit_params)
+        fit_params = _prepare_quantitative_params(data, model, fit_params)
     if return_params_info:
-        if model_id == "ideal":
+        if model == ideal.MODEL:
             ideal._validate_ideal_solver_options(fit_params.attrs)
         return None
-    return _fit_prepared_quantitative_maps(data, model_id, fit_params)
+    return _fit_prepared_quantitative_maps(data, model, fit_params)
 
 
 def fit_t1(
@@ -222,7 +222,7 @@ def fit_t1(
     --------
     >>> result = fit_t1(data, T1FitOptions(t1_values_s=(0.5, 0.7, 0.9)))  # doctest: +SKIP
     """
-    return _fit_quantitative_maps(data, "t1", fit_params, return_params_info)
+    return _fit_quantitative_maps(data, t1.MODEL, fit_params, return_params_info)
 
 
 def fit_adc(
@@ -277,7 +277,7 @@ def fit_adc(
     --------
     >>> result = fit_adc(data, ADCFitOptions(signal_threshold=1e-5))  # doctest: +SKIP
     """
-    return _fit_quantitative_maps(data, "adc", fit_params, return_params_info)
+    return _fit_quantitative_maps(data, adc.MODEL, fit_params, return_params_info)
 
 
 def fit_adc_biexponential(
@@ -327,7 +327,9 @@ def fit_adc_biexponential(
     --------
     >>> result = fit_adc_biexponential(data)  # doctest: +SKIP
     """
-    return _fit_quantitative_maps(data, "adc_biexp", fit_params, return_params_info)
+    return _fit_quantitative_maps(
+        data, adc_biexponential.MODEL, fit_params, return_params_info
+    )
 
 
 def fit_t2(
@@ -394,7 +396,7 @@ def fit_t2(
     >>> result = fit_t2(echo_images, T2FitOptions(signal_threshold=1e-5))  # doctest: +SKIP
     >>> prediction = result.hp.reconstruct()  # doctest: +SKIP
     """
-    return _fit_quantitative_maps(data, "t2", fit_params, return_params_info)
+    return _fit_quantitative_maps(data, t2.MODEL, fit_params, return_params_info)
 
 
 def fit_b1(
@@ -451,7 +453,7 @@ def fit_b1(
     --------
     >>> result = fit_b1(data, B1FitOptions(fa_deg=90.0, trf_ms=1.0, sint=1.0))  # doctest: +SKIP
     """
-    return _fit_quantitative_maps(data, "b1", fit_params, return_params_info)
+    return _fit_quantitative_maps(data, b1.MODEL, fit_params, return_params_info)
 
 
 def fit_ideal(
@@ -514,20 +516,20 @@ def fit_ideal(
     ...     relative_frequencies_hz=(0.0, 120.0), echo_spacing_s=0.001
     ... ))  # doctest: +SKIP
     """
-    return _fit_quantitative_maps(data, "ideal", fit_params, return_params_info)
+    return _fit_quantitative_maps(data, ideal.MODEL, fit_params, return_params_info)
 
 
 _QUANTITATIVE_MODELS = {
-    "t1": (t1, fit_t1, T1FitOptions),
-    "adc": (adc, fit_adc, ADCFitOptions),
-    "adc_biexp": (
+    t1.MODEL: (t1, fit_t1, T1FitOptions),
+    adc.MODEL: (adc, fit_adc, ADCFitOptions),
+    adc_biexponential.MODEL: (
         adc_biexponential,
         fit_adc_biexponential,
         ADCBiexponentialFitOptions,
     ),
-    "b1": (b1, fit_b1, B1FitOptions),
-    "ideal": (ideal, fit_ideal, IDEALFitOptions),
-    "t2": (t2, fit_t2, T2FitOptions),
+    b1.MODEL: (b1, fit_b1, B1FitOptions),
+    ideal.MODEL: (ideal, fit_ideal, IDEALFitOptions),
+    t2.MODEL: (t2, fit_t2, T2FitOptions),
 }
 
 

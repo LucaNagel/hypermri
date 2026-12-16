@@ -128,8 +128,8 @@ class CurveModel:
 
     Attributes
     ----------
-    key : str
-        Short model name, also the ``kind`` of a saved fit
+    model : str
+        Name of the model, also the ``kind`` of a saved fit
         (:class:`~hypermri.visualization.saved_fits.SavedFit`): ``"adc"``,
         ``"adc_biexp"``, ``"t2"`` or ``"t1"``.
     label : str
@@ -151,7 +151,7 @@ class CurveModel:
         One sentence on how the fit finds the parameters.
     """
 
-    key: str
+    model: str
     label: str
     dim: str
     axis_unit: str
@@ -163,8 +163,8 @@ class CurveModel:
 
 
 CURVE_MODELS: dict[str, CurveModel] = {
-    model.dim: model
-    for model in (
+    curve_model.dim: curve_model
+    for curve_model in (
         CurveModel(
             "adc",
             "ADC (diffusion)",
@@ -316,7 +316,7 @@ class CurveFitRun:
     ----------
     number : int
         Position in the history, counted from 1.
-    model : CurveModel
+    curve_model : CurveModel
         Fitted model.
     settings : CurveFitState
         Copy of the tool settings the run used, with an empty ``message``.
@@ -326,7 +326,7 @@ class CurveFitRun:
     """
 
     number: int
-    model: CurveModel
+    curve_model: CurveModel
     settings: CurveFitState
     result: xr.Dataset
 
@@ -335,13 +335,13 @@ class CurveFitRun:
         """Short button text: number, model and the settings that bound it."""
         settings = self.settings
         details = []
-        if self.model.key == "t2":
+        if self.curve_model.model == "t2":
             if settings.minimum_t2_ms is not None:
                 details.append(f"min {settings.minimum_t2_ms:g} ms")
             details.append(f"max {settings.maximum_t2_ms:g} ms")
             if settings.solver == "golden_section":
                 details.append("golden section")
-        elif self.model.key == "adc" and (
+        elif self.curve_model.model == "adc" and (
             settings.minimum_adc_mm2_per_s is not None
             or settings.maximum_adc_mm2_per_s is not None
         ):
@@ -351,26 +351,26 @@ class CurveFitRun:
                     settings.minimum_adc_mm2_per_s, settings.maximum_adc_mm2_per_s
                 )
             )
-        elif self.model.key == "t1" and settings.fit_baseline:
+        elif self.curve_model.model == "t1" and settings.fit_baseline:
             details.append("baseline")
         if settings.signal_threshold is not None:
             details.append(f"threshold {settings.signal_threshold:g}")
         if settings.axis_minimum is not None or settings.axis_maximum is not None:
             details.append(
                 _range_text(settings.axis_minimum, settings.axis_maximum)
-                + f" {self.model.axis_unit}"
+                + f" {self.curve_model.axis_unit}"
             )
         detail = "".join(f" · {text}" for text in details)
-        return f"{self.number} {_SHORT_NAMES[self.model.key]}{detail}"
+        return f"{self.number} {_SHORT_NAMES[self.curve_model.model]}{detail}"
 
     @property
     def description(self) -> str:
         """Longer text for a tooltip: number and summary of the fit."""
-        return f"Fit {self.number}: {curve_fit_summary(self.model, self.result)}"
+        return f"Fit {self.number}: {curve_fit_summary(self.curve_model, self.result)}"
 
 
 def curve_fit_run(
-    state: CurveFitState, number: int, model: CurveModel, result: xr.Dataset
+    state: CurveFitState, number: int, curve_model: CurveModel, result: xr.Dataset
 ) -> CurveFitRun:
     """Return a history entry of a curve fit with a copy of the tool settings.
 
@@ -382,7 +382,7 @@ def curve_fit_run(
         change the entry.
     number : int
         Position of the run in the history, counted from 1.
-    model : CurveModel
+    curve_model : CurveModel
         Fitted model.
     result : xarray.Dataset
         Fit result of :func:`run_curve_fit`. Kept, not copied.
@@ -392,7 +392,7 @@ def curve_fit_run(
     CurveFitRun
         The new history entry.
     """
-    return CurveFitRun(number, model, kept_settings(state), result)
+    return CurveFitRun(number, curve_model, kept_settings(state), result)
 
 
 def restore_curve_fit_run(state: CurveFitState, run: CurveFitRun) -> None:
@@ -409,7 +409,7 @@ def restore_curve_fit_run(state: CurveFitState, run: CurveFitRun) -> None:
     restore_settings(
         state,
         run.settings,
-        f"Showing fit {run.number} ({run.model.label}); its settings are back.",
+        f"Showing fit {run.number} ({run.curve_model.label}); its settings are back.",
     )
 
 
@@ -436,46 +436,46 @@ def curve_model(
         ``data`` lacks the dimension. The axis is not checked; see
         :func:`check_curve_axis`.
     """
-    model = CURVE_MODELS.get(curve_dim) if curve_dim else None
-    if model is None or model.dim not in data.dims:
+    curve_model = CURVE_MODELS.get(curve_dim) if curve_dim else None
+    if curve_model is None or curve_model.dim not in data.dims:
         return None
-    if model.key == "adc" and state is not None:
+    if curve_model.model == "adc" and state is not None:
         return ADC_MODELS[state.adc_model]
-    return model
+    return curve_model
 
 
-def check_curve_axis(data: xr.DataArray, model: CurveModel) -> np.ndarray:
+def check_curve_axis(data: xr.DataArray, curve_model: CurveModel) -> np.ndarray:
     """Return the axis values of a curve fit after checking them.
 
     Parameters
     ----------
     data : xarray.DataArray
         Data to fit. Not modified.
-    model : CurveModel
-        Model to fit along ``model.dim``.
+    curve_model : CurveModel
+        Model to fit along ``curve_model.dim``.
 
     Returns
     -------
     numpy.ndarray
-        Float axis values in ``model.axis_unit``, in data order, with the
+        Float axis values in ``curve_model.axis_unit``, in data order, with the
         dimensions of the coordinate. A coordinate may depend on voxel
-        dimensions besides ``model.dim``, such as the slice-dependent
+        dimensions besides ``curve_model.dim``, such as the slice-dependent
         inversion times ``(slice_idx, inversion_idx)`` of a multi-slice FAIR
         scan; the fit then uses the axis of each voxel's slice.
 
     Raises
     ------
     ValueError
-        If the coordinate of ``model.dim`` is missing, does not run along
-        ``model.dim``, has another ``unit`` attribute, has non-finite or negative values or fewer than
-        ``model.min_points`` distinct values in some curve.
+        If the coordinate of ``curve_model.dim`` is missing, does not run along
+        ``curve_model.dim``, has another ``unit`` attribute, has non-finite or negative values or fewer than
+        ``curve_model.min_points`` distinct values in some curve.
     """
-    dim = model.dim
-    what = f"Curve fit {model.label}"
+    dim = curve_model.dim
+    what = f"Curve fit {curve_model.label}"
     if dim not in data.coords:
         raise ValueError(
             f"{what}: the data have no coordinate {dim!r}; it must hold the "
-            f"axis values in {model.axis_unit}."
+            f"axis values in {curve_model.axis_unit}."
         )
     coord = data.coords[dim]
     unit = coord.attrs.get("unit", coord.attrs.get("units"))
@@ -484,11 +484,11 @@ def check_curve_axis(data: xr.DataArray, model: CurveModel) -> np.ndarray:
             f"{what}: coordinate {dim!r} must run along {dim!r}; it has dims "
             f"{coord.dims}."
         )
-    if unit != model.axis_unit:
+    if unit != curve_model.axis_unit:
         raise ValueError(
             f"{what}: coordinate {dim!r} has unit {unit!r}, but "
-            f"{model.axis_unit!r} is needed. Assign the axis values in "
-            f"{model.axis_unit} with attrs={{'unit': {model.axis_unit!r}}}."
+            f"{curve_model.axis_unit!r} is needed. Assign the axis values in "
+            f"{curve_model.axis_unit} with attrs={{'unit': {curve_model.axis_unit!r}}}."
         )
     values = np.asarray(coord.values, dtype=float)
     if not np.all(np.isfinite(values)) or np.any(values < 0):
@@ -499,9 +499,9 @@ def check_curve_axis(data: xr.DataArray, model: CurveModel) -> np.ndarray:
         -1, coord.sizes[dim]
     )
     distinct = min(np.unique(curve).size for curve in curves)
-    if distinct < model.min_points:
+    if distinct < curve_model.min_points:
         raise ValueError(
-            f"{what}: {dim!r} needs at least {model.min_points} distinct values; "
+            f"{what}: {dim!r} needs at least {curve_model.min_points} distinct values; "
             f"it has {distinct}."
         )
     return values
@@ -613,23 +613,23 @@ def _range_text(lower: float | None, upper: float | None) -> str:
 
 
 def _sample_window(
-    data: xr.DataArray, model: CurveModel, state: CurveFitState
+    data: xr.DataArray, curve_model: CurveModel, state: CurveFitState
 ) -> xr.DataArray:
     """Return the samples of ``data`` inside the window of the tool settings."""
     lower, upper = state.axis_minimum, state.axis_maximum
     if lower is None and upper is None:
         return data
-    what = f"Curve fit {model.label}"
+    what = f"Curve fit {curve_model.label}"
     if lower is not None and upper is not None and lower >= upper:
         raise ValueError(
             f"{what}: the sample window must start below its end; got "
-            f"{lower:g} to {upper:g} {model.axis_unit}."
+            f"{lower:g} to {upper:g} {curve_model.axis_unit}."
         )
-    coord = data.coords[model.dim]
-    if coord.dims != (model.dim,):
+    coord = data.coords[curve_model.dim]
+    if coord.dims != (curve_model.dim,):
         raise ValueError(
             f"{what}: a sample window needs axis values that are the same in "
-            f"every voxel; {model.dim!r} has dims {coord.dims}. Clear the window."
+            f"every voxel; {curve_model.dim!r} has dims {coord.dims}. Clear the window."
         )
     values = np.asarray(coord.values, dtype=float)
     keep = np.ones(values.shape, dtype=bool)
@@ -637,17 +637,19 @@ def _sample_window(
         keep &= values >= lower
     if upper is not None:
         keep &= values <= upper
-    return data.isel({model.dim: np.flatnonzero(keep)})
+    return data.isel({curve_model.dim: np.flatnonzero(keep)})
 
 
-def _t1_grid_s(state: CurveFitState, model: CurveModel) -> tuple[float, ...] | None:
+def _t1_grid_s(
+    state: CurveFitState, curve_model: CurveModel
+) -> tuple[float, ...] | None:
     """Return the T1 search grid in s, or None for the default grid of the fit."""
     grid = (state.minimum_t1_ms, state.maximum_t1_ms, state.t1_steps)
     if grid == _DEFAULT_T1_GRID:
         return None
     if state.minimum_t1_ms >= state.maximum_t1_ms:
         raise ValueError(
-            f"Curve fit {model.label}: min T1 ({state.minimum_t1_ms:g} ms) must "
+            f"Curve fit {curve_model.label}: min T1 ({state.minimum_t1_ms:g} ms) must "
             f"lie below max T1 ({state.maximum_t1_ms:g} ms)."
         )
     grid_ms = np.linspace(state.minimum_t1_ms, state.maximum_t1_ms, state.t1_steps)
@@ -656,7 +658,7 @@ def _t1_grid_s(state: CurveFitState, model: CurveModel) -> tuple[float, ...] | N
 
 def run_curve_fit(
     data: xr.DataArray,
-    model: CurveModel,
+    curve_model: CurveModel,
     state: CurveFitState,
     execution: ExecutionConfig | None = None,
 ) -> xr.Dataset:
@@ -665,10 +667,10 @@ def run_curve_fit(
     Parameters
     ----------
     data : xarray.DataArray
-        Signal with dimension ``model.dim``; all other dimensions are voxels.
+        Signal with dimension ``curve_model.dim``; all other dimensions are voxels.
         Not modified. ADC and T2 fit the magnitude; T1 fits the values as
         given (real or complex).
-    model : CurveModel
+    curve_model : CurveModel
         Model to fit.
     state : CurveFitState
         Tool settings: the sample window and the threshold for every
@@ -697,10 +699,10 @@ def run_curve_fit(
         sample window, the window or T1 grid is empty or reversed, or the
         fit rejects the data or a range.
     """
-    check_curve_axis(data, model)
-    data = _sample_window(data, model, state)
-    check_curve_axis(data, model)
-    if model.key == "adc":
+    check_curve_axis(data, curve_model)
+    data = _sample_window(data, curve_model, state)
+    check_curve_axis(data, curve_model)
+    if curve_model.model == "adc":
         return fit_adc(
             data,
             ADCFitOptions(
@@ -710,7 +712,7 @@ def run_curve_fit(
                 execution=execution,
             ),
         )
-    if model.key == "adc_biexp":
+    if curve_model.model == "adc_biexp":
         return fit_adc_biexponential(
             data,
             ADCBiexponentialFitOptions(
@@ -726,7 +728,7 @@ def run_curve_fit(
                 execution=execution,
             ),
         )
-    if model.key == "t2":
+    if curve_model.model == "t2":
         return fit_t2(
             data,
             T2FitOptions(
@@ -740,7 +742,7 @@ def run_curve_fit(
     return fit_t1(
         data,
         T1FitOptions(
-            t1_values_s=_t1_grid_s(state, model),
+            t1_values_s=_t1_grid_s(state, curve_model),
             fit_baseline=state.fit_baseline,
             signal_threshold=state.signal_threshold,
             execution=execution,
@@ -750,7 +752,7 @@ def run_curve_fit(
 
 def run_curve_test_fit(
     data: xr.DataArray,
-    model: CurveModel,
+    curve_model: CurveModel,
     state: CurveFitState,
     indices: dict[str, int],
 ) -> xr.Dataset:
@@ -763,14 +765,14 @@ def run_curve_test_fit(
     Parameters
     ----------
     data : xarray.DataArray
-        Signal with dimension ``model.dim``. Not modified.
-    model : CurveModel
+        Signal with dimension ``curve_model.dim``. Not modified.
+    curve_model : CurveModel
         Model to fit.
     state : CurveFitState
         Tool settings, as for :func:`run_curve_fit`. Not modified.
     indices : dict
         Zero-based position of the voxel per dimension of ``data``;
-        dimensions not named use 0, ``model.dim`` is ignored, indices
+        dimensions not named use 0, ``curve_model.dim`` is ignored, indices
         outside a dimension are clamped to it.
 
     Returns
@@ -787,21 +789,21 @@ def run_curve_test_fit(
     voxel = {
         dim: [min(max(int(indices.get(dim, 0)), 0), size - 1)]
         for dim, size in data.sizes.items()
-        if dim != model.dim
+        if dim != curve_model.dim
     }
     return run_curve_fit(
-        data.isel(voxel), model, state, ExecutionConfig(use_multiprocessing=False)
+        data.isel(voxel), curve_model, state, ExecutionConfig(use_multiprocessing=False)
     )
 
 
 def model_signal(
-    model: CurveModel, parameters: dict[str, Any], x: np.ndarray
+    curve_model: CurveModel, parameters: dict[str, Any], x: np.ndarray
 ) -> np.ndarray:
     """Return the fitted model signal of one voxel.
 
     Parameters
     ----------
-    model : CurveModel
+    curve_model : CurveModel
         Fitted model.
     parameters : dict
         Fit result of the voxel: ``s0`` and ``adc`` (mm²/s) for ADC, ``s0``,
@@ -809,7 +811,7 @@ def model_signal(
         biexponential ADC, ``s0`` and ``t2`` (ms) for T2, ``A``, ``B`` and
         ``t1`` (ms) for T1.
     x : numpy.ndarray
-        One-dimensional axis values in ``model.axis_unit``.
+        One-dimensional axis values in ``curve_model.axis_unit``.
 
     Returns
     -------
@@ -818,11 +820,11 @@ def model_signal(
         complex T1 fit.
     """
     x = np.asarray(x, dtype=float)
-    if model.key == "adc":
+    if curve_model.model == "adc":
         signal = monoexponential_adc_model(
             x, np.float64(parameters["s0"]), np.float64(parameters["adc"])
         )
-    elif model.key == "adc_biexp":
+    elif curve_model.model == "adc_biexp":
         signal = biexponential_adc_model(
             x,
             float(parameters["s0"]),
@@ -830,7 +832,7 @@ def model_signal(
             float(parameters["adc_fast"]),
             float(parameters["f_fast"]),
         )
-    elif model.key == "t2":
+    elif curve_model.model == "t2":
         signal = monoexponential_t2_model(
             x, np.float64(parameters["s0"]), np.float64(parameters["t2"])
         )
@@ -862,7 +864,7 @@ def voxel_parameters(result: xr.Dataset, indices: dict[str, int]) -> dict[str, A
 
 
 def curve_fit_curves(
-    model: CurveModel,
+    curve_model: CurveModel,
     parameters: dict[str, Any],
     x: np.ndarray,
     measured: np.ndarray,
@@ -872,12 +874,12 @@ def curve_fit_curves(
 
     Parameters
     ----------
-    model : CurveModel
+    curve_model : CurveModel
         Fitted model.
     parameters : dict
         Fit result of the voxel, see :func:`model_signal`.
     x : numpy.ndarray
-        Axis values of the measured curve in ``model.axis_unit``.
+        Axis values of the measured curve in ``curve_model.axis_unit``.
     measured : numpy.ndarray
         Displayed measured curve at ``x`` (already the shown complex part).
     state : PlotState
@@ -898,10 +900,10 @@ def curve_fit_curves(
         return []
     part = state.spectral.spec_part
     dense_x = np.linspace(float(x.min()), float(x.max()), _FIT_CURVE_POINTS)
-    dense_y = select_complex_part(model_signal(model, parameters, dense_x), part)
+    dense_y = select_complex_part(model_signal(curve_model, parameters, dense_x), part)
     curves = [
         {
-            "name": f"Fit {model.label}",
+            "name": f"Fit {curve_model.label}",
             "x": dense_x.tolist(),
             "y": _finite_list(dense_y),
             "color": _FIT_COLOUR,
@@ -910,7 +912,9 @@ def curve_fit_curves(
     payload = RenderPayload(
         spectral_x=x,
         spectral_y=measured,
-        overlays={"Fit": select_complex_part(model_signal(model, parameters, x), part)},
+        overlays={
+            "Fit": select_complex_part(model_signal(curve_model, parameters, x), part)
+        },
     )
     add_fit_residual_overlay(payload, state)
     labels = payload.metadata.get("spectral_overlay_legend_labels", {})
@@ -931,12 +935,12 @@ def curve_fit_curves(
     return curves
 
 
-def curve_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
+def curve_fit_summary(curve_model: CurveModel, result: xr.Dataset) -> str:
     """Return a one-line note on a finished curve fit.
 
     Parameters
     ----------
-    model : CurveModel
+    curve_model : CurveModel
         Fitted model.
     result : xarray.Dataset
         Fit result of :func:`run_curve_fit`. Not modified.
@@ -948,15 +952,15 @@ def curve_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
         unit (for the biexponential ADC also the fast ADC and its fraction)
         and how many results lie at a bound of their range.
     """
-    values = np.asarray(result[model.result_variable].values, dtype=float)
+    values = np.asarray(result[curve_model.result_variable].values, dtype=float)
     finite = values[np.isfinite(values)]
     if finite.size == 0:
-        return f"{model.label}: no voxel could be fitted."
+        return f"{curve_model.label}: no voxel could be fitted."
     summary = (
-        f"{model.label}: {finite.size} of {values.size} voxels fitted, median "
-        f"{model.result_variable} {np.median(finite):.4g} {model.result_unit}"
+        f"{curve_model.label}: {finite.size} of {values.size} voxels fitted, median "
+        f"{curve_model.result_variable} {np.median(finite):.4g} {curve_model.result_unit}"
     )
-    if model.key == "adc_biexp":
+    if curve_model.model == "adc_biexp":
         fast = np.asarray(result["adc_fast"].values, dtype=float)
         fraction = np.asarray(result["f_fast"].values, dtype=float)
         summary += (
@@ -964,23 +968,21 @@ def curve_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
             f"f_fast {np.nanmedian(fraction):.3g}"
         )
     summary += "."
-    bounds = _parameter_bounds(model, result).get(model.result_variable)
+    bounds = _parameter_bounds(curve_model, result).get(curve_model.result_variable)
     if bounds is not None:
         for side, bound in zip(("lower", "upper"), bounds, strict=True):
             count = int(np.count_nonzero(_at_bound(finite, bounds, side)))
             if count:
-                summary += (
-                    f" {count} at the {side} bound {bound:.4g} {model.result_unit}."
-                )
+                summary += f" {count} at the {side} bound {bound:.4g} {curve_model.result_unit}."
     return summary
 
 
-def curve_test_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
+def curve_test_fit_summary(curve_model: CurveModel, result: xr.Dataset) -> str:
     """Return a one-line note on a test fit of one voxel.
 
     Parameters
     ----------
-    model : CurveModel
+    curve_model : CurveModel
         Fitted model.
     result : xarray.Dataset
         Result of :func:`run_curve_test_fit`. Not modified.
@@ -991,31 +993,31 @@ def curve_test_fit_summary(model: CurveModel, result: xr.Dataset) -> str:
         The fitted value with its unit and whether it lies at a bound of its
         range, with a hint to widen the range.
     """
-    value = float(np.asarray(result[model.result_variable].values).ravel()[0])
+    value = float(np.asarray(result[curve_model.result_variable].values).ravel()[0])
     if not np.isfinite(value):
-        return f"Test fit {model.label}: the selected voxel could not be fitted."
+        return f"Test fit {curve_model.label}: the selected voxel could not be fitted."
     note = (
-        f"Test fit {model.label}: {model.result_variable} = {value:.4g} "
-        f"{model.result_unit} in the selected voxel."
+        f"Test fit {curve_model.label}: {curve_model.result_variable} = {value:.4g} "
+        f"{curve_model.result_unit} in the selected voxel."
     )
-    bounds = _parameter_bounds(model, result).get(model.result_variable)
+    bounds = _parameter_bounds(curve_model, result).get(curve_model.result_variable)
     if bounds is not None:
         for side, bound in zip(("lower", "upper"), bounds, strict=True):
             if _at_bound(np.array(value), bounds, side):
                 hint = (
                     "raise max T2"
-                    if (model.key, side) == ("t2", "upper")
+                    if (curve_model.model, side) == ("t2", "upper")
                     else "widen the range"
                 )
                 note += (
                     f" It lies at the {side} bound {bound:.4g} "
-                    f"{model.result_unit}; {hint}."
+                    f"{curve_model.result_unit}; {hint}."
                 )
     return note
 
 
 def curve_fit_table(
-    model: CurveModel,
+    curve_model: CurveModel,
     result: xr.Dataset,
     indices: dict[str, int],
     *,
@@ -1028,7 +1030,7 @@ def curve_fit_table(
 
     Parameters
     ----------
-    model : CurveModel
+    curve_model : CurveModel
         Fitted model.
     result : xarray.Dataset
         Fit result of :func:`run_curve_fit` or :func:`run_curve_test_fit`.
@@ -1054,9 +1056,9 @@ def curve_fit_table(
         ``""``. The result can be sent as JSON.
     """
     parameters = voxel_parameters(result, indices)
-    bounds = _parameter_bounds(model, result)
+    bounds = _parameter_bounds(curve_model, result)
     columns, values, status = [], [], []
-    for name, label in _TABLE_COLUMNS[model.key]:
+    for name, label in _TABLE_COLUMNS[curve_model.model]:
         if name not in parameters:
             continue
         value = float(np.real(parameters[name]))
@@ -1082,7 +1084,7 @@ def curve_fit_table(
 
 
 def _parameter_bounds(
-    model: CurveModel, result: xr.Dataset
+    curve_model: CurveModel, result: xr.Dataset
 ) -> dict[str, tuple[float, float]]:
     """Return the range of every bounded fit parameter, in the table units.
 
@@ -1090,25 +1092,25 @@ def _parameter_bounds(
     the ranges it was fitted with. Parameters without a range are missing.
     """
     options = result.attrs.get("fit_prepared_options", {})
-    if model.key == "t2" and "maximum_t2_s" in result.attrs:
+    if curve_model.model == "t2" and "maximum_t2_s" in result.attrs:
         lower_ms = float(result.attrs.get("minimum_t2_s", 0.0)) * 1000.0
         upper_ms = float(result.attrs["maximum_t2_s"]) * 1000.0
         return {"t2": (lower_ms, upper_ms), "s0": (0.0, np.inf)}
-    if model.key == "adc" and "maximum_adc_mm2_per_s" in options:
+    if curve_model.model == "adc" and "maximum_adc_mm2_per_s" in options:
         return {
             "adc": (
                 float(options["minimum_adc_mm2_per_s"]),
                 float(options["maximum_adc_mm2_per_s"]),
             )
         }
-    if model.key == "adc_biexp" and "adc_slow_bounds_mm2_per_s" in options:
+    if curve_model.model == "adc_biexp" and "adc_slow_bounds_mm2_per_s" in options:
         return {
             "adc_slow": tuple(map(float, options["adc_slow_bounds_mm2_per_s"])),
             "adc_fast": tuple(map(float, options["adc_fast_bounds_mm2_per_s"])),
             "f_fast": (0.0, 1.0),
             "s0": (0.0, np.inf),
         }
-    if model.key == "t1" and "t1_values_ms" in options:
+    if curve_model.model == "t1" and "t1_values_ms" in options:
         grid = np.asarray(options["t1_values_ms"], dtype=float)
         return {"t1": (float(grid.min()), float(grid.max()))}
     return {}
@@ -1129,7 +1131,7 @@ def _at_bound(values: np.ndarray, bounds: tuple[float, float], side: str) -> np.
 
 
 def curve_fit_settings(
-    state: CurveFitState, model: CurveModel | None
+    state: CurveFitState, curve_model: CurveModel | None
 ) -> dict[str, Any]:
     """Return the tool state as the browser shows it.
 
@@ -1137,26 +1139,26 @@ def curve_fit_settings(
     ----------
     state : CurveFitState
         Tool state. Not modified.
-    model : CurveModel or None
+    curve_model : CurveModel or None
         Model of the current curve axis; None when the tool is not offered.
 
     Returns
     -------
     dict
         The settings of :class:`CurveFitState` and ``offered``, ``model``
-        (key), ``label``, ``axis_unit``, ``result_unit``, ``formula`` and
+        (name of the model), ``label``, ``axis_unit``, ``result_unit``, ``formula`` and
         ``method`` of the model.
     """
     settings = asdict(state)
-    settings["offered"] = model is not None
-    if model is not None:
+    settings["offered"] = curve_model is not None
+    if curve_model is not None:
         settings.update(
-            model=model.key,
-            label=model.label,
-            axis_unit=model.axis_unit,
-            result_unit=model.result_unit,
-            formula=model.formula,
-            method=model.method,
+            model=curve_model.model,
+            label=curve_model.label,
+            axis_unit=curve_model.axis_unit,
+            result_unit=curve_model.result_unit,
+            formula=curve_model.formula,
+            method=curve_model.method,
         )
     return settings
 
