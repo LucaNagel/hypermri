@@ -34,8 +34,6 @@ _TOOL_OVERLAY_NAMES = (
     IDEAL_OVERLAY_NAME,
     KINETICS_OVERLAY_NAME,
 )
-# Tools whose fit ScanView.save_fit saves.
-_SAVE_FIT_TOOLS = ("spectral", "quantitative", "ideal")
 # Colours of the views of plot_side_by_side (bar above each view) and of
 # their slice lines in the other views (show_slices_of). Muted ochre, teal,
 # mauve, sage and terracotta: calm on light and dark pages, still told

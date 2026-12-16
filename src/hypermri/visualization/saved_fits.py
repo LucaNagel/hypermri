@@ -11,7 +11,7 @@ Examples
 --------
 >>> import xarray as xr
 >>> data = xr.DataArray([[1.0, 2.0]], dims=("read_idx", "phase_idx"))
->>> fit = SavedFit("t2", xr.Dataset({"t2": data}))
+>>> fit = SavedFit("quantitative", "t2", xr.Dataset({"t2": data}))
 >>> save_fit(data, "kidney_t2", fit)
 >>> sorted(saved_fits(data))
 ['kidney_t2']
@@ -25,10 +25,30 @@ from typing import Any
 
 import xarray as xr
 
-__all__ = ["FIT_KINDS", "SavedFit", "check_fit_name", "save_fit", "saved_fits"]
+from hypermri.analysis.fitting.models.quantitative.adc import MODEL as ADC_MODEL
+from hypermri.analysis.fitting.models.quantitative.adc_biexponential import (
+    MODEL as ADC_BIEXP_MODEL,
+)
+from hypermri.analysis.fitting.models.quantitative.ideal import MODEL as IDEAL_MODEL
+from hypermri.analysis.fitting.models.quantitative.t1 import MODEL as T1_MODEL
+from hypermri.analysis.fitting.models.quantitative.t2 import MODEL as T2_MODEL
+from hypermri.analysis.fitting.models.spectroscopy.fid_model import MODEL as FID_MODEL
 
-#: Kinds of saved fits: the spectral fit tool, the curve-fit models and IDEAL.
-FIT_KINDS = ("spectral", "adc", "adc_biexp", "t2", "t1", "ideal")
+__all__ = [
+    "FIT_TOOL_MODELS",
+    "SavedFit",
+    "check_fit_name",
+    "save_fit",
+    "saved_fits",
+]
+
+#: Fit tools of the viewer whose fits can be saved, with the models each
+#: tool fits: the spectral fit tool, the quantitative fit tool and IDEAL.
+FIT_TOOL_MODELS: dict[str, tuple[str, ...]] = {
+    "spectral": (FID_MODEL,),
+    "quantitative": (ADC_MODEL, ADC_BIEXP_MODEL, T2_MODEL, T1_MODEL),
+    "ideal": (IDEAL_MODEL,),
+}
 
 # Name of the attribute (scan) or attrs key (DataArray) holding the fits.
 _SAVED_FITS = "saved_fits"
@@ -43,10 +63,16 @@ class SavedFit:
 
     Attributes
     ----------
-    kind : str
-        One of :data:`FIT_KINDS`: ``"spectral"`` (spectral fit tool), ``"adc"``,
-        ``"adc_biexp"``, ``"t2"``, ``"t1"`` (quantitative fit tool) or
-        ``"ideal"`` (IDEAL tool).
+    tool : str
+        Viewer tool that ran the fit, a key of :data:`FIT_TOOL_MODELS`:
+        ``"spectral"`` (spectral fit tool), ``"quantitative"`` (quantitative
+        fit tool) or ``"ideal"`` (IDEAL tool).
+    model : str
+        Fitting model, the name that selects it in
+        :func:`hypermri.fit` and that fit results store in
+        ``attrs["model"]``: ``"fid_pseudo_inv"`` for the spectral fit tool;
+        ``"adc"``, ``"adc_biexp"``, ``"t2"`` or ``"t1"`` for the quantitative
+        fit tool; ``"ideal"`` for the IDEAL tool.
     results : xarray.Dataset
         Fit result with the voxel dimensions of the fitted data. Spectral
         fits hold ``fit_freqs`` (Hz), ``fit_t2s`` (s) and ``fit_amps`` over
@@ -56,18 +82,34 @@ class SavedFit:
     params : xarray.Dataset or None
         Fit options of a spectral fit (the ``fit_params`` of
         :func:`~hypermri.visualization.fit_tool.run_fit`); None for the
-        other kinds.
+        other tools.
+
+    Raises
+    ------
+    ValueError
+        If ``tool`` is not a key of :data:`FIT_TOOL_MODELS` or ``model`` is
+        not one of the models of that tool.
+    TypeError
+        If ``results`` is not a Dataset or ``params`` is neither a Dataset
+        nor None.
     """
 
-    kind: str
+    tool: str
+    model: str
     results: xr.Dataset
     params: xr.Dataset | None = None
 
     def __post_init__(self) -> None:
-        """Check the kind and the Dataset types."""
-        if self.kind not in FIT_KINDS:
+        """Check the tool, its model and the Dataset types."""
+        if self.tool not in FIT_TOOL_MODELS:
             raise ValueError(
-                f"SavedFit kind must be one of {FIT_KINDS}; got {self.kind!r}."
+                f"SavedFit tool must be one of {tuple(FIT_TOOL_MODELS)}; "
+                f"got {self.tool!r}."
+            )
+        if self.model not in FIT_TOOL_MODELS[self.tool]:
+            raise ValueError(
+                f"SavedFit model of the {self.tool} tool must be one of "
+                f"{FIT_TOOL_MODELS[self.tool]}; got {self.model!r}."
             )
         if not isinstance(self.results, xr.Dataset):
             raise TypeError("SavedFit results must be an xarray.Dataset.")
@@ -156,7 +198,8 @@ def save_fit(obj: Any, name: str, fit: SavedFit) -> None:
     if obj is None:
         raise ValueError("save_fit needs the plotted scan or DataArray.")
     copy = SavedFit(
-        fit.kind,
+        fit.tool,
+        fit.model,
         fit.results.copy(deep=True),
         None if fit.params is None else fit.params.copy(deep=True),
     )

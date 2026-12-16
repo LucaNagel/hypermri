@@ -129,7 +129,7 @@ class CurveModel:
     Attributes
     ----------
     model : str
-        Name of the model, also the ``kind`` of a saved fit
+        Name of the model, also the ``model`` of a saved fit
         (:class:`~hypermri.visualization.saved_fits.SavedFit`): ``"adc"``,
         ``"adc_biexp"``, ``"t2"`` or ``"t1"``.
     label : str

@@ -14,6 +14,8 @@ import numpy as np
 import xarray as xr
 
 from hypermri._optional import _import_optional
+from hypermri.analysis.fitting.models.quantitative.ideal import MODEL as IDEAL_MODEL
+from hypermri.analysis.fitting.models.spectroscopy.fid_model import MODEL as FID_MODEL
 from hypermri.visualization.fit_tool import (
     mask_fit_table,
     voxel_amplitude_course,
@@ -38,6 +40,7 @@ from hypermri.visualization.render_data import (
     add_fit_residual_overlay,
 )
 from hypermri.visualization.saved_fits import (
+    FIT_TOOL_MODELS,
     SavedFit,
     check_fit_name,
     save_fit,
@@ -56,7 +59,6 @@ from hypermri.visualization.scan_view.layers import (  # noqa: E402
     _spectral_overlay_names,
 )
 from hypermri.visualization.scan_view.options import (  # noqa: E402
-    _SAVE_FIT_TOOLS,
     _TOOL_OVERLAY_NAMES,
     IDEAL_OVERLAY_NAME,
     KINETICS_OVERLAY_NAME,
@@ -120,8 +122,9 @@ class _FitResults:
         ----------
         name : str, optional
             Name of the fit: a letter, then letters, digits, ``_`` or ``-``.
-            Empty chooses ``"<kind>_<n>"``, for example ``"spectral_1"`` or
-            ``"t2_1"``. A fit saved before under the same name is replaced.
+            Empty chooses ``"spectral_<n>"`` for a spectral fit and
+            ``"<model>_<n>"`` otherwise, for example ``"t2_1"`` or
+            ``"ideal_1"``. A fit saved before under the same name is replaced.
         tool : {"spectral", "quantitative", "ideal"} or None, optional
             Tool whose fit is saved. None takes the only tool with a fit.
 
@@ -157,9 +160,10 @@ class _FitResults:
                     )
                 )
             tool = next(iter(fits))
-        if tool not in _SAVE_FIT_TOOLS:
+        if tool not in FIT_TOOL_MODELS:
             raise ValueError(
-                f"ScanView.save_fit tool must be one of {_SAVE_FIT_TOOLS}; got {tool!r}."
+                "ScanView.save_fit tool must be one of "
+                f"{tuple(FIT_TOOL_MODELS)}; got {tool!r}."
             )
         if tool not in fits:
             raise ValueError(
@@ -169,7 +173,9 @@ class _FitResults:
         name = (
             check_fit_name(name)
             if str(name).strip()
-            else self._default_fit_name(fit.kind)
+            else self._default_fit_name(
+                fit.tool if fit.tool == "spectral" else fit.model
+            )
         )
         if name in _TOOL_OVERLAY_NAMES or (
             name in self._overlays and name not in self.saved_fits
@@ -190,7 +196,7 @@ class _FitResults:
         if self._fit is not None and SPECTRAL_FIT_OVERLAY_NAME in self._overlays:
             fit_params, fit_results = self._fit
             fits["spectral"] = (
-                SavedFit("spectral", fit_results, fit_params),
+                SavedFit("spectral", FID_MODEL, fit_results, fit_params),
                 SPECTRAL_FIT_OVERLAY_NAME,
             )
         if (
@@ -199,20 +205,23 @@ class _FitResults:
         ):
             model, result = self._curve_fit
             fits["quantitative"] = (
-                SavedFit(model.model, result),
+                SavedFit("quantitative", model.model, result),
                 QUANTITATIVE_FIT_OVERLAY_NAME,
             )
         if self._ideal is not None and IDEAL_OVERLAY_NAME in self._overlays:
-            fits["ideal"] = (SavedFit("ideal", self._ideal), IDEAL_OVERLAY_NAME)
+            fits["ideal"] = (
+                SavedFit("ideal", IDEAL_MODEL, self._ideal),
+                IDEAL_OVERLAY_NAME,
+            )
         return fits
 
-    def _default_fit_name(self, kind: str) -> str:
-        """Return ``"<kind>_<n>"`` with the smallest free number ``n``."""
+    def _default_fit_name(self, prefix: str) -> str:
+        """Return ``"<prefix>_<n>"`` with the smallest free number ``n``."""
         taken = set(self.saved_fits) | set(self._overlays)
         number = 1
-        while f"{kind}_{number}" in taken:
+        while f"{prefix}_{number}" in taken:
             number += 1
-        return f"{kind}_{number}"
+        return f"{prefix}_{number}"
 
     def _save_fit_from_browser(
         self, content: dict[str, Any], tool: str, state: Any
@@ -239,7 +248,7 @@ class _FitResults:
         for name, fit in self.saved_fits.items():
             if not isinstance(fit, SavedFit) or name in self._overlays:
                 continue
-            maps = ideal_maps(fit.results) if fit.kind == "ideal" else fit.results
+            maps = ideal_maps(fit.results) if fit.tool == "ideal" else fit.results
             if _saved_fit_mismatch(maps, self._data):
                 continue
             shown[name] = maps
@@ -256,8 +265,8 @@ class _FitResults:
         if first_overlay:
             name, maps = next(iter(shown.items()))
             variable = (
-                self.saved_fits[name].kind
-                if self.saved_fits[name].kind in maps
+                self.saved_fits[name].model
+                if self.saved_fits[name].model in maps
                 else preferred_fit_variable(maps.data_vars)
             )
             overlay = self.state.overlay
