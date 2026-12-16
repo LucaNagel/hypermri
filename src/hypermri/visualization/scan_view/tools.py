@@ -737,8 +737,23 @@ class _Tools:
         selection = self._selection_from_state(n_curve=max(self._curve_x.size, 1))
         measured = self._plane_curves[selection["row"], selection["column"]]
         parameters = voxel_parameters(result, indices)
+        raw_measured = None
+        if self.state.spectral.spec_part == "Rephased":
+            # Reuse the measured curve's own phase and sign, instead of the
+            # fit curve estimating its own, which need not agree. Built as
+            # run_curve_test_fit selects a voxel: dimensions of the fit
+            # input itself, not of self._data (repetition averaging may
+            # have removed one).
+            fit_source = self._fit_input(model.dim)
+            selected_indices = self.state.spatial.slice_indices
+            voxel = {
+                dim: min(max(int(selected_indices.get(dim, 0)), 0), size - 1)
+                for dim, size in fit_source.sizes.items()
+                if dim != model.dim
+            }
+            raw_measured = np.asarray(fit_source.isel(voxel).values).reshape(-1)
         curves = curve_fit_curves(
-            model, parameters, self._curve_x, measured, self.state
+            model, parameters, self._curve_x, measured, self.state, raw_measured=raw_measured
         )
         note = self._other_average_note(result)
         if note is None or not curves:

@@ -868,23 +868,59 @@ def voxel_parameters(result: xr.Dataset, indices: dict[str, int]) -> dict[str, A
     return {name: selected[name].values[()] for name in selected.data_vars}
 
 
+def _measured_rephase_choice(
+    raw_measured: np.ndarray, x: np.ndarray, dim: str
+) -> tuple[complex, float]:
+    """Return the phase rotation and sign flip the measured voxel's Rephased display used.
+
+    Reproduces :func:`~hypermri.utils.mathematics.calculations.rephase_complex_signal`
+    and, by ``dim``,
+    :func:`~hypermri.utils.mathematics.calculations.orient_recovery_sign` or
+    :func:`~hypermri.utils.mathematics.calculations.orient_positive_sign` for
+    one voxel's raw curve, so a fit curve can be rotated and signed by the
+    exact same choice instead of estimating its own.
+    """
+    raw_measured = np.asarray(raw_measured)
+    mean_angle = np.angle(np.mean(raw_measured**2)) / 2.0
+    rotation = complex(np.exp(-1j * mean_angle))
+    rephased = np.real(raw_measured * rotation)
+    if dim == "inversion_idx":
+        weights = np.asarray(x, dtype=float)
+        weights = weights - np.mean(weights)
+        trend = np.sum(weights * rephased)
+        sign = -1.0 if trend < 0 else 1.0
+    else:
+        vote = np.sum(rephased * np.abs(rephased))
+        sign = -1.0 if vote < 0 else 1.0
+    return rotation, sign
+
+
 def _fit_display_part(
-    values: np.ndarray, part: str, x: np.ndarray, dim: str
+    values: np.ndarray,
+    part: str,
+    x: np.ndarray,
+    dim: str,
+    rephase_choice: tuple[complex, float] | None,
 ) -> np.ndarray:
     """Return a fit curve's displayed part, matching the measured curve's Rephased convention.
 
-    Mirrors the data preprocessor: ``dim == "inversion_idx"`` orients the
-    rephased curve to increase with ``x``, any other dimension to be net
-    positive (see :func:`~hypermri.utils.mathematics.calculations.orient_recovery_sign`
-    and :func:`~hypermri.utils.mathematics.calculations.orient_positive_sign`).
-    Any other part is unchanged.
+    ``rephase_choice``, from :func:`_measured_rephase_choice` of the measured
+    voxel, is applied as-is so the fit curve shares its exact phase and sign;
+    None estimates both from the fit curve's own values instead, as a
+    fallback when no measured curve is available. Any other part is
+    unchanged.
     """
     if part != "Rephased":
         return select_complex_part(values, part)
-    rephased = np.real(rephase_complex_signal(values, axis=-1))
-    if dim == "inversion_idx":
-        return orient_recovery_sign(rephased, x, axis=-1)
-    return orient_positive_sign(rephased, axis=-1)
+    if rephase_choice is None:
+        rephased = np.real(rephase_complex_signal(values, axis=-1))
+        if dim == "inversion_idx":
+            return orient_recovery_sign(rephased, x, axis=-1)
+        return orient_positive_sign(rephased, axis=-1)
+    rotation, sign = rephase_choice
+    values = np.asarray(values)
+    rephased = np.real(values * rotation) if np.iscomplexobj(values) else np.real(values)
+    return sign * rephased
 
 
 def curve_fit_curves(
@@ -893,6 +929,7 @@ def curve_fit_curves(
     x: np.ndarray,
     measured: np.ndarray,
     state: Any,
+    raw_measured: np.ndarray | None = None,
 ) -> list[dict[str, Any]]:
     """Return the fit curve and residual of one voxel for the curve panel.
 
@@ -909,6 +946,12 @@ def curve_fit_curves(
     state : PlotState
         Viewer state: ``state.spectral.spec_part`` chooses the complex part
         of the fit, ``state.spectral.show_fit_residual`` the residual.
+    raw_measured : numpy.ndarray or None, optional
+        Measured voxel curve before any complex-part transform, at the same
+        points as ``x``. With ``spec_part`` ``"Rephased"`` it supplies the
+        phase and sign the fit curve is shown with, so it matches
+        ``measured`` exactly instead of estimating its own; None falls back
+        to that estimate.
 
     Returns
     -------
@@ -923,8 +966,15 @@ def curve_fit_curves(
     if x.size == 0 or not all(np.all(np.isfinite(v)) for v in parameters.values()):
         return []
     part = state.spectral.spec_part
+    rephase_choice = (
+        _measured_rephase_choice(raw_measured, x, curve_model.dim)
+        if part == "Rephased" and raw_measured is not None
+        else None
+    )
     dense_x = np.linspace(float(x.min()), float(x.max()), _FIT_CURVE_POINTS)
-    dense_y = _fit_display_part(model_signal(curve_model, parameters, dense_x), part, dense_x, curve_model.dim)
+    dense_y = _fit_display_part(
+        model_signal(curve_model, parameters, dense_x), part, dense_x, curve_model.dim, rephase_choice
+    )
     curves = [
         {
             "name": f"Fit {curve_model.label}",
@@ -936,7 +986,11 @@ def curve_fit_curves(
     payload = RenderPayload(
         spectral_x=x,
         spectral_y=measured,
-        overlays={"Fit": _fit_display_part(model_signal(curve_model, parameters, x), part, x, curve_model.dim)},
+        overlays={
+            "Fit": _fit_display_part(
+                model_signal(curve_model, parameters, x), part, x, curve_model.dim, rephase_choice
+            )
+        },
     )
     add_fit_residual_overlay(payload, state)
     labels = payload.metadata.get("spectral_overlay_legend_labels", {})
