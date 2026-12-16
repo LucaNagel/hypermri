@@ -7,7 +7,7 @@ import xarray as xr
 
 from hypermri.analysis.dce.conversions import DEFAULT_R1_PER_MM_S
 
-from .registry import get_registry
+from .registry import get_registry, result_model
 from .result_metadata import select_reconstruction_array
 
 
@@ -18,7 +18,7 @@ class FitAccessor:
     Parameters
     ----------
     xarray_obj : xarray.Dataset
-        Fitted parameter maps and reconstruction inputs with model_name metadata.
+        Fitted parameter maps and reconstruction inputs with ``attrs["model"]``.
         Scientific units, precision and sampling requirements belong to the model.
 
     Notes
@@ -38,9 +38,11 @@ class FitAccessor:
     def reconstruct(self, voxel_coords: dict = None, **kwargs) -> xr.DataArray:
         """Reconstruct fitted signals for whole volumes or individual voxels.
 
-        The model is selected from ``attrs['model_name']`` through the
-        domain dictionary for DCE, or the legacy registry for other models,
-        and evaluated eagerly from the fitted parameter variables.
+        The model is selected from ``attrs['model']`` through the domain
+        dictionary for DCE, or the fitting registry for other models, and
+        evaluated eagerly from the fitted parameter variables. Results of
+        older versions that store ``attrs['model_name']`` instead are still
+        reconstructed and emit a :class:`DeprecationWarning`.
         FID results of a ``lineshape='voigt'`` fit are reconstructed with
         their shared Gaussian FWHM ``fit_gauss_fwhm_hz``; Lorentz results are
         evaluated unchanged.
@@ -87,6 +89,12 @@ class FitAccessor:
             If a required sampling axis is missing, or a Voigt FID result
             lacks ``fit_gauss_fwhm_hz``.
 
+        Warns
+        -----
+        DeprecationWarning
+            If the result stores its model only in the old attribute
+            ``model_name``. Support for such results is removed in v0.5.0.
+
         Examples
         --------
         >>> fitted.hp.reconstruct(reco_space="concentration")  # doctest: +SKIP
@@ -95,10 +103,17 @@ class FitAccessor:
         if voxel_coords is None and legacy_voxel is not None:
             voxel_coords = legacy_voxel
 
-        from hypermri.analysis.dce.model_selection import _find_dce_result_model
+        return self._reconstruct_model(
+            result_model(self._obj.attrs), voxel_coords, kwargs
+        )
 
-        dce_model = _find_dce_result_model(self._obj.attrs.get("model_name"))
-        if dce_model is not None:
+    def _reconstruct_model(self, model, voxel_coords, kwargs):
+        """Reconstruct with the model already read from the result attributes."""
+        from hypermri.analysis.dce.model_selection import _find_dce_model
+
+        dce_entry = _find_dce_model(model) if model else None
+        if dce_entry is not None:
+            dce_model = dce_entry[1]
             data = self._obj.isel(voxel_coords) if voxel_coords else self._obj
             params = dce_model.module._reconstruction_parameters(
                 data, kwargs, voxel_coords
@@ -106,17 +121,15 @@ class FitAccessor:
             return dce_model.module._reconstruct(**params)
 
         try:
-            spec = get_registry().resolve_result_model(self._obj)
+            spec = get_registry().get(model)
         except KeyError:
-            model_name = self._obj.attrs.get("model_name")
             raise NotImplementedError(
-                f"Reconstruction for model '{model_name}' is not implemented or model_name is missing, available models: {list(get_registry().list_models())}"
+                f"Reconstruction for model '{model}' is not implemented or attrs['model'] is missing, available models: {list(get_registry().list_models())}"
             )
-        model_name = self._obj.attrs.get("model_name")
         reconstructor = spec.reconstruct
         if reconstructor is None:
             raise NotImplementedError(
-                f"Reconstruction for model '{model_name}' is not implemented."
+                f"Reconstruction for model '{model}' is not implemented."
             )
         data_to_reconstruct = (
             self._obj.isel(voxel_coords) if voxel_coords else self._obj
@@ -125,7 +138,7 @@ class FitAccessor:
         params = {}
         dynamic_dim_attr = data_to_reconstruct.attrs.get("dynamic_dim")
         dynamic_dim_override = kwargs.get("dynamic_dim")
-        if model_name == "monoexponential_adc":
+        if spec.model == "adc":
             b_values = dynamic_dim_override
             if b_values is None:
                 b_values = kwargs.get(
@@ -144,7 +157,7 @@ class FitAccessor:
                 "adc": data_to_reconstruct["adc"],
                 "b_values": b_values,
             }
-        elif model_name == "t1_inversion_recovery":
+        elif spec.model == "t1":
             full_inversion_times = dynamic_dim_override
             if full_inversion_times is None:
                 full_inversion_times = kwargs.get(
@@ -174,7 +187,7 @@ class FitAccessor:
                 "t1_ms": data_to_reconstruct["t1"],
                 "inversion_times_ms": inversion_times_for_model,
             }
-        elif model_name == "monoexponential_t2":
+        elif spec.model == "t2":
             echo_dim = dynamic_dim_attr or "echo_idx"
             if isinstance(dynamic_dim_override, str):
                 echo_dim = dynamic_dim_override or echo_dim
@@ -191,7 +204,7 @@ class FitAccessor:
                 "t2": data_to_reconstruct["t2"],
                 "dynamic_dim": echo_dim,
             }
-        elif model_name == "FID":
+        elif spec.model == "fid_pseudo_inv":
             sampling_time_axis = dynamic_dim_override
             if sampling_time_axis is None:
                 sampling_time_axis = kwargs.get(
@@ -219,7 +232,7 @@ class FitAccessor:
                 raise ValueError(
                     "FID reconstruction of a lineshape='voigt' fit requires the 'fit_gauss_fwhm_hz' variable; keep it when selecting or subsetting the fit results."
                 )
-        elif model_name == "b1_sinusoidal":
+        elif spec.model == "b1":
             refpower_W = dynamic_dim_override
             if refpower_W is None:
                 refpower_W = kwargs.get(

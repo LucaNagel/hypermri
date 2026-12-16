@@ -804,7 +804,6 @@ def _quality_inputs(
     return prediction, parameter_count, finite_params, hit_bound, selected_tofts_model
 
 
-RESULT_MODEL_NAME = "empirical_log_logistic"
 _reconstruct = empirical_log_logistic_reconstruction
 _fit_voxel = _fit_empirical_log_logistic_voxel
 _OUTPUT_DTYPES = {"fit_success": bool, "n_points_fit": np.int64}

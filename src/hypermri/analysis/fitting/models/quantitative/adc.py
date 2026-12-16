@@ -21,7 +21,6 @@ from scipy.optimize import lsq_linear
 from hypermri.analysis.fitting.execution import copy_execution_params
 
 MODEL = "adc"
-RESULT_MODEL_NAME = "monoexponential_adc"
 MODEL_EQUATION = "s0 * exp(-b * adc)"
 OUTPUT_PARAM_NAMES = ["adc", "s0", "rss_adc"]
 # Samples are kept strictly above it, so 0 leaves out only exact zeros (log(0)).
@@ -67,7 +66,6 @@ def prepare_adc_fit_params_dataset(
     attrs.update(
         {
             "model": MODEL,
-            "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "signal_threshold": fit_params.get(
                 "signal_threshold", _DEFAULT_SIGNAL_THRESHOLD

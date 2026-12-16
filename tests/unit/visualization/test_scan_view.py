@@ -1443,7 +1443,7 @@ def _reconstructable_fit(data):
         },
         coords={"metabolite": ["pyruvate"]},
         attrs={
-            "model_name": "FID",
+            "model": "fid_pseudo_inv",
             "sampling_time_axis_s": np.arange(data.sizes["acquisition_idx"]) * 2e-4,
             "invented_fixture": True,
         },

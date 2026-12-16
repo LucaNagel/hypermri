@@ -42,7 +42,6 @@ class VoxelwiseExecutor:
         single_voxel_fit_func: callable,
         output_param_names: Sequence[str],
         dynamic_dim: str,
-        model_name: str | None = None,
         model_equation: str | None = None,
         **kwargs,
     ) -> xr.Dataset:
@@ -57,8 +56,9 @@ class VoxelwiseExecutor:
             complex input retains its storage dtype. Values are not modified.
         model : str
             Name of the fitted model, for example ``"t1"`` or ``"patlak"``. It
-            selects how dynamic coordinates are passed to the callback, the
-            output dtypes and the reconstruction metadata, not the fitter.
+            is stored in ``attrs["model"]`` of the result and selects how
+            dynamic coordinates are passed to the callback, the output dtypes
+            and the reconstruction metadata, not the fitter.
         fit_params : dict or xarray.Dataset
             Scientific and execution options. Dataset attributes are copied.
             Floating NumPy arrays in a supplied dictionary may be replaced by
@@ -75,8 +75,6 @@ class VoxelwiseExecutor:
             results remain NaN. The callback owns parameter units and meanings.
         dynamic_dim : str
             Input dimension and coordinate indexing the fitted samples.
-        model_name : str or None, optional
-            Model name recorded in result attributes.
         model_equation : str or None, optional
             Human-readable equation recorded in result attributes.
         **kwargs
@@ -107,7 +105,7 @@ class VoxelwiseExecutor:
         >>> fitted = VoxelwiseExecutor().execute(
         ...     data=data, model="patlak", fit_params=params,
         ...     single_voxel_fit_func=fit_voxel, output_param_names=("Ki", "vp"),
-        ...     dynamic_dim="repetition_idx", model_name="patlak"
+        ...     dynamic_dim="repetition_idx"
         ... )  # doctest: +SKIP
         """
         # --- Ensure data is in a supported precision for linear algebra ---
@@ -133,7 +131,6 @@ class VoxelwiseExecutor:
             data=data,
             model=model,
             fit_params=fit_params_dict,
-            model_name=model_name,
             model_equation=model_equation,
             dynamic_dim=dynamic_dim,
         )

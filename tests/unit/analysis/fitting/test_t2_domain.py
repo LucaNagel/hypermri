@@ -97,7 +97,7 @@ def test_t2_serial_threaded_and_generic_routes_agree():
         api.fit(data, "t2", {"use_multiprocessing": False}),
         api.fit(
             data,
-            "monoexponential_t2",
+            "t2",
             api.prepare_fit_params(data, "t2", {"use_multiprocessing": False}),
         ),
         threaded,

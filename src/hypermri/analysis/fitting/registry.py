@@ -2,12 +2,14 @@
 
 DCE and quantitative defaults are compatibility views of explicit domain maps;
 named fits and the generic facade use domain execution directly. Registry
-aliases, such as the result model names, are supported model names. Registry
+aliases are further supported model names. Registry
 construction reads no acquired data, fits no curves and creates no result cache.
 """
 
 from __future__ import annotations
 
+import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -23,6 +25,74 @@ FitCallable = Callable[
 ]
 ReconstructCallable = Callable[..., xr.DataArray]
 
+# Fit results of versions before 0.3 store a result name in
+# attrs["model_name"] instead of the model name in attrs["model"]. The
+# translation lets those files load and reconstruct until v0.5.0.
+_OLD_RESULT_MODEL_NAMES = {
+    "monoexponential_adc": "adc",
+    "biexponential_adc": "adc_biexp",
+    "t1_inversion_recovery": "t1",
+    "monoexponential_t2": "t2",
+    "b1_sinusoidal": "b1",
+    "ideal": "ideal",
+    "FID": "fid_pseudo_inv",
+    "patlak": "patlak",
+    "tofts_model": "tofts",
+    "sourbron_separable_compartment": "sourbron",
+    "2c_irf": "2c_irf",
+    "empirical_log_logistic": "empirical_log_logistic",
+}
+
+
+def result_model(attrs: Mapping) -> str | None:
+    """Return the name of the model that produced a fit result.
+
+    Fit results and prepared fit options store the model name in
+    ``attrs["model"]``, for example ``"t1"``, ``"tofts"`` or
+    ``"fid_pseudo_inv"``. Results saved by versions before 0.3 store a result
+    name in ``attrs["model_name"]`` instead (``"t1_inversion_recovery"``,
+    ``"tofts_model"``, ``"FID"`` ...); it is translated to the model name.
+
+    Parameters
+    ----------
+    attrs : mapping
+        Attributes of a fit result or of prepared fit options, usually
+        ``dataset.attrs``. Not modified.
+
+    Returns
+    -------
+    str or None
+        The model name; None when neither ``"model"`` nor ``"model_name"``
+        is set. An unknown old result name is returned unchanged, so that the
+        caller's error message names it.
+
+    Warns
+    -----
+    DeprecationWarning
+        When the model comes from the old attribute ``"model_name"``. This
+        translation is removed in v0.5.0; save the result again to store
+        ``attrs["model"]``.
+
+    Examples
+    --------
+    >>> result_model({"model": "t1"})
+    't1'
+    """
+    model = attrs.get("model")
+    if model:
+        return str(model)
+    old_name = attrs.get("model_name")
+    if not old_name:
+        return None
+    warnings.warn(
+        f"The fit result stores its model in the old attribute "
+        f"model_name={old_name!r}. Reading it is deprecated and will be "
+        "removed in v0.5.0; save the result again to store attrs['model'].",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return _OLD_RESULT_MODEL_NAMES.get(str(old_name), str(old_name))
+
 
 @dataclass(slots=True)
 class FittingModelSpec:
@@ -35,8 +105,8 @@ class FittingModelSpec:
         ``"fid_pseudo_inv"``. It is the value of the model module's ``MODEL``
         constant and the name accepted by ``fit`` and ``prepare_fit_params``.
     aliases : tuple of str, optional
-        Further names that select the same model, for example the model name
-        stored in fit results of older versions.
+        Further names that select the same model, for example ``"FID"`` for
+        ``"fid_pseudo_inv"``.
     prepare_params : callable or None, optional
         Called as ``prepare_params(data, fit_params, return_params_info)``;
         returns the prepared options as an ``xarray.Dataset`` or None.
@@ -84,12 +154,6 @@ class FittingRegistry:
 
     def resolve_name(self, model_name: str) -> str:
         return self.get(model_name).model
-
-    def resolve_result_model(self, result_ds: xr.Dataset) -> FittingModelSpec:
-        model_name = result_ds.attrs.get("model_name")
-        if not model_name:
-            raise KeyError("model_name")
-        return self.get(model_name)
 
     def list_models(self) -> tuple[str, ...]:
         return tuple(self._models)
@@ -160,12 +224,9 @@ def register_default_models() -> None:
         prepare_params = getattr(mod, "_prepare_fit_params", None)
         if prepare_params is None:
             prepare_params = getattr(mod, f"prepare_{model}_fit_params_dataset")
-        aliases = (mod.RESULT_MODEL_NAME,) if mod.RESULT_MODEL_NAME != model else ()
-
         _REGISTRY.register(
             FittingModelSpec(
                 model=model,
-                aliases=aliases,
                 prepare_params=lambda data, fit_params=None, return_params_info=False, *, _prepare=prepare_params: (
                     _prepare(data, fit_params, return_params_info)
                 ),

@@ -22,7 +22,6 @@ from hypermri.analysis.fitting.golden_section import fit_exponential_decay
 from hypermri.analysis.fitting.result_metadata import attach_fit_metadata
 
 MODEL = "t2"
-RESULT_MODEL_NAME = "monoexponential_t2"
 MODEL_EQUATION = "s0 * exp(-echo_time_s / (t2 / 1000))"
 OUTPUT_PARAM_NAMES = ["t2", "s0", "rss_t2"]
 _MILLISECONDS_PER_SECOND = 1000.0
@@ -42,8 +41,8 @@ def _validate_options(params):
         "use_multiprocessing",
         "number_of_cpu_cores",
         "model",
-        "model_name",
         # Names of "model" in prepared options of older versions.
+        "model_name",
         "fit_type",
         "model_id",
         "solver",
@@ -195,7 +194,6 @@ def prepare_t2_fit_params_dataset(
         return None
     attrs = {
         "model": MODEL,
-        "model_name": RESULT_MODEL_NAME,
         "dynamic_dim": dim,
         "signal_threshold": params.get("signal_threshold", _DEFAULT_SIGNAL_THRESHOLD),
         "maximum_t2_ms": maximum_ms,
@@ -338,7 +336,6 @@ def fit_t2_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Datase
         data=data,
         model=MODEL,
         fit_params=params,
-        model_name=RESULT_MODEL_NAME,
         model_equation=MODEL_EQUATION,
         dynamic_dim=dim,
     )

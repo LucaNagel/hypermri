@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import xarray as xr
 
+from hypermri.analysis.fitting.registry import result_model
 from hypermri.analysis.spectroscopy.frequency import freq_hz_to_ppm, get_freq_axis
 from hypermri.utils.coordinates.alignment import (
     ScanAlignmentResult,
@@ -3034,8 +3035,7 @@ class PlotDataModel:
                 if dynamic_dim and dynamic_dim != target_dim:
                     continue
 
-                model_name = str(ov_data.attrs.get("model_name", "")).strip()
-                is_known_fit_dataset = bool(model_name) or any(
+                is_known_fit_dataset = bool(result_model(ov_data.attrs)) or any(
                     v in ov_data.data_vars
                     for v in [
                         "fit_amps",
@@ -3428,11 +3428,11 @@ def _is_dce_signal_fit(fit_results: xr.Dataset, target_dim: str) -> bool:
     DCE curve is shown in; it needs the frame times ``time_points_s`` along
     the repetitions.
     """
-    from hypermri.analysis.dce.models.tofts import RESULT_MODEL_NAME
+    from hypermri.analysis.dce.models.tofts import MODEL as TOFTS_MODEL
 
     return (
         target_dim == "repetition_idx"
-        and fit_results.attrs.get("model_name") == RESULT_MODEL_NAME
+        and result_model(fit_results.attrs) == TOFTS_MODEL
         and "time_points_s" in fit_results
     )
 

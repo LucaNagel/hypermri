@@ -1050,9 +1050,9 @@ def fit_two_c_irf_model(
     dataset.attrs.update(
         {
             "dynamic_dim": "repetition_idx",
-            # DCE results keep the name fit_type; other results use "model".
+            # DCE results also store their model under the older name fit_type.
             "fit_type": _two_c_irf.MODEL,
-            "model_name": _two_c_irf.RESULT_MODEL_NAME,
+            "model": _two_c_irf.MODEL,
             "model_equation": (
                 "Ccortex(t) = Cp(t) * Rcortex(t), where Rcortex is the cortical "
                 "piecewise-exponential 2C-IRF retention kernel of Chen et al. (2014)."
@@ -1132,7 +1132,6 @@ def fit_empirical_log_logistic_model(
         single_voxel_fit_func=_fit_empirical_log_logistic_voxel,
         output_param_names=_EMPIRICAL_LOG_LOGISTIC_OUTPUT_NAMES,
         dynamic_dim="repetition_idx",
-        model_name=_empirical_log_logistic.RESULT_MODEL_NAME,
         model_equation=_EMPIRICAL_LOG_LOGISTIC_MODEL_EQUATION,
     )
 
@@ -1163,9 +1162,9 @@ def fit_empirical_log_logistic_model(
     dataset.attrs.update(
         {
             "dynamic_dim": "repetition_idx",
-            # DCE results keep the name fit_type; other results use "model".
+            # DCE results also store their model under the older name fit_type.
             "fit_type": _empirical_log_logistic.MODEL,
-            "model_name": _empirical_log_logistic.RESULT_MODEL_NAME,
+            "model": _empirical_log_logistic.MODEL,
             "model_equation": _EMPIRICAL_LOG_LOGISTIC_MODEL_EQUATION,
         }
     )
@@ -1344,7 +1343,7 @@ def _annotate_output_dataset(dataset: xr.Dataset, *, fit_type: str) -> xr.Datase
         long_name="Aligned T1 Map",
         description="Pre-contrast T1 map aligned to the DCE grid.",
         units="ms",
-        model="t1_inversion_recovery",
+        model="t1",
     )
     _set_var_attrs(
         dataset,

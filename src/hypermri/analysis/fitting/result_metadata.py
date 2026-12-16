@@ -320,7 +320,6 @@ def attach_fit_metadata(
     data: xr.DataArray,
     model: str,
     fit_params: dict,
-    model_name: str,
     model_equation: str,
     dynamic_dim: str | None = None,
 ) -> xr.Dataset:
@@ -340,11 +339,10 @@ def attach_fit_metadata(
         Fitted data whose attributes and coordinates are inherited.
     model : str
         Name of the fitted model, for example ``"t1"``, ``"tofts"`` or
-        ``"sourbron"``; selects the recorded options.
+        ``"sourbron"``. Stored in ``attrs["model"]``, which selects the
+        reconstruction later, and selects the recorded options.
     fit_params : dict
         Effective fit options; not modified.
-    model_name : str
-        Registered result-model name stored in ``attrs["model_name"]``.
     model_equation : str
         Human-readable model equation stored in ``attrs["model_equation"]``.
     dynamic_dim : str or None, optional
@@ -367,7 +365,7 @@ def attach_fit_metadata(
     """
     output_dataset = inherit_input_xarray_metadata(output_dataset, data)
 
-    output_dataset.attrs["model_name"] = model_name
+    output_dataset.attrs["model"] = model
     output_dataset.attrs["model_equation"] = model_equation
     if dynamic_dim:
         output_dataset.attrs["dynamic_dim"] = dynamic_dim

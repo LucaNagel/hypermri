@@ -25,7 +25,7 @@ def fitted_fids() -> tuple[xr.Dataset, xr.DataArray]:
         },
         coords={"voxel": [4, 9], "metabolite": ["pyruvate", "lactate"]},
         attrs={
-            "model_name": "FID",
+            "model": "fid_pseudo_inv",
             "spectral_dim": "sample",
             "sampling_time_axis_s": times_s,
             "signal_domain": "temporal",
@@ -111,3 +111,14 @@ def test_legacy_reconstruction_keeps_component_and_time_coordinate_contract(
         components.coords["acquisition_idx"], result.attrs["sampling_time_axis_s"]
     )
     np.testing.assert_allclose(components.sum("metabolite").values, data.values.T)
+
+
+def test_fid_result_of_older_versions_reconstructs_from_model_name(fitted_fids):
+    """FID results saved up to v0.2.0 store model_name='FID' instead of model."""
+    result, _ = fitted_fids
+    old = result.copy()
+    old.attrs = {k: v for k, v in result.attrs.items() if k != "model"}
+    old.attrs["model_name"] = "FID"
+    with pytest.warns(DeprecationWarning, match="model_name='FID'"):
+        reconstructed = old.hp.reconstruct()
+    xr.testing.assert_identical(reconstructed, result.hp.reconstruct())

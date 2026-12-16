@@ -40,6 +40,7 @@ from .models.spectroscopy.fid_model import (
     METABS_FREQ_RANGE_DEFAULT,
     METABS_T2_RANGE_DEFAULT,
     MIN_T2_S_DEFAULT,
+    MODEL,
     NITER_DEFAULT,
     NPOINTS_DEFAULT,
     VOIGT_MAX_T2_S_DEFAULT,
@@ -319,8 +320,9 @@ def def_fit_params(
         Metabolites and fitting options. The accepted keys are those listed by
         ``get_fid_pseudo_inv_params_info()["optional_fit_params"]`` and
         ``["required_fit_params"]``, the notebook spelling ``metabs_freqs_Hz``
-        and the markers ``model_name`` and ``fit_type`` that this function
-        writes, so ``dict(prepared.attrs)`` can be prepared again. Use
+        the marker ``model`` that this function writes and the markers
+        ``model_name`` and ``fit_type`` of older versions, so
+        ``dict(prepared.attrs)`` can be prepared again. Use
         ``metabs_freqs_hz`` for frequencies in Hz; neither Hz spelling requires
         a ppm axis. Explicit ``metabs_freqs_ppm`` values take precedence and
         require a calibrated ``freq_axis_ppm`` coordinate. T2* guesses in
@@ -1203,7 +1205,7 @@ def _build_fit_data_pseudo_inv_result_dataset(
     result_ds["fit_low_snr_refitted"].attrs["description"] = (
         "Boolean flag indicating metabolites that were excluded and refitted due to low amplitude (|amplitude| < snr_threshold)"
     )
-    result_ds.attrs["model_name"] = "FID"
+    result_ds.attrs["model"] = MODEL
     result_ds.attrs["fit_objective_name"] = (
         "spectral_magnitude_rss"
         if global_params.get("use_sse_mag")
@@ -2414,7 +2416,7 @@ def reconstruct_fitted_signal(
     )
     reconstructed.attrs.update(
         signal_domain=domain,
-        model_name=fit_results.attrs.get("model_name", "FID"),
+        model=MODEL,
         unit=fit_results["fit_amps"].attrs.get("unit", "a.u."),
     )
     return reconstructed

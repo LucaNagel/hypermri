@@ -28,7 +28,6 @@ from hypermri.compatibility import resolve_frequency_axis
 from .diagnostics import FIDNumericalError
 
 MODEL = "fid_pseudo_inv"
-RESULT_MODEL_NAME = "FID"
 DEFAULT_MIN_PEAK_SEPARATION_HZ = 5.0
 NPOINTS_DEFAULT = 31
 NITER_DEFAULT = 1
@@ -190,8 +189,8 @@ _ACCEPTED_FIT_PARAM_KEYS = frozenset(
         *_PARAMS_INFO["optional_fit_params"],
         "metabs_freqs_Hz",
         "model",
+        # Names of "model" in prepared options of older versions.
         "model_name",
-        # Name of "model" in prepared options of older versions.
         "fit_type",
     }
 )
@@ -465,8 +464,9 @@ def def_fit_params(
     fit_params : dict, optional
         Model and execution options. The accepted keys are those listed by
         ``get_fid_pseudo_inv_params_info``, the alias ``metabs_freqs_Hz`` and
-        the markers ``model_name`` and ``fit_type`` written by this function,
-        so the attributes of a prepared Dataset can be passed again.
+        the marker ``model`` written by this function and the markers
+        ``model_name`` and ``fit_type`` of older versions, so the attributes of
+        a prepared Dataset can be passed again.
         ``metabs_freqs_hz`` supplies initial frequencies in Hz. Explicit
         ``metabs_freqs_ppm`` values take precedence and require a ppm axis.
         Frequencies may be scalars or one-dimensional sequences in metabolite
@@ -527,7 +527,6 @@ def def_fit_params(
 
     attrs = {
         **fit_params,
-        "model_name": RESULT_MODEL_NAME,
         "model": MODEL,
     }
 
@@ -4215,7 +4214,6 @@ __all__ = [
     "count_free_parameters",
     "fitted_sample_count",
     "MODEL",
-    "RESULT_MODEL_NAME",
     "DEFAULT_MIN_PEAK_SEPARATION_HZ",
     "NPOINTS_DEFAULT",
     "NITER_DEFAULT",

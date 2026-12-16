@@ -76,23 +76,9 @@ _DCE_MODELS = {
 
 
 def _find_dce_model(name: str) -> tuple[str, _DceModel] | None:
-    """Resolve canonical/legacy result names for the fitting facade."""
-    for key, model in _DCE_MODELS.items():
-        if name in (key, model.module.RESULT_MODEL_NAME):
-            return key, model
-    return None
-
-
-def _find_dce_result_model(name: str) -> _DceModel | None:
-    """Resolve only established result names for accessor reconstruction."""
-    return next(
-        (
-            model
-            for model in _DCE_MODELS.values()
-            if name == model.module.RESULT_MODEL_NAME
-        ),
-        None,
-    )
+    """Return the DCE model of a model name, or None for other models."""
+    model = _DCE_MODELS.get(name)
+    return None if model is None else (name, model)
 
 
 def _get_pipeline_fitter(fit_type: str, requested_type: str):

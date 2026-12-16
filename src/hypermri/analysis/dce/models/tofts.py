@@ -169,7 +169,6 @@ class ToftsFitOptions:
 
 
 MODEL = "tofts"
-RESULT_MODEL_NAME = "tofts_model"
 MODEL_EQUATION = "Ct(t) = vp*Cp(t) + Ktrans * integral(Cp(tau)*exp(-kep*(t-tau))dtau)"
 
 
@@ -1128,7 +1127,6 @@ __all__ = [
     "fit_single_curve_tofts",
     "tofts_model_reconstruction",
     "MODEL",
-    "RESULT_MODEL_NAME",
     "MODEL_EQUATION",
     "TOFTS_1COMP_BOUNDS",
     "TOFTS_2COMP_BOUNDS",

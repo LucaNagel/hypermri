@@ -116,6 +116,7 @@ def _fit_prepared_quantitative_maps(data, model, fit_params):
     module = _QUANTITATIVE_MODELS[model][0]
     if model == ideal.MODEL:
         fitted, _, model_equation, _ = ideal.fit_ideal_dataset(data, params)
+        fitted.attrs["model"] = model
         fitted.attrs["model_equation"] = model_equation
     elif model == b1.MODEL and params.get("use_region_growing", False):
         fitted = b1.fit_b1_region_growing_dataset(data, params, executor)
@@ -138,7 +139,6 @@ def _fit_prepared_quantitative_maps(data, model, fit_params):
                     t2.MODEL: "echo_idx",
                 }[model],
             ),
-            model_name=module.RESULT_MODEL_NAME,
             model_equation=module.MODEL_EQUATION,
         )
     if model == t2.MODEL:
@@ -535,7 +535,7 @@ _QUANTITATIVE_MODELS = {
 
 def _find_quantitative_model(name):
     for key, model in _QUANTITATIVE_MODELS.items():
-        if name in (key, model[0].RESULT_MODEL_NAME):
+        if name == key:
             return key, model
     return None
 

@@ -1206,7 +1206,6 @@ def _quality_inputs(
     return prediction, parameter_count, finite_params, hit_bound, selected_tofts_model
 
 
-RESULT_MODEL_NAME = "2c_irf"
 _reconstruct = two_c_irf_reconstruction
 _fit_voxel = _fit_two_c_irf_voxel
 _OUTPUT_DTYPES = {"fit_success": bool, "n_points_fit": np.int64}

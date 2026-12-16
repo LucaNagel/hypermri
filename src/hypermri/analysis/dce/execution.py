@@ -49,5 +49,4 @@ def _fit_prepared_dce_maps(data, model, params):
         single_voxel_fit_func=module._fit_voxel,
         output_param_names=module._output_param_names(params),
         dynamic_dim=params.get("dynamic_dim", "repetition_idx"),
-        model_name=module.RESULT_MODEL_NAME,
     )

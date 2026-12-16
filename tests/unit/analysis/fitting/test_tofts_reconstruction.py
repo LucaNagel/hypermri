@@ -108,7 +108,7 @@ def test_dataset_reconstruct_reads_s0_and_t1_maps_in_signal_space():
             "aif_time_s": ("aif_idx", TIMES_S),
         },
         attrs={
-            "model_name": "tofts_model",
+            "model": "tofts",
             "model_mode": "1comp",
             "tr_s": TR_S,
             "fa_deg": FA_DEG,

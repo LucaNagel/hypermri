@@ -19,7 +19,6 @@ import xarray as xr
 from hypermri.analysis.fitting.execution import copy_execution_params
 
 MODEL = "ideal"
-RESULT_MODEL_NAME = "ideal"
 MODEL_EQUATION = "S(t_n) = sum_m [ rho_m * exp(2*pi*i*(f_m + f_offset)*t_n) ]"
 _ACTIVE_SOLVER_SETTINGS = (
     "solve_for",
@@ -181,7 +180,6 @@ def prepare_ideal_fit_params_dataset(
     attrs.update(
         {
             "model": MODEL,
-            "model_name": RESULT_MODEL_NAME,
             "relative_frequencies_Hz": _resolve_relative_frequencies(fit_params),
             "echo_spacing_s": fit_params.get("echo_spacing_s"),
             "echo_dim": fit_params.get("echo_dim", "echo_idx"),
@@ -230,7 +228,7 @@ def fit_ideal_dataset(
         internally but the existing result schema exposes no Theta map, status,
         uncertainty or generic reconstruction.
     str
-        Existing model identifier ``ideal``.
+        Model name ``"ideal"``, the value of ``MODEL``.
     str
         Existing model-equation metadata string.
     str
@@ -317,4 +315,4 @@ def fit_ideal_dataset(
     from ...result_metadata import inherit_input_xarray_metadata
 
     result_ds = inherit_input_xarray_metadata(result_ds, data)
-    return result_ds, RESULT_MODEL_NAME, MODEL_EQUATION, echo_dim
+    return result_ds, MODEL, MODEL_EQUATION, echo_dim

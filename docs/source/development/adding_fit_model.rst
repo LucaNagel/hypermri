@@ -41,18 +41,17 @@ is the model name, the value of ``MODEL`` (``t2``). The module holds the
 science of one voxel and nothing about voxel loops, widgets or plotting.
 
 Model constants
-   Four module constants describe the model to the rest of the package:
+   Three module constants describe the model to the rest of the package:
 
    .. code-block:: python
 
       MODEL = "t2"
-      RESULT_MODEL_NAME = "monoexponential_t2"
       MODEL_EQUATION = "s0 * exp(-echo_time_s / (t2 / 1000))"
       OUTPUT_PARAM_NAMES = ["t2", "s0", "rss_t2"]
 
    ``MODEL`` selects the model, for example in ``fit(data, "t2")`` and in
-   ``attrs["model"]`` of the prepared options. ``RESULT_MODEL_NAME`` is
-   stored in every result and selects the reconstruction later.
+   ``attrs["model"]`` of the prepared options and of every result, where it
+   selects the reconstruction later.
    ``OUTPUT_PARAM_NAMES`` are the result variables, one number per voxel.
    Keep a residual (``rss_<id>``) so that a bad fit is visible.
 
@@ -133,7 +132,7 @@ Fit function
       ``_QUANTITATIVE_MODELS``;
    #. add the default sampling dimension to the dictionary in
       ``_fit_prepared_quantitative_maps``. That function stores
-      ``RESULT_MODEL_NAME`` and ``MODEL_EQUATION`` in the result; T2 also
+      ``MODEL`` and ``MODEL_EQUATION`` in the result; T2 also
       adds units and the echo times with ``t2._attach_metadata``;
    #. write ``fit_<id>(data, fit_params=None, return_params_info=False)``
       with a complete docstring. Its body is one line:

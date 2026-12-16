@@ -86,7 +86,6 @@ class PatlakFitOptions:
 
 
 MODEL = "patlak"
-RESULT_MODEL_NAME = "patlak"
 MODEL_EQUATION = "Ct(T) = K_trans * integral(Cp(t)dt) + Vp * Cp(T)"
 OUTPUT_PARAM_NAMES = ["K_trans", "Vp", "rss_patlak"]
 
@@ -208,7 +207,6 @@ def prepare_patlak_fit_params_dataset(
     attrs.update(
         {
             "model": MODEL,
-            "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "time_points_s": time_points_s,
             "aif_signal": aif_signal,
@@ -422,7 +420,6 @@ __all__ = [
     "fit_single_voxel_patlak_helper",
     "patlak_model",
     "MODEL",
-    "RESULT_MODEL_NAME",
     "MODEL_EQUATION",
     "OUTPUT_PARAM_NAMES",
 ]

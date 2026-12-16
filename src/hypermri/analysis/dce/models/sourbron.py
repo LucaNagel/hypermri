@@ -151,7 +151,6 @@ class SourbronFitOptions:
 
 
 MODEL = "sourbron"
-RESULT_MODEL_NAME = "sourbron_separable_compartment"
 _PER_S_TO_ML_MIN_PER_100ML = 6000.0
 _FINITE_TRANSIT_MAX_STEP_S = 0.1
 
@@ -641,7 +640,6 @@ def prepare_sourbron_fit_params_dataset(
     attrs.update(
         {
             "model": MODEL,
-            "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "time_points_s": time_points_s,
             "aif_signal": aif_signal,
@@ -911,7 +909,6 @@ __all__ = [
     "fit_sourbron_separable_compartment_curve",
     "sourbron_model_reconstruction",
     "MODEL",
-    "RESULT_MODEL_NAME",
 ]
 
 

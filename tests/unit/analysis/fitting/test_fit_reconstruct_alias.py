@@ -100,7 +100,7 @@ def test_t1_reconstruct_accepts_voxel_alias_and_maps_parameter_names():
             "inversion_idx": inversion_times_ms,
         },
         attrs={
-            "model_name": "t1_inversion_recovery",
+            "model": "t1",
             "dynamic_dim": "inversion_idx",
         },
     )

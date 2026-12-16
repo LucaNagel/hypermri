@@ -111,7 +111,7 @@ def test_default_layer_prefers_amplitudes_then_frequencies_then_first():
 
 
 def test_start_state_selects_default_layer_and_t1_colormap():
-    t1_fit = _fit_dataset().assign_attrs(model_name="t1_inversion_recovery")
+    t1_fit = _fit_dataset().assign_attrs(model="t1")
     state = OverlayState()
     default_cmap = state.cmap
 

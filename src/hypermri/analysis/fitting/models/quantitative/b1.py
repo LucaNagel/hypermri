@@ -13,7 +13,6 @@ from hypermri.analysis.fitting.voxelwise import VoxelwiseExecutor
 from hypermri.utils.system.logging import debug_log
 
 MODEL = "b1"
-RESULT_MODEL_NAME = "b1_sinusoidal"
 MODEL_EQUATION = "S(sqrt(P)) = A * sin(π / period * sqrt(P))"
 OUTPUT_PARAM_NAMES = [
     "amplitude",
@@ -134,7 +133,6 @@ def prepare_b1_fit_params_dataset(
     attrs.update(
         {
             "model": MODEL,
-            "model_name": RESULT_MODEL_NAME,
             "dynamic_dim": dynamic_dim,
             "refpower_W": power_values,
             "fa_deg": fa_deg,
@@ -305,7 +303,7 @@ def _configure_b1_fit(
 
     return (
         fit_params,
-        RESULT_MODEL_NAME,
+        MODEL,
         MODEL_EQUATION,
         dynamic_dim,
         list(OUTPUT_PARAM_NAMES),
@@ -992,7 +990,6 @@ def fit_b1_region_growing_dataset(
             single_voxel_fit_func=lookup_result,
             output_param_names=OUTPUT_PARAM_NAMES,
             dynamic_dim=dynamic_dim,
-            model_name=RESULT_MODEL_NAME,
             model_equation=MODEL_EQUATION,
         )
 
