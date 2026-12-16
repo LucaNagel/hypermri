@@ -181,7 +181,11 @@ def plot_scan(
         :data:`~hypermri.visualization.view_dimensions.CURVE_DIM_PREFERENCE`),
         or shows the image without a curve panel. Single-voxel spectra show
         no image panel; their repetitions appear in the time course panel,
-        or as the curve with ``curve_dim="repetition_idx"``.
+        or as the curve with ``curve_dim="repetition_idx"``. Complex data
+        with ``curve_dim="inversion_idx"`` start with the complex part
+        ``"Rephased"`` instead of ``"Magnitude"``, unless ``state`` is given
+        or saved settings exist, so the sign flip of inversion recovery is
+        not hidden.
     split_metabolites : bool or None, optional
         Split repetitions that alternate between two metabolites into the
         dimension ``metabolite_idx`` (even repetitions are metabolite 0, odd
@@ -420,6 +424,18 @@ def plot_scan(
     state.spectral.secondary_dim = _chosen_curve_dim(
         data, state, curve_dim, explicit=curve_dim is not None
     )
+    if (
+        not state_given
+        and not getattr(state, "_loaded_from_persistence", False)
+        and not _state_field_was_supplied(state, "spectral.spec_part")
+        and data.dtype.kind == "c"
+        and state.spectral.secondary_dim == "inversion_idx"
+    ):
+        # Inversion recovery can flip sign; the magnitude would hide that
+        # and look non-monotonic. Other curve axes either keep no single
+        # shared phase across the curve (echoes, b-values) or have none to
+        # begin with (channels), so Rephased is not a safe default there.
+        state.spectral.spec_part = "Rephased"
     apply_overlay_start_state(state.overlay, overlays)
     drawable = _drawable_overlay_names(overlays)
     if (
