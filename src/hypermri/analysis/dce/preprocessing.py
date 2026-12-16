@@ -136,7 +136,7 @@ def _resolve_dce_scan_inputs(
         scan_argument = name.replace("_data", "_scan")
         hint = (
             f" It is a loaded scan: pass it as {scan_argument}=scan instead "
-            f"of {name}=scan, or pass its data as {name}=scan.data."
+            f"of {name}=scan, or pass its data as {name}=scan.primary_data."
             if hasattr(data, "primary_data")
             else ""
         )

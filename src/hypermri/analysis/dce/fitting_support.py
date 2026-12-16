@@ -743,7 +743,7 @@ def fit_extended_tofts_model(
         coordinates/provenance. ``Ktrans_2comp``/``Ft`` and ``kep_2comp``
         are 1/s, vp/ve dimensionless, ``Tt`` seconds and RSS mM². Converted
         flow aliases are mL/min/100 mL, not absolute volume flow.
-        Existing ``ve_2comp``/``ve_2comp`` retain clipping to [0, 1]. The added
+        ``ve_2comp`` is clipped to [0, 1]. The added
         ``ve_equivalent`` is the unbounded quotient, and boolean ``ve_was_clipped``
         marks values outside that interval. Both have units ``1``. Unavailable or
         invalid decay parameters give NaN equivalent volume and false clipping;
@@ -837,9 +837,9 @@ def fit_sourbron_model(
         RSS is mM², RMSE mM and R² dimensionless. Success is boolean and selected
         sample counts int32. Covariance is not estimated; check ``fit_success``
         before using finite unsuccessful results.
-        The reduced model retains clipped ``ve_2comp``/``ve_2comp`` and adds
-        unbounded ``ve_equivalent = Ft * Tt`` (float64) plus ``ve_was_clipped``
-        (boolean), with units ``1``. The flag marks values outside [0, 1]; NaN or
+        The reduced model adds the unbounded ``ve_equivalent = Ft * Tt``
+        (float64) plus ``ve_was_clipped`` (boolean), with units ``1``. The
+        flag marks values outside [0, 1]; NaN or
         invalid parameters yield NaN volume and false clipping. It does not assess
         success or physical validity. The Tp extension has no equivalent-volume
         outputs. Calls are eager, deterministic and cache-free; inputs and mapping
