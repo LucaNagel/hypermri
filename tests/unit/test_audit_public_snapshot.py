@@ -60,11 +60,16 @@ def test_path_audit_rejects_raw_scanner_and_test_data(path: str):
     assert _codes(findings) & {"raw-or-data-file", "test-data-file"}
 
 
-def test_path_audit_rejects_agent_instructions():
-    assert _codes(audit.find_path_violations("AGENTS.md")) == {
+def test_path_audit_rejects_local_maintainer_instructions():
+    assert _codes(audit.find_path_violations("CLAUDE.local.md")) == {
         "private-development-file"
     }
-    assert audit.find_path_violations("docs/AGENTS.md") == []
+    assert audit.find_path_violations("docs/CLAUDE.local.md") == []
+
+
+def test_path_audit_allows_public_agent_instructions():
+    assert audit.find_path_violations("AGENTS.md") == []
+    assert audit.find_path_violations("CLAUDE.md") == []
 
 
 @pytest.mark.parametrize("path", APPROVED_SYNTHETIC_FIXTURES)
@@ -206,6 +211,26 @@ def test_text_audit_rejects_old_repository_link_without_embedding_it_in_test():
     findings = audit.find_text_violations("README.md", old_url)
 
     assert _codes(findings) == {"old-repository-link"}
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "See " + "internal/" + "plan/index.rst for the tracker.",
+        "Read " + "simplification_" + "standards.rst first.",
+        "Item tracked in " + "simplification_" + "stage_f.rst.",
+    ],
+)
+def test_text_audit_rejects_private_plan_references(reference: str):
+    assert _codes(audit.find_text_violations("AGENTS.md", reference)) == {
+        "private-plan-reference"
+    }
+
+
+def test_text_audit_allows_mentions_of_the_ignored_internal_folder():
+    text = "The hooks block the local ``internal/`` folder."
+
+    assert audit.find_text_violations("docs/setup.rst", text) == []
 
 
 @pytest.mark.parametrize(

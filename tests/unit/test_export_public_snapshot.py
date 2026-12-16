@@ -47,11 +47,11 @@ def source_repository(tmp_path: Path) -> Path:
     _git(repository, "init", "--quiet")
 
     (repository / "kept.txt").write_text("public\n", encoding="utf-8")
-    (repository / "AGENTS.md").write_text("private plan\n", encoding="utf-8")
+    (repository / "CLAUDE.local.md").write_text("private plan\n", encoding="utf-8")
     ignored_directory = repository / "reports"
     ignored_directory.mkdir()
     (ignored_directory / "internal.md").write_text("private\n", encoding="utf-8")
-    _git(repository, "add", "kept.txt", "AGENTS.md")
+    _git(repository, "add", "kept.txt", "CLAUDE.local.md")
     _git(repository, "add", "--force", "reports/internal.md")
 
     (repository / ".gitignore").write_text("reports/\n", encoding="utf-8")
@@ -73,7 +73,7 @@ def test_collect_export_paths_reapplies_ignore_rules_to_tracked_files(
         "new.txt",
     }
     assert [path.as_posix() for path in ignored_paths] == ["reports/internal.md"]
-    assert [path.as_posix() for path in withheld_paths] == ["AGENTS.md"]
+    assert [path.as_posix() for path in withheld_paths] == ["CLAUDE.local.md"]
 
 
 def test_export_public_snapshot_copies_only_reviewable_files(
@@ -87,11 +87,28 @@ def test_export_public_snapshot_copies_only_reviewable_files(
     assert result.copied_files == 3
     assert result.ignored_tracked_files == 1
     assert result.withheld_files == 1
-    assert not (destination / "AGENTS.md").exists()
+    assert not (destination / "CLAUDE.local.md").exists()
     assert (destination / "kept.txt").read_text(encoding="utf-8") == "public\n"
     assert (destination / "new.txt").is_file()
     assert not (destination / ".git").exists()
     assert not (destination / "reports").exists()
+
+
+def test_export_public_snapshot_publishes_public_agent_instructions(
+    source_repository: Path,
+    tmp_path: Path,
+) -> None:
+    (source_repository / "AGENTS.md").write_text("public rules\n", encoding="utf-8")
+    (source_repository / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+    _git(source_repository, "add", "AGENTS.md", "CLAUDE.md")
+    destination = tmp_path / "public"
+
+    result = exporter.export_public_snapshot(source_repository, destination)
+
+    assert result.withheld_files == 1
+    assert (destination / "AGENTS.md").read_text(encoding="utf-8") == "public rules\n"
+    assert (destination / "CLAUDE.md").read_text(encoding="utf-8") == "@AGENTS.md\n"
+    assert not (destination / "CLAUDE.local.md").exists()
 
 
 @pytest.mark.parametrize("staged", [False, True], ids=["unstaged", "staged"])

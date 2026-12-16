@@ -99,9 +99,11 @@ The exporter copies tracked and non-ignored new files from the working tree,
 omits both staged deletions and missing tracked files reported by Git,
 reapplies the current ignore rules to historically tracked local files, rejects
 symbolic links and unresolved Git LFS pointers (the project stores no files
-in Git LFS), and does not copy ``.git``. It withholds ``AGENTS.md``, whose
-agent instructions refer to the private development plan; the snapshot audit
-rejects that file. It refuses to overwrite an existing destination.
+in Git LFS), and does not copy ``.git``. It withholds ``CLAUDE.local.md``, whose local
+maintainer instructions refer to the private development plan; the snapshot
+audit rejects that file and any text that refers to the local development
+plan. The public contributor rules in ``AGENTS.md`` and
+``CLAUDE.md`` are published. It refuses to overwrite an existing destination.
 It does not stage changes or otherwise modify the source Git index. Remaining
 candidates that disappear after Git selection still cause an error. Keep the
 source worktree unchanged during export; collection and copying are not atomic.
@@ -124,7 +126,7 @@ In the exported directory, create and inspect a new repository:
    git diff --cached --check
    git status --short
 
-The staged file list must not contain ``AGENTS.md``, ``.vscode/``, ``guides/``, ``reports/``,
+The staged file list must not contain ``CLAUDE.local.md``, ``.vscode/``, ``guides/``, ``reports/``,
 private test data, or any other path not approved for the public release. Check
 the complete list, not only the summary:
 

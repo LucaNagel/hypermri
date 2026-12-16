@@ -14,9 +14,10 @@ from typing import Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 GIT_LFS_POINTER_HEADER = b"version https://git-lfs.github.com/spec/v1"
-# Tracked files that serve private development only. The agent instructions
-# point to the private plan and tracker, which are never published.
-PRIVATE_DEVELOPMENT_FILES = frozenset({PurePosixPath("AGENTS.md")})
+# Tracked files that serve private development only. The local maintainer
+# instructions point to the private plan and tracker, which are never
+# published; the public contributor rules live in AGENTS.md.
+PRIVATE_DEVELOPMENT_FILES = frozenset({PurePosixPath("CLAUDE.local.md")})
 
 
 class SnapshotExportError(RuntimeError):

@@ -24,6 +24,7 @@ introduction_presentation/
 
 # Claude CLI
 !CLAUDE.md
+CLAUDE.local.md
 .claude/
 reports/
 

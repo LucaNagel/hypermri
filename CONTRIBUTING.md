@@ -68,11 +68,14 @@ exploration code in `scripts` belong in `tests/validation` and are opt-in; run t
 `PYTHONPATH=src MPLBACKEND=Agg python -m pytest tests/validation -o addopts= -q`.
 
 Local Git hooks can be bypassed and do not provide server enforcement.
-The GitHub workflow `.github/workflows/test.yml` runs the unit gate, lint and
+The GitHub workflow `.github/workflows/test.yml` runs the unit gate and
 the existing 46% coverage gate under Python 3.12 for pushes and pull
 requests. It also checks installed dependencies and runs the synthetic
-notebook-kernel test. To enforce it, a maintainer must require this check
-and protect the target branch in the repository settings on GitHub; see
+notebook-kernel test. Ruff runs in a separate `lint` job, so a formatting
+failure does not stop the unit tests from running and reporting. To enforce
+them, a maintainer must require both the `lint` and `unit-tests (3.12)` checks
+(GitHub appends the Python version of the test matrix) and protect the target
+branch in the repository settings on GitHub; see
 [protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
 
 The scientific evidence for the spectroscopy fitter is recorded in
@@ -82,6 +85,10 @@ The scientific evidence for the spectroscopy fitter is recorded in
 
 Pull requests target `develop`, the integration branch. `main` holds the
 released state and receives `develop` only when a release is prepared.
+Branch from the current `develop` and rebase on it before opening the pull
+request. To update a feature branch, never merge `develop` or `main` into it:
+rebase it on `develop` and push with `git push --force-with-lease`. Force-push
+only your own feature branches, never `develop` or `main`.
 Pull requests must pass the required automated checks and
 be approved by the maintainer named in `MAINTAINERS.md` before they are merged.
 Registry presence alone does not promote an implementation to the stable public
