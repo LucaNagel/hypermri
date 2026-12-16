@@ -61,6 +61,11 @@ from hypermri.analysis.quantitative import (
     fit_t1,
     fit_t2,
 )
+from hypermri.utils.mathematics.calculations import (
+    orient_positive_sign,
+    orient_recovery_sign,
+    rephase_complex_signal,
+)
 from hypermri.visualization.contracts import RenderPayload
 from hypermri.visualization.fit_history import kept_settings, restore_settings
 from hypermri.visualization.render_data import (
@@ -863,6 +868,25 @@ def voxel_parameters(result: xr.Dataset, indices: dict[str, int]) -> dict[str, A
     return {name: selected[name].values[()] for name in selected.data_vars}
 
 
+def _fit_display_part(
+    values: np.ndarray, part: str, x: np.ndarray, dim: str
+) -> np.ndarray:
+    """Return a fit curve's displayed part, matching the measured curve's Rephased convention.
+
+    Mirrors the data preprocessor: ``dim == "inversion_idx"`` orients the
+    rephased curve to increase with ``x``, any other dimension to be net
+    positive (see :func:`~hypermri.utils.mathematics.calculations.orient_recovery_sign`
+    and :func:`~hypermri.utils.mathematics.calculations.orient_positive_sign`).
+    Any other part is unchanged.
+    """
+    if part != "Rephased":
+        return select_complex_part(values, part)
+    rephased = np.real(rephase_complex_signal(values, axis=-1))
+    if dim == "inversion_idx":
+        return orient_recovery_sign(rephased, x, axis=-1)
+    return orient_positive_sign(rephased, axis=-1)
+
+
 def curve_fit_curves(
     curve_model: CurveModel,
     parameters: dict[str, Any],
@@ -900,7 +924,7 @@ def curve_fit_curves(
         return []
     part = state.spectral.spec_part
     dense_x = np.linspace(float(x.min()), float(x.max()), _FIT_CURVE_POINTS)
-    dense_y = select_complex_part(model_signal(curve_model, parameters, dense_x), part)
+    dense_y = _fit_display_part(model_signal(curve_model, parameters, dense_x), part, dense_x, curve_model.dim)
     curves = [
         {
             "name": f"Fit {curve_model.label}",
@@ -912,9 +936,7 @@ def curve_fit_curves(
     payload = RenderPayload(
         spectral_x=x,
         spectral_y=measured,
-        overlays={
-            "Fit": select_complex_part(model_signal(curve_model, parameters, x), part)
-        },
+        overlays={"Fit": _fit_display_part(model_signal(curve_model, parameters, x), part, x, curve_model.dim)},
     )
     add_fit_residual_overlay(payload, state)
     labels = payload.metadata.get("spectral_overlay_legend_labels", {})
