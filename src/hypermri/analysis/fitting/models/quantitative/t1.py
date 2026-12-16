@@ -500,7 +500,9 @@ def fit_t1_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Datase
         mask = np.isfinite(signal) & (np.abs(signal) > threshold)
         signal = np.where(mask, signal, 0.0)
         weights = mask.astype(np.float64)
-        enough = np.count_nonzero(mask, axis=-1) >= _GOLDEN_SECTION_MINIMUM_VALID_SAMPLES
+        enough = (
+            np.count_nonzero(mask, axis=-1) >= _GOLDEN_SECTION_MINIMUM_VALID_SAMPLES
+        )
     else:
         weights = None
         enough = np.full(

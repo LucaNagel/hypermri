@@ -117,7 +117,9 @@ def fit_exponential_decay_with_offset(
 
     with np.errstate(invalid="ignore"):
         decay_fit = _golden_section_minimize(sse_only, bounds, tol, y_flat.shape[0])
-        sse_fit, scale_fit, offset_fit = _sse_scale_and_offset(decay_fit, x, y_flat, w_flat)
+        sse_fit, scale_fit, offset_fit = _sse_scale_and_offset(
+            decay_fit, x, y_flat, w_flat
+        )
     return (
         decay_fit.reshape(pixel_shape),
         scale_fit.reshape(pixel_shape),

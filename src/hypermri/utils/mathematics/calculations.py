@@ -444,7 +444,9 @@ def rephase_complex_signal(
     return signal * np.exp(-1j * mean_angle)
 
 
-def orient_recovery_sign(signal: np.ndarray, x: np.ndarray, axis: int = -1) -> np.ndarray:
+def orient_recovery_sign(
+    signal: np.ndarray, x: np.ndarray, axis: int = -1
+) -> np.ndarray:
     """Flip the sign of a real recovery series so it increases with ``x``.
 
     Fixes the sign :func:`rephase_complex_signal` leaves undetermined: a

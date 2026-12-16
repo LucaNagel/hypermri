@@ -943,7 +943,9 @@ def _fit_display_part(
         return orient_positive_sign(rephased, axis=-1)
     rotation, sign = rephase_choice
     values = np.asarray(values)
-    rephased = np.real(values * rotation) if np.iscomplexobj(values) else np.real(values)
+    rephased = (
+        np.real(values * rotation) if np.iscomplexobj(values) else np.real(values)
+    )
     return sign * rephased
 
 
@@ -997,7 +999,11 @@ def curve_fit_curves(
     )
     dense_x = np.linspace(float(x.min()), float(x.max()), _FIT_CURVE_POINTS)
     dense_y = _fit_display_part(
-        model_signal(curve_model, parameters, dense_x), part, dense_x, curve_model.dim, rephase_choice
+        model_signal(curve_model, parameters, dense_x),
+        part,
+        dense_x,
+        curve_model.dim,
+        rephase_choice,
     )
     curves = [
         {
@@ -1012,7 +1018,11 @@ def curve_fit_curves(
         spectral_y=measured,
         overlays={
             "Fit": _fit_display_part(
-                model_signal(curve_model, parameters, x), part, x, curve_model.dim, rephase_choice
+                model_signal(curve_model, parameters, x),
+                part,
+                x,
+                curve_model.dim,
+                rephase_choice,
             )
         },
     )
@@ -1260,9 +1270,11 @@ def curve_fit_settings(
             formula=curve_model.formula,
             method=curve_model.method,
         )
-        if model.key == "t1":
-            settings["solver"] = _effective_solver(state.solver, _T1_SOLVERS, "grid_search")
-        elif model.key == "t2":
+        if curve_model.model == "t1":
+            settings["solver"] = _effective_solver(
+                state.solver, _T1_SOLVERS, "grid_search"
+            )
+        elif curve_model.model == "t2":
             settings["solver"] = _effective_solver(
                 state.solver, _T2_SOLVERS, "least_squares"
             )

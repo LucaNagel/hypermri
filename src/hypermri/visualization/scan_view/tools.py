@@ -753,7 +753,12 @@ class _Tools:
             }
             raw_measured = np.asarray(fit_source.isel(voxel).values).reshape(-1)
         curves = curve_fit_curves(
-            model, parameters, self._curve_x, measured, self.state, raw_measured=raw_measured
+            model,
+            parameters,
+            self._curve_x,
+            measured,
+            self.state,
+            raw_measured=raw_measured,
         )
         note = self._other_average_note(result)
         if note is None or not curves:

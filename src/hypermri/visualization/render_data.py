@@ -2056,7 +2056,12 @@ class PlotDataModel:
 
             # Couple Y-Limits
             if state.spectral.couple_ylims and payload.spatial_clim:
-                if state.spectral.spec_part in ["Real", "Imaginary", "Phase", "Rephased"]:
+                if state.spectral.spec_part in [
+                    "Real",
+                    "Imaginary",
+                    "Phase",
+                    "Rephased",
+                ]:
                     max_abs = max(abs(float(value)) for value in payload.spatial_clim)
                     if state.spectral.spec_part == "Phase":
                         max_abs = min(max_abs, float(np.pi))
