@@ -1848,6 +1848,9 @@ class PlotDataModel:
             target_dim = self._determine_secondary_target_dim(
                 data, state, spatial_dims_raw
             )
+            # "Rephased" estimates its shared phase over this dimension; see
+            # DataPreprocessor.apply_data_part_transform.
+            proc_kwargs[f"{prefix}_curve_dim"] = target_dim
 
             # Construct 'keep_dims' (union of dimensions needed for any view or preprocessor)
             keep_dims = list(set(spatial_dims_raw))
@@ -2053,7 +2056,7 @@ class PlotDataModel:
 
             # Couple Y-Limits
             if state.spectral.couple_ylims and payload.spatial_clim:
-                if state.spectral.spec_part in ["Real", "Imaginary", "Phase"]:
+                if state.spectral.spec_part in ["Real", "Imaginary", "Phase", "Rephased"]:
                     max_abs = max(abs(float(value)) for value in payload.spatial_clim)
                     if state.spectral.spec_part == "Phase":
                         max_abs = min(max_abs, float(np.pi))
@@ -2090,7 +2093,10 @@ class PlotDataModel:
         the displayed map; only ``curve_dims`` stay whole and follow the two
         spatial axes in the given order. Rows and columns therefore match the
         map and payload.spatial_source_indices. The complex part follows the
-        state like the map and the curve.
+        state like the map and the curve: ``processed_data`` already carries
+        it, rephased onto the real line along the curve axis for
+        ``"Rephased"`` (see
+        :func:`~hypermri.utils.mathematics.calculations.rephase_complex_signal`).
         """
         block = self.get_spatial_slice(
             processed_data,

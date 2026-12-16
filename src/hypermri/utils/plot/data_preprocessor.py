@@ -14,7 +14,11 @@ from hypermri.analysis.denoising.algorithms import pca_denoise
 from hypermri.analysis.repetitions import average_repetitions
 from hypermri.analysis.spectroscopy.processing import multi_dim_linebroadening
 from hypermri.reconstruction.centred_dft import centered_fft
-from hypermri.utils.mathematics.calculations import part_func
+from hypermri.utils.mathematics.calculations import (
+    orient_recovery_sign,
+    part_func,
+    rephase_complex_signal,
+)
 from hypermri.utils.mri.fourier import (
     fid_is_recoverable,
     spectral_fft,
@@ -136,10 +140,13 @@ class DataPreprocessor:
                 processed_data, method=combine_method
             )
 
-        # 8. Apply data part transformation (Magnitude/Phase/Real/Imaginary)
+        # 8. Apply data part transformation (Magnitude/Phase/Real/Imaginary/Rephased)
         spec_part = kwargs.get(f"{widget_prefix}_spec_part")
         if spec_part and isinstance(spec_part, str):
-            processed_data = self.apply_data_part_transform(processed_data, spec_part)
+            curve_dim = kwargs.get(f"{widget_prefix}_curve_dim")
+            processed_data = self.apply_data_part_transform(
+                processed_data, spec_part, curve_dim=curve_dim
+            )
 
         return processed_data
 
@@ -738,23 +745,42 @@ class DataPreprocessor:
         return combine_channels(data, method=method)
 
     def apply_data_part_transform(
-        self, data: xr.DataArray, spec_part: str
+        self, data: xr.DataArray, spec_part: str, curve_dim: str | None = None
     ) -> xr.DataArray:
-        """Apply data part transformation (Magnitude/Phase/Real/Imaginary).
+        """Apply data part transformation (Magnitude/Phase/Real/Imaginary/Rephased).
 
         Parameters
         ----------
         data : xr.DataArray
             Input data array
         spec_part : str
-            Type of transformation: 'Magnitude', 'Phase', 'Real', or 'Imaginary'
+            Type of transformation: 'Magnitude', 'Phase', 'Real', 'Imaginary'
+            or 'Rephased'
+        curve_dim : str, optional
+            Dimension 'Rephased' estimates one shared phase over and orients
+            by, see
+            :func:`~hypermri.utils.mathematics.calculations.rephase_complex_signal`
+            and
+            :func:`~hypermri.utils.mathematics.calculations.orient_recovery_sign`.
+            Any other transformation ignores it; 'Rephased' without it, or
+            with a dimension not in ``data``, falls back to the magnitude.
 
         Returns
         -------
         xr.DataArray
             Transformed data array
         """
-        transformed_values = part_func(data.values, spec_part)
+        if spec_part == "Rephased" and curve_dim is not None and curve_dim in data.dims:
+            axis = data.get_axis_num(curve_dim)
+            rephased = np.real(rephase_complex_signal(data.values, axis=axis))
+            x = (
+                data.coords[curve_dim].values
+                if curve_dim in data.coords
+                else np.arange(data.sizes[curve_dim])
+            )
+            transformed_values = orient_recovery_sign(rephased, x, axis=axis)
+        else:
+            transformed_values = part_func(data.values, spec_part)
 
         result = data.copy(data=transformed_values)
         result.attrs["spec_part_applied"] = spec_part

@@ -40,7 +40,11 @@ _TOOL_OVERLAY_NAMES = (
 # apart over the colour maps.
 SLICE_LINE_COLOURS = ("#c9a227", "#4a9fb5", "#b5679e", "#6fa35c", "#c97a3d")
 SPATIAL_DIMS = ("read_idx", "phase_idx", "slice_idx")
-SPEC_PART_OPTIONS = ("Magnitude", "Real", "Imaginary", "Phase")
+SPEC_PART_OPTIONS = ("Magnitude", "Real", "Imaginary", "Phase", "Rephased")
+# "Rephased" rotates the curve axis onto the real line (one shared phase per
+# voxel, see rephase_complex_signal) rather than taking the magnitude; where
+# no curve axis applies (the spatial map, global bounds) it falls back to
+# the magnitude like an unmatched part.
 # Colour range modes of the map, the overlay and the anatomy: limits in
 # percent of the shown value range, or in the values themselves. Values keep
 # their limits until they are set again or other data are shown.
