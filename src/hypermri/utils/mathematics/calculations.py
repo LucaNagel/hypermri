@@ -475,3 +475,29 @@ def orient_recovery_sign(signal: np.ndarray, x: np.ndarray, axis: int = -1) -> n
     weights_shape[axis] = -1
     trend = np.sum(weights.reshape(weights_shape) * signal, axis=axis, keepdims=True)
     return signal * np.where(trend < 0, -1.0, 1.0)
+
+
+def orient_positive_sign(signal: np.ndarray, axis: int = -1) -> np.ndarray:
+    """Flip the sign of a real series so it is net positive, for a curve with no expected trend.
+
+    Fixes the sign :func:`rephase_complex_signal` leaves undetermined, unlike
+    :func:`orient_recovery_sign`, by each point's own sign weighted by its
+    squared magnitude: flips a voxel's series when
+    ``sum(signal * abs(signal))`` along ``axis`` is negative.
+
+    Parameters
+    ----------
+    signal : numpy.ndarray
+        Real-valued series, for example the output of
+        :func:`rephase_complex_signal`.
+    axis : int, optional
+        Axis the series runs along. Default is the last axis.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``signal`` with net-negative voxels negated.
+    """
+    signal = np.asarray(signal)
+    vote = np.sum(signal * np.abs(signal), axis=axis, keepdims=True)
+    return signal * np.where(vote < 0, -1.0, 1.0)

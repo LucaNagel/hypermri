@@ -15,6 +15,7 @@ from hypermri.analysis.repetitions import average_repetitions
 from hypermri.analysis.spectroscopy.processing import multi_dim_linebroadening
 from hypermri.reconstruction.centred_dft import centered_fft
 from hypermri.utils.mathematics.calculations import (
+    orient_positive_sign,
     orient_recovery_sign,
     part_func,
     rephase_complex_signal,
@@ -759,11 +760,16 @@ class DataPreprocessor:
         curve_dim : str, optional
             Dimension 'Rephased' estimates one shared phase over and orients
             by, see
-            :func:`~hypermri.utils.mathematics.calculations.rephase_complex_signal`
-            and
-            :func:`~hypermri.utils.mathematics.calculations.orient_recovery_sign`.
-            Any other transformation ignores it; 'Rephased' without it, or
-            with a dimension not in ``data``, falls back to the magnitude.
+            :func:`~hypermri.utils.mathematics.calculations.rephase_complex_signal`.
+            ``curve_dim == "inversion_idx"`` orients the rephased curve to
+            increase with inversion time
+            (:func:`~hypermri.utils.mathematics.calculations.orient_recovery_sign`);
+            any other curve dimension orients it to be net positive
+            (:func:`~hypermri.utils.mathematics.calculations.orient_positive_sign`),
+            since only inversion recovery has a real sign crossing to show.
+            Any other transformation ignores ``curve_dim``; 'Rephased'
+            without it, or with a dimension not in ``data``, falls back to
+            the magnitude.
 
         Returns
         -------
@@ -773,12 +779,15 @@ class DataPreprocessor:
         if spec_part == "Rephased" and curve_dim is not None and curve_dim in data.dims:
             axis = data.get_axis_num(curve_dim)
             rephased = np.real(rephase_complex_signal(data.values, axis=axis))
-            x = (
-                data.coords[curve_dim].values
-                if curve_dim in data.coords
-                else np.arange(data.sizes[curve_dim])
-            )
-            transformed_values = orient_recovery_sign(rephased, x, axis=axis)
+            if curve_dim == "inversion_idx":
+                x = (
+                    data.coords[curve_dim].values
+                    if curve_dim in data.coords
+                    else np.arange(data.sizes[curve_dim])
+                )
+                transformed_values = orient_recovery_sign(rephased, x, axis=axis)
+            else:
+                transformed_values = orient_positive_sign(rephased, axis=axis)
         else:
             transformed_values = part_func(data.values, spec_part)
 
