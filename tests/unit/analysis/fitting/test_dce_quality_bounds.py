@@ -54,9 +54,9 @@ def _concentration_map(curves):
 def _tofts_1comp_quality(ktrans, kep, curves):
     fit_results = xr.Dataset(
         {
-            "Ktrans_1c": _spatial(ktrans),
-            "kep_1c": _spatial(kep),
-            "rss_1c": _spatial(np.zeros(len(ktrans))),
+            "Ktrans_1comp": _spatial(ktrans),
+            "kep_1comp": _spatial(kep),
+            "rss_1comp": _spatial(np.zeros(len(ktrans))),
         },
         attrs={"model_mode": "1comp"},
     )

@@ -60,7 +60,7 @@ def test_surface_coil_fit_sorts_and_uses_canonical_api_without_mutation(monkeypa
     for name in expected.data_vars:
         xr.testing.assert_equal(actual[name], expected[name])
     xr.testing.assert_equal(actual.coords.to_dataset(), expected.coords.to_dataset())
-    for name in ("unit", "signal_domain", "fixture", "model_name", "dynamic_dim"):
+    for name in ("unit", "signal_domain", "fixture", "model", "dynamic_dim"):
         assert actual.attrs[name] == expected.attrs[name]
     xr.testing.assert_identical(data, data_before)
     assert fit_options == options_before

@@ -178,7 +178,7 @@ def test_noisy_fids_preserve_signal_and_result_contract(notebook_fids, noisy_fit
         assert np.isfinite(noisy_fit[name]).all()
     for name in ("signal_domain", "simulation_source", "random_seed", "noise_std"):
         assert noisy_fit.attrs[name] == data.attrs[name]
-    assert noisy_fit.attrs["model_name"] == "FID"
+    assert noisy_fit.attrs["model"] == "fid_pseudo_inv"
     assert noisy_fit.attrs["amp_solver"] == "pinv"
     assert noisy_fit.attrs["rep_fitting"] == 11
     assert ((noisy_fit["fit_t2s"] >= 0.001) & (noisy_fit["fit_t2s"] <= 0.16)).all()

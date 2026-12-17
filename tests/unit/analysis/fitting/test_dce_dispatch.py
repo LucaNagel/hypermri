@@ -35,13 +35,13 @@ def _fitted_case(case, transpose=False):
         field = field.transpose()
     names = {
         "patlak": {"K_trans": 0.003, "Vp": 0.08},
-        "tofts_1comp": {"Ktrans_1c": 0.005, "kep_1c": 0.02, "rss_1c": 0.01},
+        "tofts_1comp": {"Ktrans_1comp": 0.005, "kep_1comp": 0.02, "rss_1comp": 0.01},
         "tofts_2comp": {
-            "Ktrans_2c": 0.005,
-            "kep_2c": 0.02,
-            "vp_2c": 0.08,
-            "ve_2c": 0.25,
-            "rss_2c": 0.001,
+            "Ktrans_2comp": 0.005,
+            "kep_2comp": 0.02,
+            "vp_2comp": 0.08,
+            "ve_2comp": 0.25,
+            "rss_2comp": 0.001,
         },
         "sourbron": {"vp": 0.25, "Ft": 0.03, "Tt": 60.0},
         "sourbron_tp": {"vp": 0.25, "Ft": 0.03, "Tt": 60.0, "Tp": 5.0},
@@ -65,13 +65,7 @@ def _fitted_case(case, transpose=False):
     names["tofts_both"] = {**names["tofts_1comp"], **names["tofts_2comp"]}
     dataset = xr.Dataset({name: value * field for name, value in names[case].items()})
     model = case.split("_")[0] if case.startswith(("tofts_", "sourbron_")) else case
-    result_names = {
-        "tofts": "tofts_model",
-        "sourbron": "sourbron_separable_compartment",
-    }
-    dataset.attrs.update(
-        model_name=result_names.get(model, model), dynamic_dim="repetition_idx"
-    )
+    dataset.attrs.update(model=model, dynamic_dim="repetition_idx")
     if model == "tofts":
         dataset.attrs["model_mode"] = case.removeprefix("tofts_")
     dataset["time_points_s"] = xr.DataArray(times, dims="repetition_idx")
@@ -93,14 +87,14 @@ def _named_reconstruction(dataset, times, plasma, model):
             **{
                 name: dataset.get(name)
                 for name in (
-                    "Ktrans_1c",
-                    "kep_1c",
-                    "Ktrans_2c",
-                    "kep_2c",
-                    "vp_2c",
-                    "ve_2c",
-                    "rss_1c",
-                    "rss_2c",
+                    "Ktrans_1comp",
+                    "kep_1comp",
+                    "Ktrans_2comp",
+                    "kep_2comp",
+                    "vp_2comp",
+                    "ve_2comp",
+                    "rss_1comp",
+                    "rss_2comp",
                 )
             },
         )
@@ -194,7 +188,7 @@ def test_named_dce_fit_does_not_dispatch_back_through_generic_facade(
         fit_params={"fit_start_index": 0},
         use_multiprocessing=False,
     )
-    assert fitted.attrs["model_name"]
+    assert fitted.attrs["model"] == model
     from hypermri.analysis.dce.shared import _build_fit_dispatch_metadata
 
     provenance = _build_fit_dispatch_metadata(
@@ -220,7 +214,7 @@ def dictionary_model(monkeypatch):
 
     get_registry()
     module = ModuleType("invented_dce_fixture")
-    module.RESULT_MODEL_NAME = "invented_dce_fixture_result"
+    module.MODEL = "invented_dce_fixture"
     module._DEFAULT_MODEL_MODE = "invented_dce_fixture"
     module._BACKEND_DESCRIPTION = "invented constant concentration fixture"
     module._OUTPUT_DTYPES = {"fit_success": bool, "n_points_fit": np.int16}
@@ -355,7 +349,7 @@ def test_one_dictionary_entry_supplies_facade_accessor_precision_and_quality(
     )
     assert annotated.level.attrs["fixture"] == "invented"
     assert calls["annotate"] == 1
-    assert fitted.attrs["model_name"] == module.RESULT_MODEL_NAME
+    assert fitted.attrs["model"] == module.MODEL
     xr.testing.assert_identical(data, before)
 
 
@@ -379,3 +373,18 @@ def test_one_dictionary_entry_supplies_pipeline_selection_and_annotation(
     assert result.attrs["effective_fit_type"] == "invented_dce_fixture"
     assert result.attrs["fit_function"].endswith("fit_fixture_dce_model")
     np.testing.assert_allclose(result.level, 2.0, rtol=1e-12, atol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "case", ["patlak", "tofts_both", "sourbron", "2c_irf", "empirical_log_logistic"]
+)
+def test_dce_result_of_older_versions_reconstructs_from_model_name(case):
+    """Results saved up to v0.2.0 store the old result name in model_name."""
+    dataset, _, _, model = _fitted_case(case)
+    old_names = {"tofts": "tofts_model", "sourbron": "sourbron_separable_compartment"}
+    old = dataset.copy()
+    old.attrs = {k: v for k, v in dataset.attrs.items() if k != "model"}
+    old.attrs["model_name"] = old_names.get(model, model)
+    with pytest.warns(DeprecationWarning, match="model_name"):
+        result = old.hp.reconstruct()
+    xr.testing.assert_identical(result, dataset.hp.reconstruct())

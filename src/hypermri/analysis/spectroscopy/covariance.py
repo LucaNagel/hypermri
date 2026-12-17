@@ -22,6 +22,10 @@ from hypermri.analysis.fitting.models.spectroscopy.fid_model import (
     _require_lorentz_lineshape,
     fid_basefunc,
 )
+from hypermri.analysis.fitting.models.spectroscopy.fid_model import (
+    MODEL as FID_MODEL,
+)
+from hypermri.analysis.fitting.registry import result_model
 
 from .fit_diagnostics import NoiseInput, noise_sigma_for_fit
 
@@ -239,7 +243,7 @@ def _validate_fit_contract(fit_results, fit_params):
         if not isinstance(dataset, xr.Dataset):
             raise TypeError(f"{name} must be an xarray.Dataset.")
         options = dataset.attrs
-        if options.get("model_name") != "FID":
+        if result_model(options) != FID_MODEL:
             raise ValueError(f"{name} must describe the FID spectroscopy model.")
         if (
             options.get("use_sse_mag", False)
@@ -310,7 +314,7 @@ def estimate_fit_covariance(
         FID amplitudes at model time zero), ``fit_freqs`` (Hz), ``fit_t2s`` (s),
         ``fit_skipped`` (boolean), and per-spectrum ``fit_status``. Parameter
         arrays have a ``metabolite`` axis and any labelled spectrum axes, in
-        any dimension order. Metadata must identify ``model_name='FID'`` and
+        any dimension order. Metadata must identify ``model='fid_pseudo_inv'`` and
         the actual ``sampling_time_axis_s`` used by the fit.
     fit_params
         The unchanged prepared Dataset used for this fit, including absolute
@@ -383,6 +387,9 @@ def estimate_fit_covariance(
         differ from ``initial_freqs_hz`` -/+ ``metabs_freq_ranges`` / 2. The
         bounds always follow start and full search width, so the derived
         bounds are used; ``fit_params`` itself is not modified.
+    DeprecationWarning
+        If a dataset stores its model only in the old attribute
+        ``model_name``. Support for such datasets is removed in v0.5.0.
 
     Notes
     -----
@@ -617,7 +624,7 @@ def estimate_fit_covariance(
         sampling_time_axis_s=time_s.copy(),
         covariance_scope="Local approximation conditional on the fitted model, fixed parameters and supplied white quadrature noise; excludes noise-estimation, model and selection uncertainty.",
         residual_variance_rescaling=False,
-        source_model_name=fit_results.attrs["model_name"],
+        source_model=FID_MODEL,
         source_numerical_contract_version=fit_results.attrs.get(
             "numerical_contract_version", "unspecified"
         ),

@@ -33,6 +33,11 @@ from hypermri.analysis.fitting import api as _fitting_api
 
 from .execution import _fit_dce_maps
 from .fit_quality import _parameters_at_bounds as _parameters_at_bounds
+from .models import empirical_log_logistic as _empirical_log_logistic
+from .models import patlak as _patlak
+from .models import sourbron as _sourbron
+from .models import tofts as _tofts
+from .models import two_c_irf as _two_c_irf
 from .models.empirical_log_logistic import (
     _reconstruct_empirical_log_logistic_prediction as _reconstruct_empirical_log_logistic_prediction,
 )
@@ -411,22 +416,30 @@ def convert_signal_to_concentration_map(
     return concentration_map
 
 
-def _add_clear_model_aliases(dataset: xr.Dataset) -> xr.Dataset:
-    """Attach consistently named aliases for the supported DCE models."""
+def _add_clear_model_aliases(
+    dataset: xr.Dataset, *, renal_names: bool = False
+) -> xr.Dataset:
+    """Return a copy of a DCE fit dataset with its derived output names.
+
+    Adds the equivalent volumes ``ve_equivalent``/``ve_was_clipped``, the
+    standard Tofts volume ``ve_1comp = Ktrans_1comp / kep_1comp``, the plasma
+    and renal flow quantities of models that fit them, and, through
+    ``renal_names``, the Sourbron and kidney names of an extended Tofts fit
+    used by renal summaries. Existing variables are kept unchanged.
+    """
     dataset = dataset.copy()
     dataset = _add_equivalent_volume_outputs(dataset)
     has_tp_parameter = "Tp" in dataset.data_vars
 
-    if "Ktrans_1c" in dataset and "kep_1c" in dataset:
-        dataset["Ktrans_standard"] = dataset["Ktrans_1c"].copy(deep=True)
-        dataset["kep_standard"] = dataset["kep_1c"].copy(deep=True)
-        dataset["ve_standard"] = xr.where(
-            dataset["kep_1c"] > 0,
-            dataset["Ktrans_1c"] / dataset["kep_1c"],
-            np.nan,
-        )
+    if "Ktrans_1comp" in dataset and "kep_1comp" in dataset:
+        if "ve_1comp" not in dataset:
+            dataset["ve_1comp"] = xr.where(
+                dataset["kep_1comp"] > 0,
+                dataset["Ktrans_1comp"] / dataset["kep_1comp"],
+                np.nan,
+            )
 
-    dataset = _add_extended_compartment_aliases(dataset)
+    dataset = _add_extended_compartment_aliases(dataset, renal_names=renal_names)
 
     if has_tp_parameter:
         if "plasma_transit_time_s" not in dataset:
@@ -541,7 +554,6 @@ def fit_patlak_model(
             "aif_signal": np.asarray(aif_concentration, dtype=np.float64),
             "time_points_s": np.asarray(aif_time_s, dtype=np.float64),
             "use_multiprocessing": use_multiprocessing,
-            "_allow_integer_second_time_axis": True,
             "fit_end_index": params.get(
                 "fit_end_index", params.get("fit_stop_index", None)
             ),
@@ -552,7 +564,7 @@ def fit_patlak_model(
     )
     return _fit_dce_maps(
         data=concentration_map,
-        model_id="patlak",
+        model=_patlak.MODEL,
         fit_params=params,
     )
 
@@ -597,8 +609,8 @@ def fit_tofts_model(
         Float64 parameter/RSS maps with the non-temporal input dimension order,
         compatible coordinates, model metadata and reconstruction inputs.
         Ktrans/kep are in 1/s, vp/ve dimensionless and RSS in mM².
-        The extended fit retains ``ve_2c`` clipped to [0, 1] and additionally
-        reports unbounded ``ve_equivalent = Ktrans_2c / kep_2c`` (float64) and
+        The extended fit retains ``ve_2comp`` clipped to [0, 1] and additionally
+        reports unbounded ``ve_equivalent = Ktrans_2comp / kep_2comp`` (float64) and
         ``ve_was_clipped`` (boolean), both with units ``1``. NaN/invalid parameters
         give NaN equivalent volume and false clipping; the flag is not a success
         or physical-validity assessment. Standard-only fits have no such outputs.
@@ -649,7 +661,7 @@ def fit_tofts_model(
     return _add_equivalent_volume_outputs(
         _fit_dce_maps(
             data=concentration_map,
-            model_id="tofts",
+            model=_tofts.MODEL,
             fit_params=params,
         )
     )
@@ -668,7 +680,7 @@ def fit_standard_tofts_model(
 
     This is a thin wrapper around :func:`fit_tofts_model` that forces
     ``model_mode="1comp"`` and adds clearer aliases such as
-    ``Ktrans_standard``, ``kep_standard``, and ``ve_standard``.
+    ``Ktrans_1comp``, ``kep_1comp``, and ``ve_1comp``.
 
     The underlying equation is implemented by
     :func:`hypermri.analysis.dce.models.tofts.tofts_model_1comp`.
@@ -733,10 +745,10 @@ def fit_extended_tofts_model(
     -------
     xarray.Dataset
         Float64 maps in non-temporal input dimension order, with retained
-        coordinates/provenance. ``Ktrans_extended``/``Ft`` and ``kep_extended``
+        coordinates/provenance. ``Ktrans_2comp``/``Ft`` and ``kep_2comp``
         are 1/s, vp/ve dimensionless, ``Tt`` seconds and RSS mM². Converted
         flow aliases are mL/min/100 mL, not absolute volume flow.
-        Existing ``ve_2c``/``ve_extended`` retain clipping to [0, 1]. The added
+        ``ve_2comp`` is clipped to [0, 1]. The added
         ``ve_equivalent`` is the unbounded quotient, and boolean ``ve_was_clipped``
         marks values outside that interval. Both have units ``1``. Unavailable or
         invalid decay parameters give NaN equivalent volume and false clipping;
@@ -830,9 +842,9 @@ def fit_sourbron_model(
         RSS is mM², RMSE mM and R² dimensionless. Success is boolean and selected
         sample counts int32. Covariance is not estimated; check ``fit_success``
         before using finite unsuccessful results.
-        The reduced model retains clipped ``ve_2c``/``ve_extended`` and adds
-        unbounded ``ve_equivalent = Ft * Tt`` (float64) plus ``ve_was_clipped``
-        (boolean), with units ``1``. The flag marks values outside [0, 1]; NaN or
+        The reduced model adds the unbounded ``ve_equivalent = Ft * Tt``
+        (float64) plus ``ve_was_clipped`` (boolean), with units ``1``. The
+        flag marks values outside [0, 1]; NaN or
         invalid parameters yield NaN volume and false clipping. It does not assess
         success or physical validity. The Tp extension has no equivalent-volume
         outputs. Calls are eager, deterministic and cache-free; inputs and mapping
@@ -882,7 +894,7 @@ def fit_sourbron_model(
     return _add_clear_model_aliases(
         _fit_dce_maps(
             data=concentration_map,
-            model_id="sourbron",
+            model=_sourbron.MODEL,
             fit_params=params,
         )
     )
@@ -987,7 +999,7 @@ def fit_two_c_irf_model(
     params["aif_concentration"] = aif
     dataset = VoxelwiseExecutor()._execute_fits(
         data=concentration_map.astype(np.float64, copy=False),
-        model_id="2c_irf",
+        model=_two_c_irf.MODEL,
         fit_params=params,
         single_voxel_fit_func=_fit_two_c_irf_voxel,
         output_param_names=_TWO_C_IRF_OUTPUT_NAMES,
@@ -998,7 +1010,7 @@ def fit_two_c_irf_model(
     fit_window_mask = select_fit_window(
         time_points_s,
         params,
-        fit_type="2c_irf",
+        fit_type=_two_c_irf.MODEL,
     ).assign_coords(repetition_idx=concentration_map.coords["repetition_idx"])
     if "time_s" in concentration_map.coords:
         fit_window_mask = fit_window_mask.assign_coords(
@@ -1038,8 +1050,9 @@ def fit_two_c_irf_model(
     dataset.attrs.update(
         {
             "dynamic_dim": "repetition_idx",
-            "fit_type": "2c_irf",
-            "model_name": "2c_irf",
+            # DCE results also store their model under the older name fit_type.
+            "fit_type": _two_c_irf.MODEL,
+            "model": _two_c_irf.MODEL,
             "model_equation": (
                 "Ccortex(t) = Cp(t) * Rcortex(t), where Rcortex is the cortical "
                 "piecewise-exponential 2C-IRF retention kernel of Chen et al. (2014)."
@@ -1114,19 +1127,18 @@ def fit_empirical_log_logistic_model(
 
     dataset = VoxelwiseExecutor().execute(
         data=concentration_map.astype(np.float64, copy=False),
-        model_id="empirical_log_logistic",
+        model=_empirical_log_logistic.MODEL,
         fit_params=params,
         single_voxel_fit_func=_fit_empirical_log_logistic_voxel,
         output_param_names=_EMPIRICAL_LOG_LOGISTIC_OUTPUT_NAMES,
         dynamic_dim="repetition_idx",
-        model_name="empirical_log_logistic",
         model_equation=_EMPIRICAL_LOG_LOGISTIC_MODEL_EQUATION,
     )
 
     fit_window_mask = select_fit_window(
         time_points_s,
         params,
-        fit_type="empirical_log_logistic",
+        fit_type=_empirical_log_logistic.MODEL,
     )
     fit_window_mask = fit_window_mask.assign_coords(
         repetition_idx=concentration_map.coords["repetition_idx"]
@@ -1150,8 +1162,9 @@ def fit_empirical_log_logistic_model(
     dataset.attrs.update(
         {
             "dynamic_dim": "repetition_idx",
-            "fit_type": "empirical_log_logistic",
-            "model_name": "empirical_log_logistic",
+            # DCE results also store their model under the older name fit_type.
+            "fit_type": _empirical_log_logistic.MODEL,
+            "model": _empirical_log_logistic.MODEL,
             "model_equation": _EMPIRICAL_LOG_LOGISTIC_MODEL_EQUATION,
         }
     )
@@ -1330,7 +1343,7 @@ def _annotate_output_dataset(dataset: xr.Dataset, *, fit_type: str) -> xr.Datase
         long_name="Aligned T1 Map",
         description="Pre-contrast T1 map aligned to the DCE grid.",
         units="ms",
-        model="t1_inversion_recovery",
+        model="t1",
     )
     _set_var_attrs(
         dataset,
@@ -1439,159 +1452,117 @@ def _annotate_output_dataset(dataset: xr.Dataset, *, fit_type: str) -> xr.Datase
 
     for var_name, long_name, units, description, model in (
         (
-            "Ktrans_standard",
-            "Standard Tofts Ktrans",
-            "s^-1",
-            "Clear-name alias of the standard Tofts transfer parameter.",
-            "tofts",
-        ),
-        (
-            "kep_standard",
-            "Standard Tofts kep",
-            "s^-1",
-            "Clear-name alias of the standard Tofts efflux rate constant.",
-            "tofts",
-        ),
-        (
-            "ve_standard",
+            "ve_1comp",
             "Standard Tofts ve",
             "1",
-            "Extracellular volume fraction derived from the standard Tofts parameterization.",
-            "tofts",
-        ),
-        (
-            "Ktrans_extended",
-            "Extended Tofts Ktrans",
-            "s^-1",
-            "Clear-name alias of the extended Tofts transfer parameter.",
-            "tofts",
-        ),
-        (
-            "kep_extended",
-            "Extended Tofts kep",
-            "s^-1",
-            "Clear-name alias of the extended Tofts efflux rate constant.",
-            "tofts",
-        ),
-        (
-            "ve_extended",
-            "Extended Tofts ve",
-            "1",
-            "Clear-name alias of the legacy extracellular volume clipped to [0, 1]; "
-            "ve_equivalent retains the unbounded value.",
-            "tofts",
-        ),
-        (
-            "vp_plasma",
-            "Extended Tofts vp",
-            "1",
-            "Clear-name alias of the extended Tofts plasma volume fraction.",
-            "tofts",
+            "Extravascular extracellular volume fraction Ktrans_1comp / kep_1comp "
+            "of the standard Tofts fit; derived, not fitted.",
+            _tofts.MODEL,
         ),
         (
             "vp",
             "Sourbron-Equivalent vp",
             "1",
             "Plasma volume fraction exposed through the Sourbron-equivalent parameterization of extended Tofts.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "Ft",
             "Sourbron-Equivalent Ft",
             "s^-1",
             "Transfer parameter exposed as the Sourbron-equivalent tubular flow term.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "Tt",
             "Sourbron-Equivalent Tt",
             "s",
             "Transit time exposed through the Sourbron-equivalent parameterization of extended Tofts.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "tubular_flow_s",
             "Tubular Flow",
             "s^-1",
             "Tubular flow term in per-second units.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "tubular_flow_ml_min_100ml",
             "Tubular Flow",
             "mL/min/100mL",
             "Tubular flow converted to mL/min/100mL.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "tubular_transit_time_s",
             "Tubular Transit Time",
             "s",
             "Tubular transit time in seconds.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "kidney_plasma_volume_fraction",
             "Kidney Plasma Volume Fraction",
             "1",
             "Clear-name alias of the renal two-compartment plasma volume fraction.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "kidney_outflow_rate_s",
             "Kidney Outflow Rate",
             "s^-1",
             "Clear-name alias of the renal outflow term.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "kidney_outflow_ml_min_100ml",
             "Kidney Outflow",
             "mL/min/100mL",
             "Renal outflow term converted to mL/min/100mL.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "kidney_transit_time_s",
             "Kidney Transit Time",
             "s",
             "Clear-name alias of the renal transit-time parameter.",
-            "sourbron",
+            _sourbron.MODEL,
         ),
         (
             "gfr_s",
             "2C-IRF GFR",
             "s^-1",
             "Clear-name alias of the normalized 2C-IRF GFR term.",
-            "2c_irf",
+            _two_c_irf.MODEL,
         ),
         (
             "rpf_s",
             "2C-IRF RPF",
             "s^-1",
             "Clear-name alias of the normalized 2C-IRF RPF term.",
-            "2c_irf",
+            _two_c_irf.MODEL,
         ),
         (
             "gfr_ml_min_100ml",
             "2C-IRF GFR",
             "mL/min/100mL",
             "Normalized 2C-IRF GFR converted to mL/min/100mL.",
-            "2c_irf",
+            _two_c_irf.MODEL,
         ),
         (
             "rpf_ml_min_100ml",
             "2C-IRF RPF",
             "mL/min/100mL",
             "Normalized 2C-IRF RPF converted to mL/min/100mL.",
-            "2c_irf",
+            _two_c_irf.MODEL,
         ),
         (
             "filtration_fraction",
             "2C-IRF Filtration Fraction",
             "1",
             "Derived filtration fraction from the 2C-IRF fit.",
-            "2c_irf",
+            _two_c_irf.MODEL,
         ),
     ):
         _set_var_attrs(

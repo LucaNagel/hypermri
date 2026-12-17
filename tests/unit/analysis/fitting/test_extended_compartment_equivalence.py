@@ -165,7 +165,7 @@ def test_extended_equation_parameter_mapping_before_consolidation(irregular, tra
     np.testing.assert_array_equal(plasma, before)
 
 
-def test_current_equivalent_volume_aliases_clip_values_above_one():
+def test_equivalent_volume_is_clipped_and_renal_names_are_opt_in():
     flow = xr.DataArray(
         [0.02, 0.03, np.nan], dims="read_idx", coords={"read_idx": [4.0, 0.0, -4.0]}
     )
@@ -173,25 +173,31 @@ def test_current_equivalent_volume_aliases_clip_values_above_one():
     sourbron = xr.Dataset({"vp": xr.full_like(flow, 0.25), "Ft": flow, "Tt": transit})
     tofts = xr.Dataset(
         {
-            "Ktrans_2c": flow,
-            "kep_2c": 1 / transit,
-            "vp_2c": sourbron["vp"],
-            "ve_2c": (flow / (1 / transit)).clip(min=0.0, max=1.0),
+            "Ktrans_2comp": flow,
+            "kep_2comp": 1 / transit,
+            "vp_2comp": sourbron["vp"],
+            "ve_2comp": (flow / (1 / transit)).clip(min=0.0, max=1.0),
         }
     )
     before = sourbron.copy(deep=True)
-    for source in (sourbron, tofts):
-        result = _add_clear_model_aliases(source)
-        np.testing.assert_allclose(
-            result["ve_2c"], [0.3, 1.0, np.nan], rtol=1e-13, atol=1e-14
-        )
-        np.testing.assert_allclose(
-            result["ve_extended"], result["ve_2c"], rtol=1e-13, atol=1e-14
-        )
+
+    plain_tofts = _add_clear_model_aliases(tofts)
+    assert not {"vp", "Ft", "Tt", "kidney_outflow_rate_s"} & set(plain_tofts)
+    np.testing.assert_allclose(
+        plain_tofts["ve_equivalent"], [0.3, 1.8, np.nan], rtol=1e-13, atol=1e-14
+    )
+
+    for result in (
+        _add_clear_model_aliases(sourbron),
+        _add_clear_model_aliases(tofts, renal_names=True),
+    ):
         assert result["Ft"].sel(read_idx=0).item() == 0.03
         assert result["Tt"].sel(read_idx=0).item() == 60.0
+        assert result["kidney_outflow_rate_s"].sel(read_idx=0).item() == 0.03
+        np.testing.assert_array_equal(result["ve_was_clipped"], [False, True, False])
         assert (
             "ve_equivalent = Ft * Tt"
             in result.attrs["parameterization_equivalence_note"]
         )
+    assert "ve_2comp" not in _add_clear_model_aliases(sourbron)
     xr.testing.assert_identical(sourbron, before)

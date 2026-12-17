@@ -51,7 +51,7 @@ def test_quality_metrics_use_existing_model_frames(
     if temporal_first:
         concentration = concentration.transpose("repetition_idx", "read_idx")
     parameters_by_model = {
-        "tofts": {"Ktrans_1c": 0.0, "kep_1c": 0.1},
+        "tofts": {"Ktrans_1comp": 0.0, "kep_1comp": 0.1},
         "patlak": {"K_trans": 0.0, "Vp": 0.0},
         "sourbron": {"vp": 0.0, "Ft": 0.0, "Tt": 60.0},
     }

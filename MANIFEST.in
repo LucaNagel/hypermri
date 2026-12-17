@@ -17,6 +17,7 @@ prune .pre-commit
 prune .vscode
 prune .codex
 prune .agents
+prune .claude
 
 include LICENSE
 include NOTICE
@@ -32,6 +33,8 @@ include pyproject.toml
 include docs/source/development/release.rst
 recursive-include src/hypermri *.py *.yaml *.json *.html
 exclude AGENTS.md
+exclude CLAUDE.md
+exclude CLAUDE.local.md
 exclude CITATION.cff
 exclude .pre-commit-config.yaml
 exclude .gitignore

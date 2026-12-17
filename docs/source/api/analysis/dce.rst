@@ -99,8 +99,8 @@ and uncertainty of the derived time is not estimated.
 
 Extended-Tofts and reduced-Sourbron dataset workflows additionally report
 ``ve_equivalent = Ktrans / kep = Ft * Tt`` without clipping, in float64 with
-dimensionless units ``1``. Existing ``ve_2c`` and ``ve_extended`` retain their
-historical clipping to [0, 1]. The boolean ``ve_was_clipped`` marks equivalent
+dimensionless units ``1``. The extended Tofts ``ve_2comp`` retains its
+clipping to [0, 1]. The boolean ``ve_was_clipped`` marks equivalent
 values outside that interval; it is false for NaN/unavailable values and does
 not assess fit success or physical validity. This is a derived output, not an
 additional optimizer parameter. Fits, predictions and scientific bounds are
@@ -108,8 +108,10 @@ preserved. These equivalent-volume fields do not apply to finite-transit
 Sourbron (``estimate_tp=True``).
 
 Extended Tofts and reduced Sourbron share one extended-compartment equation
-and equivalent-alias definitions. The parameter correspondence is Ktrans = Ft
-and kep = 1/Tt. Each model retains its native rate/time kernel arithmetic,
+definition. The parameter correspondence is Ktrans_2comp = Ft,
+kep_2comp = 1/Tt and vp_2comp = vp. The Sourbron and kidney names of an
+extended Tofts fit (``vp``, ``Ft``, ``Tt``, ``tubular_*``, ``kidney_*``) are
+added only by the renal pipeline; a Sourbron fit always reports them. Each model retains its native rate/time kernel arithmetic,
 parameter bounds, initial guesses and optimizer settings. A deterministic
 plasma function is evaluated once per extended-Tofts model call. The
 finite-plasma-transit Sourbron calculation remains separate.

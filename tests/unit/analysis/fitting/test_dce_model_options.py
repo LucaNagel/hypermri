@@ -67,7 +67,7 @@ def test_removed_quantitative_dce_import_paths_are_absent(model):
             f"hypermri.analysis.fitting.models.quantitative.{model}"
         )
     canonical = importlib.import_module(f"hypermri.analysis.dce.models.{model}")
-    assert canonical.MODEL_ID == model
+    assert canonical.MODEL == model
 
 
 def test_fitting_support_reexports_existing_curve_and_reconstruction_names():

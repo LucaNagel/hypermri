@@ -75,9 +75,9 @@ _EXTENDED_TOFTS_SOURBRON_EQUIVALENT_FIT_TYPES = (
 _EXTENDED_TOFTS_SOURBRON_EQUIVALENCE_NOTE = (
     "The implemented extended Tofts 2-compartment form is mathematically "
     "equivalent to the Sourbron separable renal compartment parameterization. "
-    "Parameter correspondence: vp_2c = vp, Ktrans_2c = Ft, kep_2c = 1/Tt, "
-    "and ve_equivalent = Ft * Tt. Existing ve_2c and ve_extended outputs "
-    "retain clipping to [0, 1]; ve_was_clipped marks values outside that interval."
+    "Parameter correspondence: vp_2comp = vp, Ktrans_2comp = Ft, "
+    "kep_2comp = 1/Tt, and ve_equivalent = Ft * Tt. ve_2comp is clipped to "
+    "[0, 1]; ve_was_clipped marks values outside that interval."
 )
 
 _EQUIVALENT_VOLUME_ATTRS = {
@@ -93,7 +93,7 @@ _EQUIVALENT_VOLUME_ATTRS = {
         "long_name": "Equivalent volume clipping indicator",
         "description": (
             "True when ve_equivalent lies outside [0, 1], the interval used "
-            "by legacy ve outputs. False for NaN/unavailable values; "
+            "by ve_2comp. False for NaN/unavailable values; "
             "this is not a fit-success or physical-validity flag."
         ),
         "units": "1",
@@ -110,10 +110,10 @@ def _add_equivalent_volume_outputs(dataset: xr.Dataset) -> xr.Dataset:
     """
     if "Tp" in dataset:
         return dataset
-    if {"Ktrans_2c", "kep_2c"}.issubset(dataset):
+    if {"Ktrans_2comp", "kep_2comp"}.issubset(dataset):
         if "ve_equivalent" not in dataset:
-            transfer = dataset["Ktrans_2c"].astype(np.float64)
-            decay = dataset["kep_2c"].astype(np.float64)
+            transfer = dataset["Ktrans_2comp"].astype(np.float64)
+            decay = dataset["kep_2comp"].astype(np.float64)
             dataset["ve_equivalent"] = xr.where(
                 np.isfinite(transfer) & np.isfinite(decay) & (decay > 0),
                 transfer / decay,
@@ -139,97 +139,66 @@ def _add_equivalent_volume_outputs(dataset: xr.Dataset) -> xr.Dataset:
     return dataset
 
 
-def _add_extended_compartment_aliases(dataset: xr.Dataset) -> xr.Dataset:
-    """Add equivalent extended/renal aliases to a caller-owned dataset in place."""
+def _add_extended_compartment_aliases(
+    dataset: xr.Dataset, *, renal_names: bool
+) -> xr.Dataset:
+    """Add the renal names of an extended-compartment fit to a dataset in place.
+
+    Extended Tofts (``Ktrans_2comp``, ``kep_2comp``, ``vp_2comp``) and the
+    reduced Sourbron model (``vp``, ``Ft``, ``Tt``) evaluate the same equation.
+    With ``renal_names`` an extended Tofts result also receives the Sourbron
+    names ``vp``, ``Ft`` (1/s) and ``Tt = 1/kep`` (s). A dataset holding the
+    Sourbron names then receives the tubular names ``tubular_flow_s``,
+    ``tubular_flow_ml_min_100ml`` and ``tubular_transit_time_s`` and the
+    ``kidney_*`` names used by renal summaries; all are copies or unit
+    conversions, not further fitted parameters. Both parameterizations
+    receive attributes that document their correspondence. Existing
+    variables are kept. A finite plasma transit time ``Tp`` marks the full Sourbron model, whose
+    names are left unchanged apart from the tubular and kidney names.
+    """
     has_tp_parameter = "Tp" in dataset.data_vars
-    if {"Ktrans_2c", "kep_2c", "vp_2c"}.issubset(dataset.data_vars):
-        dataset["Ktrans_extended"] = dataset["Ktrans_2c"].copy(deep=True)
-        dataset["kep_extended"] = dataset["kep_2c"].copy(deep=True)
-        dataset["vp_plasma"] = dataset["vp_2c"].copy(deep=True)
-        dataset["ve_extended"] = dataset.get(
-            "ve_2c",
-            xr.where(
-                dataset["kep_2c"] > 0,
-                dataset["Ktrans_2c"] / dataset["kep_2c"],
-                np.nan,
-            ),
-        ).copy(deep=True)
-        transit_time_equivalent = xr.where(
-            dataset["kep_2c"] > 0,
-            1.0 / dataset["kep_2c"],
-            np.nan,
+    is_extended_tofts = {"Ktrans_2comp", "kep_2comp", "vp_2comp"}.issubset(
+        dataset.data_vars
+    )
+    if not has_tp_parameter and (
+        is_extended_tofts or {"vp", "Ft", "Tt"}.issubset(dataset.data_vars)
+    ):
+        dataset.attrs.setdefault(
+            "equation_equivalent_fit_types",
+            _EXTENDED_TOFTS_SOURBRON_EQUIVALENT_FIT_TYPES,
         )
+        dataset.attrs.setdefault(
+            "equivalent_parameterizations",
+            "extended_tofts_plasma,sourbron",
+        )
+        dataset.attrs.setdefault(
+            "parameterization_equivalence_note",
+            _EXTENDED_TOFTS_SOURBRON_EQUIVALENCE_NOTE,
+        )
+    if renal_names and is_extended_tofts:
         if "vp" not in dataset:
-            dataset["vp"] = dataset["vp_2c"].copy(deep=True)
+            dataset["vp"] = dataset["vp_2comp"].copy(deep=True)
         if "Ft" not in dataset:
-            dataset["Ft"] = dataset["Ktrans_2c"].copy(deep=True)
+            dataset["Ft"] = dataset["Ktrans_2comp"].copy(deep=True)
         if "Tt" not in dataset:
-            dataset["Tt"] = transit_time_equivalent.copy(deep=True)
-        if "tubular_flow_s" not in dataset:
-            dataset["tubular_flow_s"] = dataset["Ktrans_2c"].copy(deep=True)
-        if "tubular_flow_ml_min_100ml" not in dataset:
-            dataset["tubular_flow_ml_min_100ml"] = (
-                dataset["Ktrans_2c"] * _PER_S_TO_ML_MIN_PER_100ML
-            ).astype(np.float64)
-        if "tubular_transit_time_s" not in dataset:
-            dataset["tubular_transit_time_s"] = transit_time_equivalent.copy(deep=True)
-
-    if {"vp", "Ft", "Tt"}.issubset(dataset.data_vars) and not has_tp_parameter:
-        kep_equivalent = xr.where(
-            dataset["Tt"] > 0,
-            1.0 / dataset["Tt"],
-            np.nan,
-        )
-        ve_equivalent = xr.where(
-            dataset["Tt"] > 0,
-            (dataset["Ft"] * dataset["Tt"]).clip(min=0.0, max=1.0),
-            np.nan,
-        )
-        if "Ktrans_2c" not in dataset:
-            dataset["Ktrans_2c"] = dataset["Ft"].copy(deep=True)
-        if "kep_2c" not in dataset:
-            dataset["kep_2c"] = kep_equivalent.copy(deep=True)
-        if "vp_2c" not in dataset:
-            dataset["vp_2c"] = dataset["vp"].copy(deep=True)
-        if "ve_2c" not in dataset:
-            dataset["ve_2c"] = ve_equivalent.astype(np.float64)
-        if "Ktrans_extended" not in dataset:
-            dataset["Ktrans_extended"] = dataset["Ft"].copy(deep=True)
-        if "kep_extended" not in dataset:
-            dataset["kep_extended"] = kep_equivalent.copy(deep=True)
-        if "vp_plasma" not in dataset:
-            dataset["vp_plasma"] = dataset["vp"].copy(deep=True)
-        if "ve_extended" not in dataset:
-            dataset["ve_extended"] = ve_equivalent.astype(np.float64)
-        if "tubular_flow_s" not in dataset:
-            dataset["tubular_flow_s"] = dataset["Ft"].copy(deep=True)
-        if "tubular_flow_ml_min_100ml" not in dataset:
-            dataset["tubular_flow_ml_min_100ml"] = (
-                dataset["Ft"] * _PER_S_TO_ML_MIN_PER_100ML
-            ).astype(np.float64)
-        if "tubular_transit_time_s" not in dataset:
-            dataset["tubular_transit_time_s"] = dataset["Tt"].copy(deep=True)
-
-    if {"vp", "Ft", "Tt"}.issubset(dataset.data_vars):
-        dataset["kidney_plasma_volume_fraction"] = dataset["vp"].copy(deep=True)
-        dataset["kidney_outflow_rate_s"] = dataset["Ft"].copy(deep=True)
-        dataset["kidney_transit_time_s"] = dataset["Tt"].copy(deep=True)
-        if "tubular_flow_ml_min_100ml" in dataset:
-            dataset["kidney_outflow_ml_min_100ml"] = dataset[
-                "tubular_flow_ml_min_100ml"
-            ].copy(deep=True)
-        if not has_tp_parameter:
-            dataset.attrs.setdefault(
-                "equation_equivalent_fit_types",
-                _EXTENDED_TOFTS_SOURBRON_EQUIVALENT_FIT_TYPES,
-            )
-            dataset.attrs.setdefault(
-                "equivalent_parameterizations",
-                "extended_tofts_plasma,sourbron",
-            )
-            dataset.attrs.setdefault(
-                "parameterization_equivalence_note",
-                _EXTENDED_TOFTS_SOURBRON_EQUIVALENCE_NOTE,
+            dataset["Tt"] = xr.where(
+                dataset["kep_2comp"] > 0, 1.0 / dataset["kep_2comp"], np.nan
             )
 
+    if not {"vp", "Ft", "Tt"}.issubset(dataset.data_vars):
+        return dataset
+    if "tubular_flow_s" not in dataset:
+        dataset["tubular_flow_s"] = dataset["Ft"].copy(deep=True)
+    if "tubular_flow_ml_min_100ml" not in dataset:
+        dataset["tubular_flow_ml_min_100ml"] = (
+            dataset["Ft"] * _PER_S_TO_ML_MIN_PER_100ML
+        ).astype(np.float64)
+    if "tubular_transit_time_s" not in dataset:
+        dataset["tubular_transit_time_s"] = dataset["Tt"].copy(deep=True)
+    dataset["kidney_plasma_volume_fraction"] = dataset["vp"].copy(deep=True)
+    dataset["kidney_outflow_rate_s"] = dataset["Ft"].copy(deep=True)
+    dataset["kidney_transit_time_s"] = dataset["Tt"].copy(deep=True)
+    dataset["kidney_outflow_ml_min_100ml"] = dataset["tubular_flow_ml_min_100ml"].copy(
+        deep=True
+    )
     return dataset

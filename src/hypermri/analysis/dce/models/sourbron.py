@@ -19,6 +19,7 @@ from scipy.signal import fftconvolve
 
 from hypermri.analysis.dce.fit_metrics import _residual_statistics
 from hypermri.analysis.dce.fit_window import _select_fit_samples
+from hypermri.analysis.dce.sampling import _coerce_numeric_1d
 from hypermri.analysis.fitting.execution import copy_execution_params
 from hypermri.analysis.fitting.models.quantitative.convolution import (
     trapezoidal_convolution,
@@ -149,18 +150,9 @@ class SourbronFitOptions:
         return {name: value for name, value in values.items() if value is not None}
 
 
-MODEL_ID = "sourbron"
-RESULT_MODEL_NAME = "sourbron_separable_compartment"
+MODEL = "sourbron"
 _PER_S_TO_ML_MIN_PER_100ML = 6000.0
 _FINITE_TRANSIT_MAX_STEP_S = 0.1
-
-
-def _coerce_numeric_1d(name: str, values: object) -> np.ndarray:
-    """Return a squeezed 1D float64 array or raise on incompatible input."""
-    arr = np.asarray(values, dtype=np.float64).squeeze()
-    if arr.ndim != 1:
-        raise ValueError(f"{name} must be 1D after squeezing. Got shape {arr.shape}.")
-    return arr
 
 
 def _validate_time_axis(time_s: np.ndarray) -> np.ndarray:
@@ -453,6 +445,21 @@ def _build_sourbron_fit_mask(
     return mask
 
 
+def _require_positive_transit_lower_bounds(lower_bounds: np.ndarray) -> None:
+    """Raise unless the lower bounds of all transit times (index 2 on) are > 0 s.
+
+    The exponential kernels divide by the transit times, so the optimizer must
+    never evaluate a transit time of zero or less.
+    """
+    transit_lower_s = lower_bounds[2:]
+    if np.any(~(transit_lower_s > 0)):
+        raise ValueError(
+            "Sourbron lower_bounds for the transit times (Tt and, with "
+            f"estimate_tp, Tp) must be positive seconds; got {transit_lower_s.tolist()}."
+            " Use a small positive value such as half the sampling interval."
+        )
+
+
 def _default_sourbron_bounds(
     time_s: np.ndarray,
     fit_params: Mapping[str, object] | None = None,
@@ -500,6 +507,7 @@ def _default_sourbron_bounds(
             raise ValueError(
                 "With estimate_tp=True, x0 and bounds must each contain exactly four values."
             )
+        _require_positive_transit_lower_bounds(lower_bounds)
         return np.clip(x0, lower_bounds, upper_bounds), lower_bounds, upper_bounds
 
     x0 = np.asarray(
@@ -525,6 +533,7 @@ def _default_sourbron_bounds(
     )
     if x0.shape != (3,) or lower_bounds.shape != (3,) or upper_bounds.shape != (3,):
         raise ValueError("x0 and bounds must each contain exactly three values.")
+    _require_positive_transit_lower_bounds(lower_bounds)
     return np.clip(x0, lower_bounds, upper_bounds), lower_bounds, upper_bounds
 
 
@@ -630,9 +639,7 @@ def prepare_sourbron_fit_params_dataset(
     time_points_s = fit_params.get("time_points_s", data.coords.get(dynamic_dim, None))
     attrs.update(
         {
-            "fit_type": "sourbron",
-            "model_id": "sourbron",
-            "model_name": RESULT_MODEL_NAME,
+            "model": MODEL,
             "dynamic_dim": dynamic_dim,
             "time_points_s": time_points_s,
             "aif_signal": aif_signal,
@@ -901,8 +908,7 @@ __all__ = [
     "prepare_sourbron_fit_params_dataset",
     "fit_sourbron_separable_compartment_curve",
     "sourbron_model_reconstruction",
-    "MODEL_ID",
-    "RESULT_MODEL_NAME",
+    "MODEL",
 ]
 
 
@@ -971,7 +977,7 @@ def _annotate_model_output(dataset: xr.Dataset):
             long_name=var_name,
             description=description,
             units=units,
-            model="sourbron",
+            model=MODEL,
         )
 
 
@@ -1148,7 +1154,7 @@ _prepare_fit_params = prepare_sourbron_fit_params_dataset
 _describe_params = get_sourbron_params_info
 _reconstruct = sourbron_model_reconstruction
 _OUTPUT_DTYPES = {"fit_success": bool, "n_points_fit": np.int32}
-_DEFAULT_MODEL_MODE = "sourbron"
+_DEFAULT_MODEL_MODE = MODEL
 
 
 def _quality_window(times, plasma, params):

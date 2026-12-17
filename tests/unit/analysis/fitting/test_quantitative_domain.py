@@ -391,7 +391,7 @@ def test_b1_region_outputs_and_options_survive_all_public_routes(route, two_iter
     assert result.attrs["has_init_params_map"] is True
     assert result.attrs["fit_package_version"] == __version__
     for name, expected in (
-        ("model_name", "b1_sinusoidal"),
+        ("model", "b1"),
         ("dynamic_dim", "rfpower_idx"),
         ("fa_deg", 90.0),
         ("trf_ms", 1.0),
@@ -439,7 +439,7 @@ def test_b1_legacy_stacked_repetition_mean_retains_order_and_options():
         contextlib.redirect_stdout(io.StringIO()),
         contextlib.redirect_stderr(io.StringIO()),
     ):
-        result = fit_quantitative_maps(data=averaged, fit_type="b1", fit_params=options)
+        result = fit_quantitative_maps(data=averaged, model="b1", fit_params=options)
 
     assert result.fit_order_map.dims == ("read_idx", "phase_idx")
     np.testing.assert_array_equal(result.fit_order_map.values[:, 0], [1.0, 0.0])

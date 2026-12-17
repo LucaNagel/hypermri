@@ -32,10 +32,10 @@ def _volume_dataset(model):
         return xr.Dataset({"vp": xr.full_like(flow, 0.25), "Ft": flow, "Tt": transit})
     return xr.Dataset(
         {
-            "Ktrans_2c": flow,
-            "kep_2c": 1 / transit,
-            "vp_2c": xr.full_like(flow, 0.25),
-            "ve_2c": (flow / (1 / transit)).clip(min=0, max=1),
+            "Ktrans_2comp": flow,
+            "kep_2comp": 1 / transit,
+            "vp_2comp": xr.full_like(flow, 0.25),
+            "ve_2comp": (flow / (1 / transit)).clip(min=0, max=1),
         }
     )
 
@@ -54,16 +54,16 @@ def test_additive_volume_reports_unbounded_value_clipping_and_preserves_inputs(
         [[0.3, 1.8, np.nan], [0.0, -0.3, 1.0]],
         dims=("read_idx", "phase_idx"),
         coords=source.coords,
-    ).transpose(*source["vp" if model == "sourbron" else "vp_2c"].dims)
+    ).transpose(*source["vp" if model == "sourbron" else "vp_2comp"].dims)
     np.testing.assert_allclose(
         result["ve_equivalent"], expected, rtol=1e-12, atol=1e-14
     )
-    np.testing.assert_allclose(
-        result["ve_2c"], expected.clip(min=0, max=1), rtol=1e-12, atol=1e-14
-    )
-    np.testing.assert_allclose(
-        result["ve_extended"], result["ve_2c"], rtol=1e-12, atol=1e-14
-    )
+    if model == "sourbron":
+        assert "ve_2comp" not in result
+    else:
+        np.testing.assert_allclose(
+            result["ve_2comp"], expected.clip(min=0, max=1), rtol=1e-12, atol=1e-14
+        )
     assert result["ve_equivalent"].dims == expected.dims
     assert result["ve_equivalent"].dtype == np.float64
     assert result["ve_equivalent"].attrs["units"] == "1"
@@ -131,7 +131,10 @@ def test_public_fit_volume_outputs_preserve_unavailable_status_and_dimension_ord
     np.testing.assert_allclose(
         result["ve_equivalent"], [1.8, np.nan], rtol=1e-12, atol=1e-14
     )
-    np.testing.assert_allclose(result["ve_2c"], [1.0, np.nan], rtol=1e-12, atol=1e-14)
+    if model != "sourbron":
+        np.testing.assert_allclose(
+            result["ve_2comp"], [1.0, np.nan], rtol=1e-12, atol=1e-14
+        )
     np.testing.assert_array_equal(result["ve_was_clipped"], [True, False])
     assert result["ve_equivalent"].dims == ("read_idx",)
     assert result["ve_equivalent"].attrs["units"] == "1"
@@ -147,16 +150,16 @@ def test_finite_plasma_transit_keeps_its_separate_output_contract():
     result = _add_clear_model_aliases(source)
     assert "ve_equivalent" not in result
     assert "ve_was_clipped" not in result
-    assert "ve_2c" not in result
+    assert "ve_2comp" not in result
 
 
 def test_unavailable_decay_does_not_invent_a_volume_or_clipping_status():
     source = xr.Dataset(
         {
-            "Ktrans_2c": ("read_idx", [0.03, 0.03, 0.03, 0.03]),
-            "kep_2c": ("read_idx", [0.0, -0.1, np.nan, np.inf]),
-            "vp_2c": ("read_idx", [0.25] * 4),
-            "ve_2c": ("read_idx", [np.nan] * 4),
+            "Ktrans_2comp": ("read_idx", [0.03, 0.03, 0.03, 0.03]),
+            "kep_2comp": ("read_idx", [0.0, -0.1, np.nan, np.inf]),
+            "vp_2comp": ("read_idx", [0.25] * 4),
+            "ve_2comp": ("read_idx", [np.nan] * 4),
         }
     )
     result = _add_clear_model_aliases(source)

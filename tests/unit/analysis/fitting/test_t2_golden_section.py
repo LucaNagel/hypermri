@@ -56,6 +56,17 @@ def test_voxel_without_enough_echoes_is_nan():
         assert np.isnan(result[name]).all()
 
 
+@pytest.mark.parametrize("solver", ["least_squares", "golden_section"])
+def test_two_echoes_are_enough_and_fitted_exactly(solver):
+    # Two parameters through two points: the decay is determined, RSS is 0.
+    times = np.array([0.01, 0.03])
+    data = _echoes(100 * np.exp(-times / 0.05), times)
+    result = fit_t2(data, T2FitOptions(solver=solver, minimum_t2_ms=5.0))
+    np.testing.assert_allclose(result.t2, 50.0, rtol=1e-4)
+    np.testing.assert_allclose(result.s0, 100.0, rtol=1e-4)
+    np.testing.assert_allclose(result.rss_t2, 0.0, atol=1e-6)
+
+
 def test_voxel_without_two_distinct_echo_times_is_nan():
     times = np.array([0.01, 0.01, 0.01, 0.05])
     data = _echoes([10.0, 10.0, 10.0, 1.0], times)

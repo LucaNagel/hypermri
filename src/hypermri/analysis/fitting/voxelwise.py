@@ -37,12 +37,11 @@ class VoxelwiseExecutor:
     def execute(
         self,
         data: xr.DataArray,
-        model_id: str,
+        model: str,
         fit_params: dict | xr.Dataset,
         single_voxel_fit_func: callable,
         output_param_names: Sequence[str],
         dynamic_dim: str,
-        model_name: str | None = None,
         model_equation: str | None = None,
         **kwargs,
     ) -> xr.Dataset:
@@ -55,9 +54,11 @@ class VoxelwiseExecutor:
             voxel dimensions. Units and dynamic coordinate units are defined by
             the callback. Real floating input is promoted to float64 for fitting;
             complex input retains its storage dtype. Values are not modified.
-        model_id : str
-            Existing model identifier. It selects compatibility coordinate
-            injection, output dtypes and reconstruction metadata, not a fitter.
+        model : str
+            Name of the fitted model, for example ``"t1"`` or ``"patlak"``. It
+            is stored in ``attrs["model"]`` of the result and selects how
+            dynamic coordinates are passed to the callback, the output dtypes
+            and the reconstruction metadata, not the fitter.
         fit_params : dict or xarray.Dataset
             Scientific and execution options. Dataset attributes are copied.
             Floating NumPy arrays in a supplied dictionary may be replaced by
@@ -74,8 +75,6 @@ class VoxelwiseExecutor:
             results remain NaN. The callback owns parameter units and meanings.
         dynamic_dim : str
             Input dimension and coordinate indexing the fitted samples.
-        model_name : str or None, optional
-            Model name recorded in result attributes.
         model_equation : str or None, optional
             Human-readable equation recorded in result attributes.
         **kwargs
@@ -104,9 +103,9 @@ class VoxelwiseExecutor:
         Examples
         --------
         >>> fitted = VoxelwiseExecutor().execute(
-        ...     data=data, model_id="patlak", fit_params=params,
+        ...     data=data, model="patlak", fit_params=params,
         ...     single_voxel_fit_func=fit_voxel, output_param_names=("Ki", "vp"),
-        ...     dynamic_dim="repetition_idx", model_name="patlak"
+        ...     dynamic_dim="repetition_idx"
         ... )  # doctest: +SKIP
         """
         # --- Ensure data is in a supported precision for linear algebra ---
@@ -118,7 +117,7 @@ class VoxelwiseExecutor:
         )
         output_dataset = self._execute_fits(
             data=data,
-            model_id=model_id,
+            model=model,
             fit_params=fit_params_dict,
             single_voxel_fit_func=single_voxel_fit_func,
             output_param_names=output_param_names,
@@ -130,9 +129,8 @@ class VoxelwiseExecutor:
         return attach_fit_metadata(
             output_dataset=output_dataset,
             data=data,
-            fit_type=model_id,
+            model=model,
             fit_params=fit_params_dict,
-            model_name=model_name,
             model_equation=model_equation,
             dynamic_dim=dynamic_dim,
         )
@@ -141,7 +139,7 @@ class VoxelwiseExecutor:
         self,
         *,
         data: xr.DataArray,
-        model_id: str,
+        model: str,
         fit_params: dict,
         single_voxel_fit_func: callable,
         output_param_names: Sequence[str],
@@ -153,6 +151,8 @@ class VoxelwiseExecutor:
         Explicit dynamics supply the numerical sample axis without changing
         input labels. They are already validated in the caller's domain units.
         """
+        from .models.quantitative import adc, b1, t1
+
         fit_params_dict = fit_params
 
         # Handle precision in fit_params
@@ -203,9 +203,9 @@ class VoxelwiseExecutor:
             local_fit_params = dict(fit_params_dict)
 
             # Map dynamic coords to expected names if needed
-            if model_id == "t1":
+            if model == t1.MODEL:
                 local_fit_params["inversion_times_ms"] = dynamic_coords_for_fit
-            elif model_id == "adc":
+            elif model == adc.MODEL:
                 local_fit_params["b_values"] = dynamic_coords_for_fit
 
             fit_result, _ = single_voxel_fit_func(
@@ -224,8 +224,8 @@ class VoxelwiseExecutor:
             index_iterator,
             run_single_task,
             execution_config=execution_config,
-            parallel_desc=f"Fitting voxels ({model_id.upper()}, parallel)",
-            sequential_desc=f"Fitting voxels ({model_id.upper()}, sequential)",
+            parallel_desc=f"Fitting voxels ({model.upper()}, parallel)",
+            sequential_desc=f"Fitting voxels ({model.upper()}, sequential)",
         )
 
         # --- Assemble Results ---
@@ -252,14 +252,14 @@ class VoxelwiseExecutor:
 
         from hypermri.analysis.dce.model_selection import _DCE_MODELS
 
-        model = _DCE_MODELS.get(model_id)
-        output_dtypes = model.module._OUTPUT_DTYPES if model is not None else {}
+        dce_model = _DCE_MODELS.get(model)
+        output_dtypes = dce_model.module._OUTPUT_DTYPES if dce_model is not None else {}
         fitted_param_arrays = {}
         for param_name in output_param_names:
             dtype = output_dtypes.get(param_name, np.float64)
-            if model_id == "t1" and param_name in ["A", "B"]:
+            if model == t1.MODEL and param_name in ["A", "B"]:
                 dtype = complex_param_dtype
-            elif model_id == "b1" and param_name == "amplitude":
+            elif model == b1.MODEL and param_name == "amplitude":
                 dtype = complex_param_dtype
 
             if dtype is bool:

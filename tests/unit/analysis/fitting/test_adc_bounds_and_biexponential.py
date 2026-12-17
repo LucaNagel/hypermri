@@ -47,7 +47,7 @@ def test_biexponential_fit_recovers_both_components():
     np.testing.assert_allclose(result["adc_fast"], 2e-2, rtol=1e-6)
     np.testing.assert_allclose(result["f_fast"], 0.3, rtol=1e-6)
     np.testing.assert_allclose(result["s0"], [100.0, 200.0], rtol=1e-6)
-    assert result.attrs["model_name"] == "biexponential_adc"
+    assert result.attrs["model"] == "adc_biexp"
     options = result.attrs["fit_prepared_options"]
     assert options["adc_slow_bounds_mm2_per_s"] == [0.0, 3e-3]
     assert options["adc_fast_bounds_mm2_per_s"] == [3e-3, 0.2]

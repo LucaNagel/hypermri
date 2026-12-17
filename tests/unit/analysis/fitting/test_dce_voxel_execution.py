@@ -94,7 +94,7 @@ def test_two_c_voxel_execution_preserves_labelled_contract(parallel, dtype, dims
     assert result.attrs == {
         "dynamic_dim": "repetition_idx",
         "fit_type": "2c_irf",
-        "model_name": "2c_irf",
+        "model": "2c_irf",
         "model_equation": (
             "Ccortex(t) = Cp(t) * Rcortex(t), where Rcortex is the cortical "
             "piecewise-exponential 2C-IRF retention kernel of Chen et al. (2014)."

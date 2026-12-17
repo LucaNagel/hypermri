@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import xarray as xr
 
+from hypermri.analysis.fitting.registry import result_model
 from hypermri.analysis.spectroscopy.frequency import freq_hz_to_ppm, get_freq_axis
 from hypermri.utils.coordinates.alignment import (
     ScanAlignmentResult,
@@ -1847,6 +1848,9 @@ class PlotDataModel:
             target_dim = self._determine_secondary_target_dim(
                 data, state, spatial_dims_raw
             )
+            # "Rephased" estimates its shared phase over this dimension; see
+            # DataPreprocessor.apply_data_part_transform.
+            proc_kwargs[f"{prefix}_curve_dim"] = target_dim
 
             # Construct 'keep_dims' (union of dimensions needed for any view or preprocessor)
             keep_dims = list(set(spatial_dims_raw))
@@ -2052,7 +2056,12 @@ class PlotDataModel:
 
             # Couple Y-Limits
             if state.spectral.couple_ylims and payload.spatial_clim:
-                if state.spectral.spec_part in ["Real", "Imaginary", "Phase"]:
+                if state.spectral.spec_part in [
+                    "Real",
+                    "Imaginary",
+                    "Phase",
+                    "Rephased",
+                ]:
                     max_abs = max(abs(float(value)) for value in payload.spatial_clim)
                     if state.spectral.spec_part == "Phase":
                         max_abs = min(max_abs, float(np.pi))
@@ -2089,7 +2098,10 @@ class PlotDataModel:
         the displayed map; only ``curve_dims`` stay whole and follow the two
         spatial axes in the given order. Rows and columns therefore match the
         map and payload.spatial_source_indices. The complex part follows the
-        state like the map and the curve.
+        state like the map and the curve: ``processed_data`` already carries
+        it, rephased onto the real line along the curve axis for
+        ``"Rephased"`` (see
+        :func:`~hypermri.utils.mathematics.calculations.rephase_complex_signal`).
         """
         block = self.get_spatial_slice(
             processed_data,
@@ -2905,6 +2917,110 @@ class PlotDataModel:
 
         return labels
 
+    def _add_dce_fit_overlays(
+        self,
+        payload: RenderPayload,
+        sig_slice: xr.DataArray,
+        state: PlotState,
+        selectors: dict,
+        target_dim: str,
+        fit_results: xr.Dataset,
+    ) -> None:
+        """Add the fitted DCE signal and the frames the fit left out.
+
+        The Tofts fit of the selected voxel is reconstructed in signal units
+        on the frame times ``fit_results["time_points_s"]`` (or on
+        ``state.spectral.fit_npoints`` evenly spaced times between the first
+        and last frame) and drawn as ``"Fit"`` on the displayed axis of the
+        frames, so it can be compared with the measured signal. Two marker
+        overlays follow the measured signal: ``"Excluded from fit"`` at the
+        frames outside ``fit_window_mask`` and ``"S0 baseline"`` at the first
+        ``fit_results.attrs["n_precontrast"]`` frames, which set S0. Nothing
+        is added when the frame count of the result and of the displayed
+        curve differ.
+        """
+        display_x, _, _ = self._extract_display_1d_coord(sig_slice, target_dim)
+        display_x = np.asarray(display_x, dtype=float)
+        frame_times_s = np.asarray(fit_results["time_points_s"].values, dtype=float)
+        n_frames = frame_times_s.size
+        if display_x.size != n_frames or n_frames < 2:
+            return
+        fit_selectors = {
+            dim: index
+            for dim, index in selectors.items()
+            if dim in fit_results.dims
+            and dim != target_dim
+            and index < fit_results.sizes[dim]
+        }
+        dense = state.spectral.fit_npoints is not None
+        curve_times_s = (
+            np.linspace(frame_times_s[0], frame_times_s[-1], state.spectral.fit_npoints)
+            if dense
+            else frame_times_s
+        )
+        try:
+            reconstructed = fit_results.hp.reconstruct(
+                voxel_coords=fit_selectors,
+                reco_space="signal",
+                dynamic_dim=curve_times_s,
+            )
+        except (KeyError, ValueError) as exc:
+            debug_log_vis_core_model(f"DCE fit curve not reconstructed: {exc}")
+            return
+        fit_values = np.asarray(reconstructed.values, dtype=float).ravel()
+        if fit_values.size != curve_times_s.size:
+            return
+
+        sort_order = payload.metadata.get("spectral_sort_order")
+        order = (
+            np.asarray(sort_order, dtype=int)
+            if sort_order is not None and len(sort_order) == n_frames
+            else np.arange(n_frames)
+        )
+        if dense:
+            payload.overlays["Fit"] = fit_values
+            payload.metadata["fit_x_axis"] = np.interp(
+                curve_times_s, frame_times_s, display_x
+            )
+        else:
+            payload.overlays["Fit"] = fit_values[order]
+            payload.metadata["fit_x_axis"] = display_x[order]
+        colours = dict(payload.metadata.get("spectral_overlay_colors", {}))
+        colours.setdefault("Fit", "red")
+
+        signal = (
+            None
+            if payload.spectral_y is None
+            else np.asarray(payload.spectral_y, dtype=float).ravel()
+        )
+        if signal is None or signal.size != n_frames:
+            payload.metadata["spectral_overlay_colors"] = colours
+            return
+        frame_masks = {}
+        if "fit_window_mask" in fit_results:
+            fitted = np.asarray(fit_results["fit_window_mask"].values, dtype=bool)
+            if fitted.size == n_frames:
+                frame_masks["Excluded from fit"] = ~fitted
+        n_baseline = fit_results.attrs.get("n_precontrast")
+        if n_baseline is not None:
+            frame_masks["S0 baseline"] = np.arange(n_frames) < int(n_baseline)
+        markers = dict(payload.metadata.get("overlay_markers", {}))
+        for name, colour, symbol in (
+            ("Excluded from fit", "black", "x"),
+            ("S0 baseline", "#2ca02c", "circle-open"),
+        ):
+            frames = frame_masks.get(name)
+            if frames is None or not frames.any():
+                continue
+            shown = frames[order]
+            payload.overlays[name] = signal[shown]
+            payload.metadata[f"overlay_x_{name}"] = display_x[order][shown]
+            colours[name] = colour
+            markers[name] = symbol
+        payload.metadata["spectral_overlay_colors"] = colours
+        if markers:
+            payload.metadata["overlay_markers"] = markers
+
     def _handle_fit_overlays(
         self,
         payload: RenderPayload,
@@ -2930,8 +3046,7 @@ class PlotDataModel:
                 if dynamic_dim and dynamic_dim != target_dim:
                     continue
 
-                model_name = str(ov_data.attrs.get("model_name", "")).strip()
-                is_known_fit_dataset = bool(model_name) or any(
+                is_known_fit_dataset = bool(result_model(ov_data.attrs)) or any(
                     v in ov_data.data_vars
                     for v in [
                         "fit_amps",
@@ -2940,13 +3055,24 @@ class PlotDataModel:
                         "t2",
                         "adc",
                         "K_trans",
-                        "Ktrans_1c",
-                        "Ktrans_2c",
+                        "Ktrans_1comp",
+                        "Ktrans_2comp",
                     ]
                 )
                 if is_known_fit_dataset:
                     fit_results = ov_data
                     break
+
+        if (
+            fit_results is not None
+            and state.spectral.show_fit
+            and not is_spectroscopic_target
+            and _is_dce_signal_fit(fit_results, target_dim)
+        ):
+            self._add_dce_fit_overlays(
+                payload, sig_slice, state, selectors, target_dim, fit_results
+            )
+            return
 
         if (
             fit_results is not None
@@ -3304,6 +3430,22 @@ class PlotDataModel:
 
             except Exception as e:
                 debug_log_vis_core_model(f"Error processing fit overlays: {e}")
+
+
+def _is_dce_signal_fit(fit_results: xr.Dataset, target_dim: str) -> bool:
+    """Return whether a fit result is a Tofts DCE fit over ``target_dim``.
+
+    Only the Tofts reconstruction returns signal units, which the measured
+    DCE curve is shown in; it needs the frame times ``time_points_s`` along
+    the repetitions.
+    """
+    from hypermri.analysis.dce.models.tofts import MODEL as TOFTS_MODEL
+
+    return (
+        target_dim == "repetition_idx"
+        and result_model(fit_results.attrs) == TOFTS_MODEL
+        and "time_points_s" in fit_results
+    )
 
 
 def _apply_spectral_display_range(payload: RenderPayload, state: PlotState) -> None:

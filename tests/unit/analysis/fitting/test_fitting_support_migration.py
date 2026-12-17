@@ -309,7 +309,6 @@ def test_voxel_assembly_preserves_order_precision_missing_results_and_provenance
             fit_voxel,
             ["amplitude"],
             "sample",
-            model_name="invented",
             model_equation="sum(signal)",
         )
     assert result.amplitude.dims == ("read_idx",)
@@ -322,7 +321,7 @@ def test_voxel_assembly_preserves_order_precision_missing_results_and_provenance
     assert "discarded" not in result
     xr.testing.assert_identical(result.read_idx, data.read_idx)
     assert result.attrs["git_commit_hash"] == "synthetic-h3"
-    assert result.attrs["model_name"] == "invented"
+    assert result.attrs["model"] == "b1"
     assert result.attrs["dynamic_dim"] == "sample"
     assert result.attrs["fa_deg"] == 90
     assert params["guess"].dtype == np.float64  # Established dictionary side effect.

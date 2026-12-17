@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 import xarray as xr
 
+from hypermri.visualization.curve_fit_tool import ADC_MODELS, CURVE_MODELS
 from hypermri.visualization.saved_fits import (
+    FIT_TOOL_MODELS,
     SavedFit,
     check_fit_name,
     save_fit,
@@ -16,7 +18,7 @@ from hypermri.visualization.saved_fits import (
 
 def _fit():
     values = xr.DataArray(np.ones((2, 3)), dims=("read_idx", "phase_idx"))
-    return SavedFit("t2", xr.Dataset({"t2": values}))
+    return SavedFit("quantitative", "t2", xr.Dataset({"t2": values}))
 
 
 def test_fit_is_copied_onto_a_scan_attribute_and_replaced_by_name():
@@ -29,10 +31,10 @@ def test_fit_is_copied_onto_a_scan_attribute_and_replaced_by_name():
     fit.results["t2"][0, 0] = 5.0
     assert stored.results["t2"].values[0, 0] == 1.0
 
-    save_fit(scan, "liver", SavedFit("adc", fit.results))
+    save_fit(scan, "liver", SavedFit("quantitative", "adc", fit.results))
     assert saved_fits(scan) is scan.saved_fits
     assert list(scan.saved_fits) == ["liver"]
-    assert scan.saved_fits["liver"].kind == "adc"
+    assert scan.saved_fits["liver"].model == "adc"
 
 
 def test_fit_is_stored_in_the_attrs_of_a_dataarray():
@@ -49,9 +51,21 @@ def test_names_and_contents_are_checked():
     for name in ("", "2a", "a b", "a.b"):
         with pytest.raises(ValueError, match="not valid"):
             check_fit_name(name)
-    with pytest.raises(ValueError, match="kind"):
-        SavedFit("t3", xr.Dataset())
+    with pytest.raises(ValueError, match="tool must be one of"):
+        SavedFit("curve", "t2", xr.Dataset())
+    with pytest.raises(ValueError, match="quantitative tool must be one of"):
+        SavedFit("quantitative", "t3", xr.Dataset())
+    with pytest.raises(ValueError, match="spectral tool must be one of"):
+        SavedFit("spectral", "t2", xr.Dataset())
     with pytest.raises(TypeError, match="results"):
-        SavedFit("t2", xr.DataArray(1.0))
+        SavedFit("quantitative", "t2", xr.DataArray(1.0))
     with pytest.raises(TypeError, match="params"):
-        SavedFit("spectral", xr.Dataset(), params={})
+        SavedFit("spectral", "fid_pseudo_inv", xr.Dataset(), params={})
+
+
+def test_quantitative_tool_models_are_the_models_of_the_curve_fit_tool():
+    curve_models = {model.model for model in CURVE_MODELS.values()}
+    curve_models |= {model.model for model in ADC_MODELS.values()}
+    assert set(FIT_TOOL_MODELS["quantitative"]) == curve_models
+    assert FIT_TOOL_MODELS["spectral"] == ("fid_pseudo_inv",)
+    assert FIT_TOOL_MODELS["ideal"] == ("ideal",)

@@ -12,6 +12,30 @@ import xarray as xr
 from .sampling import _coerce_numeric_1d
 
 
+def _reject_times_outside_acquisition(time_s: np.ndarray, fit_times_s) -> None:
+    """Raise when a requested fit time has no nearby acquired sample.
+
+    A time is accepted up to half the first or last sample spacing outside the
+    acquired range, so that at the edges every accepted time lies within half
+    a spacing of its nearest sample. A single-sample axis accepts only its
+    own time.
+    """
+    if len(time_s) == 0:
+        return
+    first_half_step_s = (time_s[1] - time_s[0]) / 2 if len(time_s) > 1 else 0.0
+    last_half_step_s = (time_s[-1] - time_s[-2]) / 2 if len(time_s) > 1 else 0.0
+    lowest_s = time_s[0] - first_half_step_s
+    highest_s = time_s[-1] + last_half_step_s
+    requested_s = np.atleast_1d(np.asarray(fit_times_s, dtype=np.float64))
+    outside = requested_s[(requested_s < lowest_s) | (requested_s > highest_s)]
+    if outside.size:
+        raise ValueError(
+            f"fit_times_s {outside.tolist()} lie outside the acquired times "
+            f"{time_s[0]:g} s to {time_s[-1]:g} s. Request times within the "
+            "acquisition or select samples with fit_indices."
+        )
+
+
 def _select_fit_samples(
     time_s: np.ndarray,
     *,
@@ -27,8 +51,10 @@ def _select_fit_samples(
     ``time_s`` is a caller-validated 1D array in seconds. Index bounds use
     comparisons against zero-based indices; the end is exclusive. Explicit
     indices retain NumPy indexing, including negative indices. Requested times
-    select the nearest sample, with the first index winning a tie. Returns a
-    fresh boolean array in input order; no values or settings are mutated.
+    select the nearest sample, with the first index winning a tie; a requested
+    time more than half a sample spacing before the first or after the last
+    sample raises ``ValueError``. Returns a fresh boolean array in input order;
+    no values or settings are mutated.
     """
     mask = np.ones(len(time_s), dtype=bool)
     indices = np.arange(len(time_s))
@@ -44,6 +70,7 @@ def _select_fit_samples(
         mask &= selected
 
     if fit_times_s is not None:
+        _reject_times_outside_acquisition(time_s, fit_times_s)
         selected = np.zeros(len(time_s), dtype=bool)
         for requested_time in np.atleast_1d(fit_times_s):
             selected[int(np.argmin(np.abs(time_s - requested_time)))] = True
@@ -72,7 +99,8 @@ def select_fit_window(
         ``fit_indices`` and ``fit_times_s``. Time bounds default to infinity.
         Negative end indices select no samples. Explicit indices follow NumPy
         indexing, including negative indices. Requested times select the nearest
-        sample, with the first index winning a tie.
+        sample, with the first index winning a tie; times more than half a
+        sample spacing outside the acquisition are rejected.
     fit_type : str, default "patlak"
         ``patlak`` and ``sourbron`` apply their AIF threshold when an AIF is
         supplied. Other model keys do not apply an AIF condition. This shared
@@ -92,7 +120,8 @@ def select_fit_window(
     Raises
     ------
     ValueError
-        If a squeezed input is not 1D or the applicable AIF length differs.
+        If a squeezed input is not 1D, the applicable AIF length differs, or a
+        requested ``fit_times_s`` lies outside the acquisition.
     IndexError
         If an explicit sample index is outside the time array.
 

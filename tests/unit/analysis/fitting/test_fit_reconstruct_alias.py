@@ -57,17 +57,17 @@ def test_fit_results_reconstruct_alias_matches_hp_accessor():
     assert np.allclose(reconstructed.values, reconstructed_hp.values, atol=1e-6)
 
 
-def test_fit_quantitative_maps_rejects_removed_2cm_fit_type():
+def test_fit_quantitative_maps_rejects_removed_2cm_model():
     data = xr.DataArray(
         np.ones((1, 1, 1, 4), dtype=np.float64),
         dims=("read_idx", "phase_idx", "slice_idx", "repetition_idx"),
         coords={"repetition_idx": np.arange(4, dtype=int)},
     )
 
-    with pytest.raises(ValueError, match="Unsupported fit_type"):
+    with pytest.raises(ValueError, match="Unsupported model"):
         fit_quantitative_maps(
             data,
-            fit_type="2cm",
+            model="2cm",
             fit_params={
                 "aif_signal": np.ones(4, dtype=np.float64),
                 "time_points_s": np.arange(4, dtype=np.float64),
@@ -100,7 +100,7 @@ def test_t1_reconstruct_accepts_voxel_alias_and_maps_parameter_names():
             "inversion_idx": inversion_times_ms,
         },
         attrs={
-            "model_name": "t1_inversion_recovery",
+            "model": "t1",
             "dynamic_dim": "inversion_idx",
         },
     )

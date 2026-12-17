@@ -82,4 +82,4 @@ def test_removed_spectroscopy_import_paths_are_absent(module):
 def test_numerical_module_owns_no_workflow_functions():
     assert not hasattr(fid_model, "fit_data_pseudo_inv")
     assert not hasattr(fid_model, "initialise_fit_params_from_results")
-    assert fid_model.MODEL_ID == "fid_pseudo_inv"
+    assert fid_model.MODEL == "fid_pseudo_inv"

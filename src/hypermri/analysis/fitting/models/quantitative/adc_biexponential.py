@@ -30,8 +30,7 @@ from scipy.optimize import least_squares, nnls
 
 from hypermri.analysis.fitting.execution import copy_execution_params
 
-MODEL_ID = "adc_biexp"
-RESULT_MODEL_NAME = "biexponential_adc"
+MODEL = "adc_biexp"
 MODEL_EQUATION = (
     "s0 * (f_fast * exp(-b * adc_fast) + (1 - f_fast) * exp(-b * adc_slow))"
 )
@@ -53,9 +52,11 @@ _ALLOWED_OPTIONS = {
     "dynamic_dim",
     "use_multiprocessing",
     "number_of_cpu_cores",
+    "model",
+    # Names of "model" in prepared options of older versions.
+    "model_name",
     "fit_type",
     "model_id",
-    "model_name",
 }
 
 
@@ -199,9 +200,7 @@ def prepare_adc_biexp_fit_params_dataset(
     if return_params_info:
         return None
     attrs = {
-        "fit_type": MODEL_ID,
-        "model_id": MODEL_ID,
-        "model_name": RESULT_MODEL_NAME,
+        "model": MODEL,
         "dynamic_dim": dim,
         "signal_threshold": float(threshold),
         "adc_slow_bounds_mm2_per_s": list(bounds["adc_slow"]),

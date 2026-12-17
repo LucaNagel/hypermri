@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import xarray as xr
 
-from .registry import get_registry
+from .registry import get_registry, result_model
 
 
 def prepare_fit_params(
@@ -181,8 +181,10 @@ def reconstruct_fit(
     Parameters
     ----------
     result_ds : xarray.Dataset
-        Fitted model parameters with model_name metadata and the sampling/AIF inputs
-        required by its model. DCE sampling uses seconds and concentrations mM.
+        Fitted model parameters with ``attrs["model"]`` and the sampling/AIF inputs
+        required by its model. Results of older versions that store
+        ``attrs["model_name"]`` instead are still reconstructed and emit a
+        DeprecationWarning; this support is removed in v0.5.0. DCE sampling uses seconds and concentrations mM.
     voxel_coords : dict or None, optional
         Positional spatial selectors passed to Dataset.isel; None selects all voxels.
     **kwargs
@@ -208,12 +210,24 @@ def reconstruct_fit(
     NotImplementedError
         If the selected registered model has no reconstruction implementation.
 
+    Warns
+    -----
+    DeprecationWarning
+        If the result stores its model only in the old attribute
+        ``model_name``. Support for such results is removed in v0.5.0.
+
     Examples
     --------
     >>> prediction = reconstruct_fit(fitted, voxel_coords={"read_idx": 0})  # doctest: +SKIP
     """
-    from hypermri.analysis.dce.model_selection import _find_dce_result_model
+    from hypermri.analysis.dce.model_selection import _find_dce_model
 
-    if _find_dce_result_model(result_ds.attrs.get("model_name")) is None:
-        get_registry().resolve_result_model(result_ds)
-    return result_ds.hp.reconstruct(voxel_coords=voxel_coords, **kwargs)
+    model = result_model(result_ds.attrs)
+    if not model:
+        raise KeyError("model")
+    if _find_dce_model(model) is None:
+        get_registry().get(model)
+    legacy_voxel = kwargs.pop("voxel", None)
+    if voxel_coords is None and legacy_voxel is not None:
+        voxel_coords = legacy_voxel
+    return result_ds.hp._reconstruct_model(model, voxel_coords, kwargs)

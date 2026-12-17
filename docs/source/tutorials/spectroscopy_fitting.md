@@ -116,7 +116,7 @@ Each value comes with a status, and the options actually used are stored as
 attributes, so a saved result documents how it was made:
 
 ```{code-cell} ipython3
-fit.fit_freq_status.values, fit.attrs["fit_type"], fit.attrs["lineshape"]
+fit.fit_freq_status.values, fit.attrs["model"], fit.attrs["lineshape"]
 ```
 
 ## Check the fit

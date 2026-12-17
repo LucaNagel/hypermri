@@ -80,7 +80,7 @@ fit_results = fit(
 )
 required_variables = {"t1", "A", "B", "rss_t1"}
 assert required_variables.issubset(fit_results.data_vars)
-assert fit_results.attrs["model_name"] == "t1_inversion_recovery"
+assert fit_results.attrs["model"] == "t1"
 assert fit_results.attrs["dynamic_dim"] == "inversion_idx"
 assert fit_results["t1"].attrs["units"] == "ms"
 assert fit_results["inversion_times_ms"].attrs["units"] == "ms"

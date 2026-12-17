@@ -29,11 +29,11 @@ the available model options.
    * - Standard Tofts
      - ``fit_standard_tofts_model``
      - Required
-     - ``Ktrans_standard``, ``kep_standard`` (1/s)
+     - ``Ktrans_1comp``, ``kep_1comp`` (1/s)
    * - Extended Tofts
      - ``fit_extended_tofts_model``
      - Required
-     - ``Ktrans_extended``, ``kep_extended`` (1/s), ``vp_plasma`` (fraction)
+     - ``Ktrans_2comp``, ``kep_2comp`` (1/s), ``vp_2comp`` (fraction)
    * - Sourbron
      - ``fit_sourbron_model``
      - Required

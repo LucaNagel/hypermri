@@ -1324,7 +1324,7 @@ def test_run_dce_pipeline_interprets_legacy_patlak_model_mode():
     )
     assert result.attrs["fit_backend_fit_type"] == "patlak"
     assert "patlak_slope" not in result
-    assert "Ktrans_1c" not in result
+    assert "Ktrans_1comp" not in result
     assert np.isclose(
         float(result["K_trans"].isel(read_idx=0, phase_idx=0, slice_idx=0)),
         synthetic["slopes"][0],
@@ -1371,11 +1371,7 @@ def test_fit_sourbron_model_recovers_extended_tofts_equivalent_parameters():
         1.0 / synthetic["kep"],
         atol=2.0,
     )
-    assert np.isclose(
-        float(fit_result["Ktrans_extended"].values.squeeze()),
-        synthetic["ktrans"],
-        atol=3e-2,
-    )
+    assert "Ktrans_2comp" not in fit_result
 
 
 def test_fit_extended_tofts_model_is_invariant_to_common_concentration_scaling():
@@ -1409,13 +1405,10 @@ def test_fit_extended_tofts_model_is_invariant_to_common_concentration_scaling()
     )
 
     for var_name in (
-        "Ktrans_extended",
-        "kep_extended",
-        "vp_plasma",
-        "ve_extended",
-        "Ft",
-        "Tt",
-        "tubular_flow_ml_min_100ml",
+        "Ktrans_2comp",
+        "kep_2comp",
+        "vp_2comp",
+        "ve_2comp",
     ):
         assert np.isclose(
             float(reference[var_name].values.squeeze()),
@@ -1508,7 +1501,7 @@ def test_run_dce_pipeline_accepts_sourbron_fit_type():
     assert "vp" in result
     assert "Ft" in result
     assert "Tt" in result
-    assert "Ktrans_extended" in result
+    assert not {"Ktrans_2comp", "kep_2comp", "vp_2comp", "ve_2comp"} & set(result)
     np.testing.assert_allclose(
         result["ve_equivalent"],
         result["Ft"] * result["Tt"],
@@ -1518,18 +1511,8 @@ def test_run_dce_pipeline_accepts_sourbron_fit_type():
     assert result["ve_equivalent"].attrs["units"] == "1"
     assert result["ve_was_clipped"].dtype == bool
     assert np.isclose(
-        float(result["Ft"].values.squeeze()),
-        float(result["Ktrans_extended"].values.squeeze()),
-        atol=1e-10,
-    )
-    assert np.isclose(
         float(result["Tt"].values.squeeze()),
         float(result["tubular_transit_time_s"].values.squeeze()),
-        atol=1e-10,
-    )
-    assert np.isclose(
-        float(result["vp"].values.squeeze()),
-        float(result["vp_plasma"].values.squeeze()),
         atol=1e-10,
     )
 
@@ -1593,12 +1576,12 @@ def test_run_dce_pipeline_accepts_aif_mask():
         atol=1e-6,
     )
     assert np.isclose(
-        float(result["Ktrans_1c"].isel(read_idx=1, phase_idx=0, slice_idx=0)),
+        float(result["Ktrans_1comp"].isel(read_idx=1, phase_idx=0, slice_idx=0)),
         synthetic["tissue_ktrans"],
         atol=2e-2,
     )
     assert np.isclose(
-        float(result["kep_1c"].isel(read_idx=1, phase_idx=0, slice_idx=0)),
+        float(result["kep_1comp"].isel(read_idx=1, phase_idx=0, slice_idx=0)),
         synthetic["tissue_kep"],
         atol=5e-2,
     )
@@ -1844,10 +1827,10 @@ def test_run_dce_pipeline_accepts_standard_tofts_alias():
     assert result.attrs["requested_fit_type"] == "standard_tofts"
     assert result.attrs["effective_fit_type"] == "tofts"
     assert result.attrs["effective_model_mode"] == "1comp"
-    assert "Ktrans_standard" in result
-    assert "ve_standard" in result
+    assert "Ktrans_1comp" in result
+    assert "ve_1comp" in result
     assert np.isclose(
-        float(result["Ktrans_standard"].values.squeeze()),
+        float(result["Ktrans_1comp"].values.squeeze()),
         0.18,
         atol=2e-2,
     )
@@ -1870,7 +1853,7 @@ def test_run_dce_pipeline_accepts_extended_tofts_alias():
     assert result.attrs["requested_fit_type"] == "extended_tofts_plasma"
     np.testing.assert_allclose(
         result["ve_equivalent"],
-        result["Ktrans_2c"] / result["kep_2c"],
+        result["Ktrans_2comp"] / result["kep_2comp"],
         rtol=1e-12,
         atol=1e-14,
     )
@@ -1878,34 +1861,23 @@ def test_run_dce_pipeline_accepts_extended_tofts_alias():
     assert result["ve_was_clipped"].dtype == bool
     assert result.attrs["effective_fit_type"] == "tofts"
     assert result.attrs["effective_model_mode"] == "2comp"
-    assert "Ktrans_extended" in result
-    assert "vp_plasma" in result
-    assert "Ft" in result
-    assert "Tt" in result
-    assert "tubular_flow_ml_min_100ml" in result
+    assert "Ktrans_2comp" in result
+    assert "vp_2comp" in result
+    assert not {"vp", "Ft", "Tt", "tubular_flow_ml_min_100ml"} & set(result)
+    assert not any(name.startswith("kidney_") for name in result)
     assert np.isclose(
-        float(result["Ktrans_extended"].values.squeeze()),
+        float(result["Ktrans_2comp"].values.squeeze()),
         synthetic["ktrans"],
         atol=3e-2,
     )
     assert np.isclose(
-        float(result["vp_plasma"].values.squeeze()),
+        float(result["vp_2comp"].values.squeeze()),
         synthetic["vp"],
         atol=3e-2,
     )
     assert (
         result.attrs["equation_equivalent_fit_types"]
         == "extended_tofts_plasma,kidney_two_compartment_outflow,sourbron"
-    )
-    assert np.isclose(
-        float(result["Ft"].values.squeeze()),
-        synthetic["ktrans"],
-        atol=3e-2,
-    )
-    assert np.isclose(
-        float(result["Tt"].values.squeeze()),
-        1.0 / synthetic["kep"],
-        atol=2.0,
     )
 
 
@@ -1945,15 +1917,15 @@ def test_run_dce_pipeline_prefers_fit_params_pk_model_mode_over_fit_params_tofts
     )
 
     assert result.attrs["fit_model_mode"] == "2comp"
-    assert "vp_plasma" in result
-    assert "Ktrans_1c" not in result
+    assert "vp_2comp" in result
+    assert "Ktrans_1comp" not in result
     assert np.isclose(
-        float(result["Ktrans_extended"].values.squeeze()),
+        float(result["Ktrans_2comp"].values.squeeze()),
         synthetic["ktrans"],
         atol=3e-2,
     )
     assert np.isclose(
-        float(result["vp_plasma"].values.squeeze()),
+        float(result["vp_2comp"].values.squeeze()),
         synthetic["vp"],
         atol=3e-2,
     )
@@ -1978,8 +1950,8 @@ def test_deprecated_kidney_outflow_alias_routes_to_extended_tofts():
     assert result.attrs["effective_fit_type"] == "tofts"
     assert result.attrs["effective_model_mode"] == "2comp"
     assert result.attrs["equivalent_fit_type"] == "extended_tofts_plasma"
-    assert "Ktrans_extended" in result
-    assert "vp_plasma" in result
+    assert "Ktrans_2comp" in result
+    assert "vp_2comp" in result
 
 
 def test_fit_two_c_irf_model_recovers_synthetic_parameters():
@@ -2412,13 +2384,13 @@ def test_tofts_hp_reconstruct_matches_full_concentration_map():
 #     )
 
 #     assert np.isclose(
-#         float(result["Ktrans_1c"].values.squeeze()),
-#         float(legacy_direct["Ktrans_1c"].values.squeeze()),
+#         float(result["Ktrans_1comp"].values.squeeze()),
+#         float(legacy_direct["Ktrans_1comp"].values.squeeze()),
 #         atol=1e-10,
 #     )
 #     assert np.isclose(
-#         float(result["kep_1c"].values.squeeze()),
-#         float(legacy_direct["kep_1c"].values.squeeze()),
+#         float(result["kep_1comp"].values.squeeze()),
+#         float(legacy_direct["kep_1comp"].values.squeeze()),
 #         atol=1e-10,
 #     )
 
@@ -2499,19 +2471,19 @@ def test_save_extended_tofts_roi_metrics_csv_overwrites_existing_subject_row(tmp
     )
     fit_results_2comp = xr.Dataset(
         {
-            "Ktrans_2c": xr.DataArray(
+            "Ktrans_2comp": xr.DataArray(
                 np.array([[[1.0e-6]], [[2.0e-6]], [[3.0e-6]]]),
                 dims=("read_idx", "phase_idx", "slice_idx"),
             ),
-            "kep_2c": xr.DataArray(
+            "kep_2comp": xr.DataArray(
                 np.array([[[4.0e-3]], [[5.0e-3]], [[6.0e-3]]]),
                 dims=("read_idx", "phase_idx", "slice_idx"),
             ),
-            "vp_2c": xr.DataArray(
+            "vp_2comp": xr.DataArray(
                 np.array([[[0.10]], [[0.20]], [[0.30]]]),
                 dims=("read_idx", "phase_idx", "slice_idx"),
             ),
-            "ve_2c": xr.DataArray(
+            "ve_2comp": xr.DataArray(
                 np.array([[[0.40]], [[0.50]], [[0.60]]]),
                 dims=("read_idx", "phase_idx", "slice_idx"),
             ),
@@ -2531,10 +2503,10 @@ def test_save_extended_tofts_roi_metrics_csv_overwrites_existing_subject_row(tmp
     assert np.isclose(row["left_gfr_ml_min"], 0.025)
     assert np.isclose(row["right_gfr_ml_min"], 0.05)
     assert np.isclose(row["mean_gfr_ml_min"], 0.0375)
-    assert np.isclose(row["left_cortex_mean_ktrans_2c_x1e6"], 1.0)
-    assert np.isclose(row["left_cortex_mean_kep_2c_x1e3"], 4.0)
-    assert np.isclose(row["left_cortex_mean_vp_2c_percent"], 10.0)
-    assert np.isclose(row["left_cortex_mean_ve_2c_percent"], 40.0)
+    assert np.isclose(row["left_cortex_mean_ktrans_2comp_x1e6"], 1.0)
+    assert np.isclose(row["left_cortex_mean_kep_2comp_x1e3"], 4.0)
+    assert np.isclose(row["left_cortex_mean_vp_2comp_percent"], 10.0)
+    assert np.isclose(row["left_cortex_mean_ve_2comp_percent"], 40.0)
 
     csv_path = tmp_path / "renal_metrics.csv"
     save_extended_tofts_roi_metrics_csv(
@@ -2554,7 +2526,7 @@ def test_save_extended_tofts_roi_metrics_csv_overwrites_existing_subject_row(tmp
         dims=("read_idx", "phase_idx", "slice_idx"),
     )
     updated_fit_results_2comp = fit_results_2comp.copy(deep=True)
-    updated_fit_results_2comp["Ktrans_2c"] = xr.DataArray(
+    updated_fit_results_2comp["Ktrans_2comp"] = xr.DataArray(
         np.array([[[8.0e-6]], [[2.0e-6]], [[3.0e-6]]]),
         dims=("read_idx", "phase_idx", "slice_idx"),
     )
@@ -2586,10 +2558,10 @@ def test_save_extended_tofts_roi_metrics_csv_overwrites_existing_subject_row(tmp
     assert np.isclose(mouse_01["left_gfr_ml_min"], 0.1)
     assert np.isclose(mouse_01["right_gfr_ml_min"], 0.05)
     assert np.isclose(mouse_01["mean_gfr_ml_min"], 0.075)
-    assert np.isclose(mouse_01["left_cortex_mean_ktrans_2c_x1e6"], 8.0)
-    assert np.isclose(mouse_01["right_cortex_mean_kep_2c_x1e3"], 5.0)
-    assert np.isclose(mouse_01["tumor_mean_vp_2c_percent"], 30.0)
-    assert np.isclose(mouse_01["tumor_mean_ve_2c_percent"], 60.0)
+    assert np.isclose(mouse_01["left_cortex_mean_ktrans_2comp_x1e6"], 8.0)
+    assert np.isclose(mouse_01["right_cortex_mean_kep_2comp_x1e3"], 5.0)
+    assert np.isclose(mouse_01["tumor_mean_vp_2comp_percent"], 30.0)
+    assert np.isclose(mouse_01["tumor_mean_ve_2comp_percent"], 60.0)
 
 
 def test_collect_extended_tofts_roi_metrics_uses_fractional_mask_weights():

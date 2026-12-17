@@ -135,6 +135,12 @@ WINDOWS_HOME_RE = re.compile(
     r"Users[\\/](?P<name>[A-Za-z0-9._-]+)",
     re.IGNORECASE,
 )
+# References to the local development plan, which is never published. The
+# character class keeps this source line from matching its own pattern.
+PRIVATE_PLAN_RE = re.compile(
+    r"internal[/]plan\b"
+    r"|simplification_(?:plan|standards|stage|completed)"
+)
 PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN "
     r"(?:RSA |OPENSSH |EC |DSA |PGP |ENCRYPTED )?"
@@ -236,13 +242,14 @@ def find_path_violations(path: str | PurePosixPath) -> list[Finding]:
             )
         )
 
-    if path_text == "AGENTS.md":
+    if path_text == "CLAUDE.local.md":
         findings.append(
             Finding(
                 path_text,
                 "private-development-file",
-                "agent instructions refer to the private plan and must not be "
-                "published; export with scripts/export_public_snapshot.py",
+                "local maintainer instructions refer to the private plan and "
+                "must not be published; export with "
+                "scripts/export_public_snapshot.py",
             )
         )
 
@@ -348,6 +355,17 @@ def find_text_violations(
                     path_text,
                     "personal-absolute-path",
                     "personal absolute home path must not be published",
+                    line_number,
+                )
+            )
+
+        if PRIVATE_PLAN_RE.search(line):
+            findings.append(
+                Finding(
+                    path_text,
+                    "private-plan-reference",
+                    "reference to the local development plan must not be "
+                    "published; remove it or keep the file local",
                     line_number,
                 )
             )

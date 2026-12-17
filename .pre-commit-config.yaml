@@ -29,12 +29,13 @@ repos:
   - repo: local
     hooks:
       - id: forbid-internal-and-vendor-files
-        name: "Block internal plans and vendor manuals"
+        name: "Block internal plans, local instructions and vendor manuals"
         entry: >-
-          internal/ and vendor manuals (for example ParaVision PDFs) must never
-          be committed
+          internal/, CLAUDE.local.md and vendor manuals (for example
+          ParaVision PDFs) must never be committed
         language: fail
-        files: (?i)(^internal/|paravision.*\.pdf$|^docs/[^/]+\.pdf$)
+        files: >-
+          (?i)(^internal/|^CLAUDE\.local\.md$|paravision.*\.pdf$|^docs/[^/]+\.pdf$)
       - id: check-image-sizes
         name: "Refuse images larger than 500 kB"
         entry: python scripts/hooks/check_image_sizes.py

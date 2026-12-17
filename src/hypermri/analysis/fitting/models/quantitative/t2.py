@@ -1,8 +1,8 @@
 """Monoexponential magnitude T2 model for quantitative echo images.
 
 Unweighted nonlinear least squares fits signal space without an offset. Every
-finite echo magnitude above threshold participates; at least three valid echoes
-and two distinct echo times are required. Calculation uses float64 and seconds.
+finite echo magnitude above threshold participates; at least two valid echoes
+at distinct echo times are required. Calculation uses float64 and seconds.
 T2 is bounded above, by default at 5 seconds (option ``maximum_t2_ms``), and
 may be bounded below (option ``minimum_t2_ms``, default no bound above 0).
 Only the returned T2 map and those options use ms.
@@ -21,14 +21,13 @@ from hypermri.analysis.fitting.execution import copy_execution_params
 from hypermri.analysis.fitting.golden_section import fit_exponential_decay
 from hypermri.analysis.fitting.result_metadata import attach_fit_metadata
 
-MODEL_ID = "t2"
-RESULT_MODEL_NAME = "monoexponential_t2"
+MODEL = "t2"
 MODEL_EQUATION = "s0 * exp(-echo_time_s / (t2 / 1000))"
 OUTPUT_PARAM_NAMES = ["t2", "s0", "rss_t2"]
 _MILLISECONDS_PER_SECOND = 1000.0
 # Echoes are kept strictly above it, so 0 leaves out only exact zeros.
 _DEFAULT_SIGNAL_THRESHOLD = 0.0
-_MINIMUM_VALID_ECHOES = 3
+_MINIMUM_VALID_ECHOES = 2
 _MAXIMUM_T2_S = 5.0
 _SOLVERS = ("least_squares", "golden_section")
 
@@ -41,9 +40,11 @@ def _validate_options(params):
         "dynamic_dim",
         "use_multiprocessing",
         "number_of_cpu_cores",
+        "model",
+        # Names of "model" in prepared options of older versions.
+        "model_name",
         "fit_type",
         "model_id",
-        "model_name",
         "solver",
     }
     unknown = set(params) - allowed
@@ -112,7 +113,7 @@ def _echo_times(data, dim):
         or np.unique(times).size < 2
     ):
         raise ValueError(
-            "T2 fitting requires at least three finite nonnegative echo times in seconds and two distinct times."
+            "T2 fitting requires at least two finite nonnegative echo times in seconds, two of them distinct."
         )
     return times
 
@@ -142,8 +143,8 @@ def prepare_t2_fit_params_dataset(
     ----------
     data : xarray.DataArray
         Real/complex echo signal; selected dynamic coordinate must declare
-        seconds, contain at least three finite nonnegative times and at least
-        two distinct times. Remaining dimensions identify independent voxels.
+        seconds and contain at least two finite nonnegative times, two of them
+        distinct. Remaining dimensions identify independent voxels.
     fit_params : dict or xarray.Dataset or None, optional
         Signal threshold, upper T2 bound ``maximum_t2_ms`` (ms), optional
         lower T2 bound ``minimum_t2_ms`` (ms), ``solver``
@@ -192,9 +193,7 @@ def prepare_t2_fit_params_dataset(
     if return_params_info:
         return None
     attrs = {
-        "fit_type": MODEL_ID,
-        "model_id": MODEL_ID,
-        "model_name": RESULT_MODEL_NAME,
+        "model": MODEL,
         "dynamic_dim": dim,
         "signal_threshold": params.get("signal_threshold", _DEFAULT_SIGNAL_THRESHOLD),
         "maximum_t2_ms": maximum_ms,
@@ -266,8 +265,8 @@ def fit_t2_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Datase
     """Fit T2 for every voxel at once via a vectorized golden-section search.
 
     Only finite magnitudes above the signal threshold are fitted, in float64
-    and seconds. As for the default solver, a voxel with fewer than three such
-    echoes or without two distinct echo times is NaN. T2 is searched between
+    and seconds. A voxel without at least two such echoes at distinct echo
+    times is NaN. T2 is searched between
     ``minimum_t2_ms`` and ``maximum_t2_ms`` of the prepared settings. The
     search assumes one minimum of the squared residuals in that range. S0
     follows in closed form and is never negative, because magnitudes are not.
@@ -335,9 +334,8 @@ def fit_t2_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Datase
     return attach_fit_metadata(
         output_dataset=output,
         data=data,
-        fit_type=MODEL_ID,
+        model=MODEL,
         fit_params=params,
-        model_name=RESULT_MODEL_NAME,
         model_equation=MODEL_EQUATION,
         dynamic_dim=dim,
     )

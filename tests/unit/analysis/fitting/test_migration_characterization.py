@@ -49,12 +49,11 @@ def test_registry_resolves_public_model_aliases():
     registry = get_registry()
 
     assert registry.resolve_name("t1") == "t1"
-    assert registry.resolve_name("t1_inversion_recovery") == "t1"
-    assert registry.resolve_name("monoexponential_adc") == "adc"
     assert registry.resolve_name("FID") == "fid_pseudo_inv"
     assert registry.resolve_name("2c_irf") == "2c_irf"
-    with pytest.raises(KeyError):
-        registry.resolve_name("renal_2c_irf")
+    for old_result_name in ("renal_2c_irf", "t1_inversion_recovery", "tofts_model"):
+        with pytest.raises(KeyError):
+            registry.resolve_name(old_result_name)
 
 
 _REMOVED_FIT_MAPS_NAMES = (
@@ -143,13 +142,13 @@ def test_central_api_wraps_existing_quantitative_entry_points():
     )
     result = api.fit(
         data=input_data,
-        model="t1_inversion_recovery",
+        model="t1",
         fit_params=prepared,
     )
     reconstructed = api.reconstruct_fit(result)
 
-    assert prepared.attrs["fit_type"] == "t1"
-    assert result.attrs["model_name"] == "t1_inversion_recovery"
+    assert prepared.attrs["model"] == "t1"
+    assert result.attrs["model"] == "t1"
     assert reconstructed.dims == ("read_idx", "phase_idx", "slice_idx", "inversion_idx")
 
 
@@ -300,7 +299,7 @@ def test_b1_region_growing_runs_once_without_registry_recursion(monkeypatch):
     result = api.fit(data=input_data, model="b1", fit_params=fit_params)
 
     assert region_calls == 1
-    assert result.attrs["model_name"] == "b1_sinusoidal"
+    assert result.attrs["model"] == "b1"
     assert result["amplitude"].dims == ("read_idx", "phase_idx", "slice_idx")
     np.testing.assert_array_equal(result["amplitude"].values[:, 0, 0], [1.0, 2.0])
 
@@ -428,7 +427,7 @@ def test_b1_fit_preserves_public_metadata_and_reconstruction(monkeypatch):
 
     result = fit_maps.fit_quantitative_maps(
         data=input_data,
-        fit_type="b1",
+        model="b1",
         fit_params={
             "fa_deg": 90.0,
             "trf_ms": 1.0,
@@ -438,7 +437,7 @@ def test_b1_fit_preserves_public_metadata_and_reconstruction(monkeypatch):
         },
     )
 
-    assert result.attrs["model_name"] == "b1_sinusoidal"
+    assert result.attrs["model"] == "b1"
     assert result.attrs["dynamic_dim"] == "rfpower_idx"
     assert result.attrs["refpower_W"] == [1.0, 4.0, 9.0, 16.0]
     assert set(result.data_vars) >= {
@@ -538,7 +537,7 @@ def test_spectroscopy_fit_preserves_public_metadata_and_reconstruction(monkeypat
         show_tqdm=False,
     )
 
-    assert result.attrs["model_name"] == "FID"
+    assert result.attrs["model"] == "fid_pseudo_inv"
     assert result.attrs["spectral_dim"] == "acquisition_idx"
     assert result.attrs["signal_domain"] == "temporal"
     assert set(result.data_vars) >= {
@@ -619,4 +618,4 @@ def test_central_api_wraps_existing_spectroscopy_entry_points(monkeypatch):
     )
 
     assert prepared.attrs["spectral_dim"] == "acquisition_idx"
-    assert result.attrs["model_name"] == "FID"
+    assert result.attrs["model"] == "fid_pseudo_inv"

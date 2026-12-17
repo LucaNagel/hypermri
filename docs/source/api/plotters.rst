@@ -900,12 +900,15 @@ Each of the three fitting tools "spectral_fit", "quantitative_fit" and "ideal" h
 "Save" with a name field and "Save fit". It copies the last fit into ``saved_fits`` of the plotted object: the
 attribute ``scan.saved_fits`` of a scan, or ``data.attrs["saved_fits"]`` of
 a plotted DataArray. Each entry is a
-:class:`~hypermri.visualization.saved_fits.SavedFit` with the kind of fit,
+:class:`~hypermri.visualization.saved_fits.SavedFit` with the tool that ran
+the fit (``tool``: ``"spectral"``, ``"quantitative"`` or ``"ideal"``), the
+fitting model (``model``, for example ``"t2"`` or ``"fid_pseudo_inv"``),
 the result Dataset and, for the spectral fit, its fit options. The view
 keeps the maps as an overlay of that name, which stays when the tool runs
 again, and a view opened later on the same object offers the saved fits as
 overlays (hidden at the start). Nothing is written to disk; an empty name
-chooses ``"<kind>_<n>"``.
+chooses ``"spectral_<n>"`` for a spectral fit and ``"<model>_<n>"``
+otherwise.
 
 .. code-block:: python
 

@@ -2,12 +2,14 @@
 
 DCE and quantitative defaults are compatibility views of explicit domain maps;
 named fits and the generic facade use domain execution directly. Registry
-aliases, such as the result model names, are supported model names. Registry
+aliases are further supported model names. Registry
 construction reads no acquired data, fits no curves and creates no result cache.
 """
 
 from __future__ import annotations
 
+import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -23,12 +25,106 @@ FitCallable = Callable[
 ]
 ReconstructCallable = Callable[..., xr.DataArray]
 
+# Fit results of versions before 0.3 store a result name in
+# attrs["model_name"] instead of the model name in attrs["model"]. The
+# translation lets those files load and reconstruct until v0.5.0.
+_OLD_RESULT_MODEL_NAMES = {
+    "monoexponential_adc": "adc",
+    "biexponential_adc": "adc_biexp",
+    "t1_inversion_recovery": "t1",
+    "monoexponential_t2": "t2",
+    "b1_sinusoidal": "b1",
+    "ideal": "ideal",
+    "FID": "fid_pseudo_inv",
+    "patlak": "patlak",
+    "tofts_model": "tofts",
+    "sourbron_separable_compartment": "sourbron",
+    "2c_irf": "2c_irf",
+    "empirical_log_logistic": "empirical_log_logistic",
+}
+
+
+def result_model(attrs: Mapping) -> str | None:
+    """Return the name of the model that produced a fit result.
+
+    Fit results and prepared fit options store the model name in
+    ``attrs["model"]``, for example ``"t1"``, ``"tofts"`` or
+    ``"fid_pseudo_inv"``. Results saved by versions before 0.3 store a result
+    name in ``attrs["model_name"]`` instead (``"t1_inversion_recovery"``,
+    ``"tofts_model"``, ``"FID"`` ...); it is translated to the model name.
+
+    Parameters
+    ----------
+    attrs : mapping
+        Attributes of a fit result or of prepared fit options, usually
+        ``dataset.attrs``. Not modified.
+
+    Returns
+    -------
+    str or None
+        The model name; None when neither ``"model"`` nor ``"model_name"``
+        is set. An unknown old result name is returned unchanged, so that the
+        caller's error message names it.
+
+    Warns
+    -----
+    DeprecationWarning
+        When the model comes from the old attribute ``"model_name"``. This
+        translation is removed in v0.5.0; save the result again to store
+        ``attrs["model"]``.
+
+    Examples
+    --------
+    >>> result_model({"model": "t1"})
+    't1'
+    """
+    model = attrs.get("model")
+    if model:
+        return str(model)
+    old_name = attrs.get("model_name")
+    if not old_name:
+        return None
+    warnings.warn(
+        f"The fit result stores its model in the old attribute "
+        f"model_name={old_name!r}. Reading it is deprecated and will be "
+        "removed in v0.5.0; save the result again to store attrs['model'].",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return _OLD_RESULT_MODEL_NAMES.get(str(old_name), str(old_name))
+
 
 @dataclass(slots=True)
 class FittingModelSpec:
-    """Registry description for a fitting model."""
+    """Registry description for a fitting model.
 
-    model_id: str
+    Parameters
+    ----------
+    model : str
+        Name that selects the model, for example ``"t1"``, ``"tofts"`` or
+        ``"fid_pseudo_inv"``. It is the value of the model module's ``MODEL``
+        constant and the name accepted by ``fit`` and ``prepare_fit_params``.
+    aliases : tuple of str, optional
+        Further names that select the same model, for example ``"FID"`` for
+        ``"fid_pseudo_inv"``.
+    prepare_params : callable or None, optional
+        Called as ``prepare_params(data, fit_params, return_params_info)``;
+        returns the prepared options as an ``xarray.Dataset`` or None.
+    fit : callable or None, optional
+        Called as ``fit(data, fit_params, return_params_info)``; returns the
+        fitted parameter maps or None when only the options are checked.
+    reconstruct : callable or None, optional
+        Model function that computes the signal from fitted parameters.
+    describe_params : callable or None, optional
+        Returns the description of the model's fit options.
+
+    Notes
+    -----
+    The specification holds references only; creating it fits nothing and
+    reads no data.
+    """
+
+    model: str
     aliases: tuple[str, ...] = ()
     prepare_params: PrepareParamsCallable | None = None
     fit: FitCallable | None = None
@@ -44,10 +140,10 @@ class FittingRegistry:
     _aliases: dict[str, str] = field(default_factory=dict)
 
     def register(self, spec: FittingModelSpec) -> FittingModelSpec:
-        self._models[spec.model_id] = spec
-        self._aliases[spec.model_id] = spec.model_id
+        self._models[spec.model] = spec
+        self._aliases[spec.model] = spec.model
         for alias in spec.aliases:
-            self._aliases[alias] = spec.model_id
+            self._aliases[alias] = spec.model
         return spec
 
     def get(self, model_name: str) -> FittingModelSpec:
@@ -57,13 +153,7 @@ class FittingRegistry:
         return self._models[canonical_name]
 
     def resolve_name(self, model_name: str) -> str:
-        return self.get(model_name).model_id
-
-    def resolve_result_model(self, result_ds: xr.Dataset) -> FittingModelSpec:
-        model_name = result_ds.attrs.get("model_name")
-        if not model_name:
-            raise KeyError("model_name")
-        return self.get(model_name)
+        return self.get(model_name).model
 
     def list_models(self) -> tuple[str, ...]:
         return tuple(self._models)
@@ -103,56 +193,53 @@ def register_default_models() -> None:
     from hypermri.analysis.quantitative.fitting import _QUANTITATIVE_MODELS
 
     from . import spectroscopy
-    from .models.quantitative import adc, b1, t1, t2
+    from .models.quantitative import adc, b1, ideal, t1, t2
 
     quantitative_modules = {
-        "t1": _QUANTITATIVE_MODELS["t1"][0],
-        "adc": _QUANTITATIVE_MODELS["adc"][0],
+        t1.MODEL: _QUANTITATIVE_MODELS[t1.MODEL][0],
+        adc.MODEL: _QUANTITATIVE_MODELS[adc.MODEL][0],
         **{
-            key: model.module
-            for key, model in _DCE_MODELS.items()
-            if getattr(model.module, "_prepare_fit_params", None) is not None
+            key: dce_model.module
+            for key, dce_model in _DCE_MODELS.items()
+            if getattr(dce_model.module, "_prepare_fit_params", None) is not None
         },
-        "b1": _QUANTITATIVE_MODELS["b1"][0],
-        "ideal": _QUANTITATIVE_MODELS["ideal"][0],
-        "t2": _QUANTITATIVE_MODELS["t2"][0],
+        b1.MODEL: _QUANTITATIVE_MODELS[b1.MODEL][0],
+        ideal.MODEL: _QUANTITATIVE_MODELS[ideal.MODEL][0],
+        t2.MODEL: _QUANTITATIVE_MODELS[t2.MODEL][0],
     }
     reconstructors = {
-        "t1": t1.inversion_recovery_model,
-        "adc": adc.monoexponential_adc_model,
+        t1.MODEL: t1.inversion_recovery_model,
+        adc.MODEL: adc.monoexponential_adc_model,
         **{
-            key: model.module._reconstruct
-            for key, model in _DCE_MODELS.items()
-            if getattr(model.module, "_prepare_fit_params", None) is not None
+            key: dce_model.module._reconstruct
+            for key, dce_model in _DCE_MODELS.items()
+            if getattr(dce_model.module, "_prepare_fit_params", None) is not None
         },
-        "b1": b1.b1_sinusoidal_model,
-        "ideal": None,
-        "t2": t2.monoexponential_t2_model,
+        b1.MODEL: b1.b1_sinusoidal_model,
+        ideal.MODEL: None,
+        t2.MODEL: t2.monoexponential_t2_model,
     }
 
-    for model_id, mod in quantitative_modules.items():
+    for model, mod in quantitative_modules.items():
         prepare_params = getattr(mod, "_prepare_fit_params", None)
         if prepare_params is None:
-            prepare_params = getattr(mod, f"prepare_{model_id}_fit_params_dataset")
-        aliases = (mod.RESULT_MODEL_NAME,) if mod.RESULT_MODEL_NAME != model_id else ()
-
+            prepare_params = getattr(mod, f"prepare_{model}_fit_params_dataset")
         _REGISTRY.register(
             FittingModelSpec(
-                model_id=model_id,
-                aliases=aliases,
+                model=model,
                 prepare_params=lambda data, fit_params=None, return_params_info=False, *, _prepare=prepare_params: (
                     _prepare(data, fit_params, return_params_info)
                 ),
-                fit=lambda data, fit_params=None, return_params_info=False, *, _model=model_id: (
+                fit=lambda data, fit_params=None, return_params_info=False, *, _model=model: (
                     None
                     if return_params_info
                     else _fit_registered_prepared(data, _model, fit_params)
                 ),
-                reconstruct=reconstructors[model_id],
+                reconstruct=reconstructors[model],
                 describe_params=(
                     mod._describe_params
                     if hasattr(mod, "_describe_params")
-                    else getattr(mod, f"get_{model_id}_params_info")
+                    else getattr(mod, f"get_{model}_params_info")
                 ),
             )
         )
@@ -161,7 +248,7 @@ def register_default_models() -> None:
 
     _REGISTRY.register(
         FittingModelSpec(
-            model_id="fid_pseudo_inv",
+            model=fid_pseudo_inv.MODEL,
             aliases=("FID", "fid", "fit_data_pseudo_inv"),
             prepare_params=lambda data, fit_params=None, return_params_info=False: (
                 fit_params
@@ -192,30 +279,30 @@ def register_default_models() -> None:
         )
     )
 
-    for model_id, model in _DCE_MODELS.items():
-        if getattr(model.module, "_prepare_fit_params", None) is not None:
+    for model, dce_model in _DCE_MODELS.items():
+        if getattr(dce_model.module, "_prepare_fit_params", None) is not None:
             continue
         _REGISTRY.register(
             FittingModelSpec(
-                model_id=model_id,
+                model=model,
                 aliases=(),
-                reconstruct=model.module._reconstruct,
+                reconstruct=dce_model.module._reconstruct,
             )
         )
 
     _DEFAULTS_REGISTERED = True
 
 
-def _fit_registered_prepared(data, model_id, fit_params):
+def _fit_registered_prepared(data, model, fit_params):
     """Translate prepared legacy attributes and delegate to the scientific owner."""
     from hypermri.analysis.dce.execution import _fit_prepared_dce_maps
     from hypermri.analysis.dce.model_selection import _DCE_MODELS
     from hypermri.analysis.quantitative.fitting import _QUANTITATIVE_MODELS
 
     params = _normalize_quantitative_fit_params(fit_params)
-    if model_id in _DCE_MODELS:
-        return _fit_prepared_dce_maps(data, model_id, params)
-    return _QUANTITATIVE_MODELS[model_id][1](data, xr.Dataset(attrs=params))
+    if model in _DCE_MODELS:
+        return _fit_prepared_dce_maps(data, model, params)
+    return _QUANTITATIVE_MODELS[model][1](data, xr.Dataset(attrs=params))
 
 
 def get_registry() -> FittingRegistry:

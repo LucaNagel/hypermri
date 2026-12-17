@@ -27,6 +27,8 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
+from hypermri.analysis.fitting.models.quantitative.t1 import MODEL as T1_MODEL
+from hypermri.analysis.fitting.registry import result_model
 from hypermri.utils.coordinates.grids import assign_xyz_coordinates, has_xyz_coordinates
 from hypermri.visualization.data_sources import DataSourceCatalog
 from hypermri.visualization.state import OverlayState
@@ -54,7 +56,6 @@ DISPLAY_RANGE_ATTR = "display_range"
 
 _FIT_AMPLITUDE_VARIABLE = "fit_amps"
 _FIT_FREQUENCY_VARIABLE = "fit_freqs"
-_T1_MODEL_NAME = "t1_inversion_recovery"
 _T1_OVERLAY_CMAP = "lipari"
 
 
@@ -362,7 +363,7 @@ def apply_overlay_start_state(
 
     When ``overlay_state.active_variable`` is unset, the layer of
     :func:`default_overlay_variable` is selected; when it belongs to a T1
-    inversion-recovery fit result (Dataset attribute ``model_name``), the
+    inversion-recovery fit result (Dataset attribute ``model``), the
     overlay colormap becomes ``"lipari"``. A selected layer, for example
     from saved settings, is kept unchanged.
 
@@ -384,10 +385,7 @@ def apply_overlay_start_state(
     overlay_state.active_variable = default_overlay_variable(overlays)
     overlay_name, _ = split_overlay_variable(overlays, overlay_state.active_variable)
     shown = overlays.get(overlay_name)
-    if (
-        isinstance(shown, xr.Dataset)
-        and shown.attrs.get("model_name") == _T1_MODEL_NAME
-    ):
+    if isinstance(shown, xr.Dataset) and result_model(shown.attrs) == T1_MODEL:
         overlay_state.cmap = _T1_OVERLAY_CMAP
 
 

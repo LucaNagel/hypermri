@@ -85,8 +85,7 @@ class PatlakFitOptions:
         return {name: value for name, value in values.items() if value is not None}
 
 
-MODEL_ID = "patlak"
-RESULT_MODEL_NAME = "patlak"
+MODEL = "patlak"
 MODEL_EQUATION = "Ct(T) = K_trans * integral(Cp(t)dt) + Vp * Cp(T)"
 OUTPUT_PARAM_NAMES = ["K_trans", "Vp", "rss_patlak"]
 
@@ -125,6 +124,25 @@ def get_patlak_params_info() -> dict[str, object]:
     }
 
 
+def _reject_index_time_axis(coordinate, dynamic_dim: str) -> None:
+    """Raise when a fallback dynamic coordinate holds sample indices 0, 1, 2, ...
+
+    Only the coordinate fallback is checked: explicitly supplied
+    ``time_points_s`` are seconds by contract, including a 1 s sampling that
+    starts at 0 s.
+    """
+    if coordinate is None:
+        return
+    values = np.asarray(coordinate, dtype=np.float64).ravel()
+    if values.size > 2 and np.array_equal(values, np.arange(values.size)):
+        raise ValueError(
+            f"Patlak fitting found no time_points_s, and the dynamic coordinate "
+            f"'{dynamic_dim}' holds sample indices (0, 1, 2, ...) instead of "
+            "seconds. Pass the acquisition times in seconds as "
+            "fit_params['time_points_s']."
+        )
+
+
 def prepare_patlak_fit_params_dataset(
     data: xr.DataArray,
     fit_params: dict | None = None,
@@ -142,6 +160,8 @@ def prepare_patlak_fit_params_dataset(
     fit_params : dict or None, optional
         Scientific and execution options. ``aif_signal`` is required in mM;
         ``time_points_s`` is seconds and defaults to the dynamic coordinate.
+        Explicit times are trusted as seconds; a dynamic coordinate equal to
+        the sample indices 0, 1, 2, ... is rejected as a time axis.
         The input mapping is preserved. Complex data emits a warning for Patlak.
     return_params_info : bool, default False
         Return None without preparing a dataset when only parameter info is wanted.
@@ -159,7 +179,8 @@ def prepare_patlak_fit_params_dataset(
     Raises
     ------
     ValueError
-        If the required AIF is missing.
+        If the required AIF is missing, or ``time_points_s`` is omitted and
+        the dynamic coordinate holds sample indices instead of seconds.
 
     Examples
     --------
@@ -179,12 +200,13 @@ def prepare_patlak_fit_params_dataset(
 
     attrs = dict(base_attrs or {})
     dynamic_dim = fit_params.get("dynamic_dim", "repetition_idx")
-    time_points_s = fit_params.get("time_points_s", data.coords.get(dynamic_dim, None))
+    time_points_s = fit_params.get("time_points_s")
+    if time_points_s is None:
+        time_points_s = data.coords.get(dynamic_dim, None)
+        _reject_index_time_axis(time_points_s, dynamic_dim)
     attrs.update(
         {
-            "fit_type": "patlak",
-            "model_id": "patlak",
-            "model_name": RESULT_MODEL_NAME,
+            "model": MODEL,
             "dynamic_dim": dynamic_dim,
             "time_points_s": time_points_s,
             "aif_signal": aif_signal,
@@ -258,9 +280,7 @@ def fit_single_voxel_patlak_helper(
         ``fit_end_time_s`` (alias ``fit_stop_time_s``) select the window.
         Only samples with AIF above ``aif_threshold`` (default 1e-6 mM) are
         used. Negative end indices select no samples; ``fit_indices`` and
-        ``fit_times_s`` are not read by this model. The internal
-        ``_allow_integer_second_time_axis`` option permits times equal to
-        consecutive integer indices when their seconds are already established.
+        ``fit_times_s`` are not read by this model.
 
     Returns
     -------
@@ -274,8 +294,7 @@ def fit_single_voxel_patlak_helper(
     Raises
     ------
     ValueError
-        If times are missing, appear to be unconverted integer indices, or
-        sample arrays have incompatible lengths.
+        If times are missing or sample arrays have incompatible lengths.
     TypeError
         If a required concentration is missing from both the argument and
         fit_params, or a squeezed input is scalar instead of 1D.
@@ -290,9 +309,6 @@ def fit_single_voxel_patlak_helper(
     signal = fit_params.get("signal", signal)
     aif_signal = fit_params.get("aif_signal", aif_signal)
     time_points_s = fit_params.get("time_points_s", time_points_s)
-    allow_integer_second_time_axis = fit_params.get(
-        "_allow_integer_second_time_axis", False
-    )
 
     if time_points_s is None:
         raise ValueError(
@@ -309,16 +325,6 @@ def fit_single_voxel_patlak_helper(
         or not np.all(np.isfinite(time_points_s))
     ):
         return {"K_trans": np.nan, "Vp": np.nan, "rss_patlak": np.nan}
-    if len(time_points_s) > 2:
-        if not allow_integer_second_time_axis and np.allclose(
-            time_points_s, np.arange(len(time_points_s)), rtol=0.01
-        ):
-            raise ValueError(
-                "time_points_s appears to contain indices (0, 1, 2, ...) rather than actual "
-                "time values in seconds. The Patlak model requires time values in seconds. "
-                "If your coordinate contains indices, multiply by the repetition time (TR) or "
-                "provide the actual acquisition times in seconds."
-            )
 
     valid_mask = _build_patlak_fit_mask(time_points_s, aif_signal, fit_params)
 
@@ -413,8 +419,7 @@ __all__ = [
     "prepare_patlak_fit_params_dataset",
     "fit_single_voxel_patlak_helper",
     "patlak_model",
-    "MODEL_ID",
-    "RESULT_MODEL_NAME",
+    "MODEL",
     "MODEL_EQUATION",
     "OUTPUT_PARAM_NAMES",
 ]
@@ -432,7 +437,7 @@ def _annotate_model_output(dataset: xr.Dataset):
         long_name="Patlak Slope",
         description=description,
         units="s^-1",
-        model="patlak",
+        model=MODEL,
     )
     _set_var_attrs(
         dataset,
@@ -440,7 +445,7 @@ def _annotate_model_output(dataset: xr.Dataset):
         long_name="Patlak Intercept",
         description="Patlak intercept representing the vascular/plasma term in the linear model.",
         units="1",
-        model="patlak",
+        model=MODEL,
     )
     _set_var_attrs(
         dataset,
@@ -448,7 +453,7 @@ def _annotate_model_output(dataset: xr.Dataset):
         long_name="Patlak Slope",
         description=description,
         units="s^-1",
-        model="patlak",
+        model=MODEL,
     )
     _set_var_attrs(
         dataset,
@@ -456,7 +461,7 @@ def _annotate_model_output(dataset: xr.Dataset):
         long_name="Patlak Intercept",
         description="Renal-facing alias for the Patlak intercept term.",
         units="1",
-        model="patlak",
+        model=MODEL,
     )
     _set_var_attrs(
         dataset,
@@ -467,7 +472,7 @@ def _annotate_model_output(dataset: xr.Dataset):
             "It should be treated as a filtration-related uptake parameter, not direct GFR."
         ),
         units="s^-1",
-        model="patlak",
+        model=MODEL,
     )
 
 

@@ -265,12 +265,12 @@ def summarize_renal_parameters(
             ]
         elif primary_fit_type == "tofts":
             parameter_names = [
-                "Ktrans_1c",
-                "kep_1c",
-                "Ktrans_2c",
-                "kep_2c",
-                "vp_2c",
-                "ve_2c",
+                "Ktrans_1comp",
+                "kep_1comp",
+                "Ktrans_2comp",
+                "kep_2comp",
+                "vp_2comp",
+                "ve_2comp",
                 "rss",
                 "rmse",
                 "r_squared",
@@ -443,7 +443,7 @@ def collect_extended_tofts_roi_metrics(
         row[f"{mask_name}_gfr_ml_min"] = gfr_ml_min
 
         if fit_results_2comp is not None:
-            required_2comp = ("Ktrans_2c", "kep_2c", "vp_2c", "ve_2c")
+            required_2comp = ("Ktrans_2comp", "kep_2comp", "vp_2comp", "ve_2comp")
             missing_2comp = [
                 var_name
                 for var_name in required_2comp
@@ -459,40 +459,40 @@ def collect_extended_tofts_roi_metrics(
             if dims_2comp is None:
                 dims_2comp = tuple(dim for dim in template.dims if dim in mask_da.dims)
 
-            row[f"{mask_name}_mean_ktrans_2c_x1e6"] = (
+            row[f"{mask_name}_mean_ktrans_2comp_x1e6"] = (
                 _to_scalar(
                     _weighted_mean_over_mask(
-                        fit_results_2comp["Ktrans_2c"],
+                        fit_results_2comp["Ktrans_2comp"],
                         mask_da,
                         dims=dims_2comp,
                     )
                 )
                 * 1e6
             )
-            row[f"{mask_name}_mean_kep_2c_x1e3"] = (
+            row[f"{mask_name}_mean_kep_2comp_x1e3"] = (
                 _to_scalar(
                     _weighted_mean_over_mask(
-                        fit_results_2comp["kep_2c"],
+                        fit_results_2comp["kep_2comp"],
                         mask_da,
                         dims=dims_2comp,
                     )
                 )
                 * 1e3
             )
-            row[f"{mask_name}_mean_vp_2c_percent"] = (
+            row[f"{mask_name}_mean_vp_2comp_percent"] = (
                 _to_scalar(
                     _weighted_mean_over_mask(
-                        fit_results_2comp["vp_2c"],
+                        fit_results_2comp["vp_2comp"],
                         mask_da,
                         dims=dims_2comp,
                     )
                 )
                 * 100.0
             )
-            row[f"{mask_name}_mean_ve_2c_percent"] = (
+            row[f"{mask_name}_mean_ve_2comp_percent"] = (
                 _to_scalar(
                     _weighted_mean_over_mask(
-                        fit_results_2comp["ve_2c"],
+                        fit_results_2comp["ve_2comp"],
                         mask_da,
                         dims=dims_2comp,
                     )
@@ -658,9 +658,11 @@ def _apply_model_specific_outputs(dataset: xr.Dataset, fit_type: str) -> xr.Data
 
 
 def run_renal_dce_pipeline(
-    dce_data: xr.DataArray,
+    dce_data: xr.DataArray | None = None,
     t1_data: xr.DataArray | None = None,
     *,
+    dce_scan=None,
+    t1_scan=None,
     fitted_t1: xr.Dataset | xr.DataArray | None = None,
     aif_signal: np.ndarray | xr.DataArray | None = None,
     aif_signal_concentration: np.ndarray | xr.DataArray | None = None,
@@ -684,6 +686,7 @@ def run_renal_dce_pipeline(
     aif_hematocrit: float | None = None,
     skip_fit_quality_metrics: bool = False,
     debug_display: bool = False,
+    verbose: bool = True,
 ) -> xr.Dataset:
     """
     Run the renal-focused DCE pipeline with optional ROI summaries and QC output.
@@ -707,11 +710,27 @@ def run_renal_dce_pipeline(
 
     Parameters
     ----------
-    dce_data : xr.DataArray
+    dce_data : xr.DataArray, optional
         DCE signal series with a ``repetition_idx`` dimension and spatial
-        dimensions that are kept in the output.  The input is not modified.
+        dimensions that are kept in the output.  A complex series is reduced
+        to its magnitude first.  The input is not modified.
+        TR and flip angle come from ``tr_s`` and ``fa_deg`` or from
+        ``attrs["repetition_time_ms"]`` and ``attrs["flipangle_deg"]``.  Give
+        either ``dce_data`` or ``dce_scan``.
     t1_data : xr.DataArray, optional
-        T1 data to fit when ``fitted_t1`` is not given.
+        Inversion-recovery T1 data with an ``inversion_idx`` dimension in ms,
+        fitted when ``fitted_t1`` is not given.  Mutually exclusive with
+        ``t1_scan``.
+    dce_scan : MRIExperiment, optional
+        Loaded DCE scan used instead of ``dce_data``.  The magnitude of its
+        primary reconstruction is fitted; its ``repetition_time_ms``,
+        ``flipangle_deg`` and ``frame_time_s`` provide TR, flip angle and the
+        time axis unless ``tr_s``, ``fa_deg`` or ``aif_times`` are given.  The
+        scan is not modified; accessing its data may start its lazy
+        reconstruction.
+    t1_scan : MRIExperiment, optional
+        Loaded inversion-recovery T1 scan whose primary reconstruction is
+        fitted, used instead of ``t1_data``.
     fitted_t1 : xr.Dataset or xr.DataArray, optional
         Pre-fitted T1 map, or a dataset with a ``t1`` variable.
     aif_signal : np.ndarray or xr.DataArray, optional
@@ -761,6 +780,14 @@ def run_renal_dce_pipeline(
         Skip the residual-based QC metrics.
     debug_display : bool, default False
         Accepted for backward compatibility; has no effect.
+    verbose : bool, default True
+        Print one ``DCE pipeline: ...`` line to standard output per processing
+        step: reading the input, matching the DCE slices to the T1 slices and
+        fitting or reusing the T1 map, computing S0, preparing the AIF,
+        converting signal to concentration, fitting the model, computing the
+        fit quality and the renal ROI summaries. The messages do not change
+        the result. ``False`` prints none of them; warnings and the fit
+        progress bar are not affected.
 
     Returns
     -------
@@ -772,9 +799,15 @@ def run_renal_dce_pipeline(
     Raises
     ------
     ValueError
-        If ``fit_type`` is not supported, if ``r1`` and
-        ``fit_params_pk["r1"]`` disagree, or if required acquisition
-        parameters are missing.
+        If ``fit_type`` is not supported, if neither or both of ``dce_data``
+        and ``dce_scan`` are given, if both ``t1_data`` and ``t1_scan`` are
+        given, if no AIF input is given (checked before the T1 fit), if
+        ``r1`` and ``fit_params_pk["r1"]`` disagree, or if required
+        acquisition parameters are missing.
+    TypeError
+        If ``dce_scan`` or ``t1_scan`` has no reconstructed data, or if
+        ``dce_data`` or ``t1_data`` is not a ``DataArray`` (for example a
+        loaded scan, which belongs in ``dce_scan`` or ``t1_scan``).
     """
     from .pipeline import _run_dce_pipeline_core
 
@@ -805,6 +838,8 @@ def run_renal_dce_pipeline(
 
     return _run_dce_pipeline_core(
         dce_data,
+        dce_scan=dce_scan,
+        t1_scan=t1_scan,
         t1_data=t1_data,
         fitted_t1=fitted_t1,
         aif_signal=aif_signal,
@@ -830,6 +865,7 @@ def run_renal_dce_pipeline(
         apply_renal_postprocessing=True,
         skip_fit_quality_metrics=skip_fit_quality_metrics,
         debug_display=debug_display,
+        verbose=verbose,
     )
 
 

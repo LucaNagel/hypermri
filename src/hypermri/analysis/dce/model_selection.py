@@ -42,8 +42,8 @@ class _DceModel:
 
 
 _DCE_MODELS = {
-    "patlak": _DceModel(patlak, fit_patlak_model),
-    "tofts": _DceModel(
+    patlak.MODEL: _DceModel(patlak, fit_patlak_model),
+    tofts.MODEL: _DceModel(
         tofts,
         fit_tofts_model,
         request_aliases=(
@@ -57,9 +57,9 @@ _DCE_MODELS = {
             ("kidney_2comp_outflow", fit_extended_tofts_model, "2comp", True),
         ),
     ),
-    "sourbron": _DceModel(sourbron, fit_sourbron_model),
-    "2c_irf": _DceModel(two_c_irf, fit_two_c_irf_model),
-    "empirical_log_logistic": _DceModel(
+    sourbron.MODEL: _DceModel(sourbron, fit_sourbron_model),
+    two_c_irf.MODEL: _DceModel(two_c_irf, fit_two_c_irf_model),
+    empirical_log_logistic.MODEL: _DceModel(
         empirical_log_logistic,
         fit_empirical_log_logistic_model,
         requires_aif=False,
@@ -76,23 +76,9 @@ _DCE_MODELS = {
 
 
 def _find_dce_model(name: str) -> tuple[str, _DceModel] | None:
-    """Resolve canonical/legacy result names for the fitting facade."""
-    for key, model in _DCE_MODELS.items():
-        if name in (key, model.module.RESULT_MODEL_NAME):
-            return key, model
-    return None
-
-
-def _find_dce_result_model(name: str) -> _DceModel | None:
-    """Resolve only established result names for accessor reconstruction."""
-    return next(
-        (
-            model
-            for model in _DCE_MODELS.values()
-            if name == model.module.RESULT_MODEL_NAME
-        ),
-        None,
-    )
+    """Return the DCE model of a model name, or None for other models."""
+    model = _DCE_MODELS.get(name)
+    return None if model is None else (name, model)
 
 
 def _get_pipeline_fitter(fit_type: str, requested_type: str):

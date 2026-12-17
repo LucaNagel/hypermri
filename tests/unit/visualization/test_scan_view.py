@@ -1443,7 +1443,7 @@ def _reconstructable_fit(data):
         },
         coords={"metabolite": ["pyruvate"]},
         attrs={
-            "model_name": "FID",
+            "model": "fid_pseudo_inv",
             "sampling_time_axis_s": np.arange(data.sizes["acquisition_idx"]) * 2e-4,
             "invented_fixture": True,
         },
@@ -4783,7 +4783,8 @@ def test_curve_fit_is_saved_on_the_scan_and_shown_when_plotted_again():
     settings = _curve_fit_message(view, "save", name=" kidney ")
     assert "'kidney' in scan.saved_fits" in settings["message"]
     saved = scan.saved_fits["kidney"]
-    assert saved.kind == "adc" and saved.params is None
+    assert saved.tool == "quantitative" and saved.model == "adc"
+    assert saved.params is None
     xr.testing.assert_equal(saved.results, view.quantitative_fit_result)
     assert saved.results is not view.quantitative_fit_result
     assert view.saved_fits is scan.saved_fits
@@ -4825,7 +4826,7 @@ def test_ideal_fit_is_saved_on_a_plotted_dataarray():
     settings = _ideal_message(view, "save", name="sep")
 
     assert 'attrs["saved_fits"]' in settings["message"]
-    assert image.attrs["saved_fits"]["sep"].kind == "ideal"
+    assert image.attrs["saved_fits"]["sep"].tool == "ideal"
     assert "sep_pyr" in plot_scan(image)._overlay_names()
 
 
@@ -4894,7 +4895,7 @@ def test_fit_tool_run_shows_maps_and_fit_curve_and_stores_the_fit():
     settings = _fit_message(view, "save", name="pyr_lac")
     assert "'pyr_lac' in scan.saved_fits" in settings["message"]
     saved = scan.saved_fits["pyr_lac"]
-    assert saved.kind == "spectral"
+    assert saved.tool == "spectral" and saved.model == "fid_pseudo_inv"
     assert saved.results.identical(scan.fit_results_review)
     assert saved.params.identical(scan.fit_params_review)
     assert "pyr_lac_fit_amps" in view._overlay_names()

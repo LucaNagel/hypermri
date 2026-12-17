@@ -190,6 +190,28 @@ def validate_aif(
     }
 
 
+def _require_aif_source(
+    *,
+    aif_signal,
+    aif_signal_concentration,
+    aif_voxel,
+    aif_mask,
+    fit_type: str | None = None,
+) -> None:
+    """Raise when none of the four AIF inputs is supplied.
+
+    The check reads only whether each input is ``None``, so pipelines run it
+    before the T1 fit and the signal conversion.
+    """
+    sources = (aif_signal, aif_signal_concentration, aif_voxel, aif_mask)
+    if all(source is None for source in sources):
+        model = "" if fit_type is None else f" fit_type={fit_type!r}"
+        raise ValueError(
+            f"The DCE model{model} needs an arterial input function (AIF): "
+            "provide aif_signal, aif_signal_concentration, aif_voxel or aif_mask."
+        )
+
+
 def _align_aif_mask_to_template(
     mask,
     *,
@@ -432,6 +454,12 @@ def prepare_aif(
         "aif_signal_to_concentration_scale": signal_to_concentration_scale,
     }
     aif_source = "unknown"
+    _require_aif_source(
+        aif_signal=aif_signal,
+        aif_signal_concentration=aif_signal_concentration,
+        aif_voxel=aif_voxel,
+        aif_mask=aif_mask,
+    )
 
     if (
         isinstance(aif_voxel, tuple)
@@ -453,16 +481,6 @@ def prepare_aif(
         weights=weights,
         aif_voxel=aif_voxel if isinstance(aif_voxel, Mapping) else None,
     )
-
-    if (
-        raw_signal is None
-        and concentration is None
-        and aif_voxel is None
-        and aif_mask_da is None
-    ):
-        raise ValueError(
-            "Provide aif_signal, aif_signal_concentration, aif_voxel, or aif_mask to define the AIF."
-        )
 
     if raw_signal is None and concentration is None and aif_voxel is not None:
         voxel_signal = dce_combined.isel(**dict(aif_voxel)).squeeze()

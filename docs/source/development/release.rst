@@ -61,7 +61,7 @@ Before exporting or publishing a release:
 9. Obtain Luca Nagel's explicit code, scientific, privacy, public-snapshot, and
    publication approval. He is the sole release approver for ``0.1.0rc1``,
    ``0.1.0``, ``0.1.1``, ``0.1.2``, ``0.1.3``,
-   ``0.1.4``, ``0.1.5`` and ``0.2.0``.
+   ``0.1.4``, ``0.1.5``, ``0.2.0`` and ``0.3.0``.
 10. Record these decisions in ``.github/release-readiness.json``. Run
     ``python scripts/check_release_readiness.py --allow-pending`` to verify that
     recorded decisions are internally consistent. The four approval fields
@@ -99,9 +99,11 @@ The exporter copies tracked and non-ignored new files from the working tree,
 omits both staged deletions and missing tracked files reported by Git,
 reapplies the current ignore rules to historically tracked local files, rejects
 symbolic links and unresolved Git LFS pointers (the project stores no files
-in Git LFS), and does not copy ``.git``. It withholds ``AGENTS.md``, whose
-agent instructions refer to the private development plan; the snapshot audit
-rejects that file. It refuses to overwrite an existing destination.
+in Git LFS), and does not copy ``.git``. It withholds ``CLAUDE.local.md``, whose local
+maintainer instructions refer to the private development plan; the snapshot
+audit rejects that file and any text that refers to the local development
+plan. The public contributor rules in ``AGENTS.md`` and
+``CLAUDE.md`` are published. It refuses to overwrite an existing destination.
 It does not stage changes or otherwise modify the source Git index. Remaining
 candidates that disappear after Git selection still cause an error. Keep the
 source worktree unchanged during export; collection and copying are not atomic.
@@ -124,7 +126,7 @@ In the exported directory, create and inspect a new repository:
    git diff --cached --check
    git status --short
 
-The staged file list must not contain ``AGENTS.md``, ``.vscode/``, ``guides/``, ``reports/``,
+The staged file list must not contain ``CLAUDE.local.md``, ``.vscode/``, ``guides/``, ``reports/``,
 private test data, or any other path not approved for the public release. Check
 the complete list, not only the summary:
 
@@ -167,7 +169,7 @@ Run these checks in the public snapshot:
    python -m build
    python -m twine check dist/*
    python scripts/validate_release_artifacts.py \
-     --channel pypi --tag v0.2.0 --ref-type tag --dist-dir dist
+     --channel pypi --tag v0.3.0 --ref-type tag --dist-dir dist
    python -m pip install dist/*.whl
    python -m pip check
    python -c "import hypermri; print(hypermri.__version__)"
@@ -247,8 +249,8 @@ A tag pushed by hand starts the same PyPI workflow:
 
 .. code-block:: bash
 
-   git tag v0.2.0
-   git push origin v0.2.0
+   git tag v0.3.0
+   git push origin v0.3.0
 
 Pre-release tags such as ``v0.1.0rc1`` are never created automatically and
 are intentionally routed only to TestPyPI.
