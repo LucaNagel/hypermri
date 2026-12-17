@@ -411,3 +411,95 @@ def part_func(data=None, signal_part="Magnitude"):
             return np.abs(data)
         case _:
             return np.abs(data)
+
+
+def rephase_complex_signal(
+    signal: np.ndarray, axis: int | tuple[int, ...] = -1
+) -> np.ndarray:
+    """Rotate a complex signal onto the real axis by one phase per voxel.
+
+    Squares ``signal``, averages the squares along ``axis``, and halves the
+    averaged angle to estimate one phase per voxel; this is robust to the
+    sign ambiguity of the unsquared values, since every point is assumed to
+    share that phase (for example the coil/receiver phase of an inversion-
+    recovery curve, constant across inversion times). ``signal`` is then
+    derotated by that phase. Ported from the MATLAB ``RephaseComplexSignal``.
+
+    Parameters
+    ----------
+    signal : numpy.ndarray
+        Complex-valued samples.
+    axis : int or tuple of int, optional
+        Axis or axes to average the phase estimate over, i.e. the curve
+        axis/axes. Default is the last axis.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``signal`` rotated by its estimated phase; real input is returned
+        unchanged (up to floating-point noise).
+    """
+    signal = np.asarray(signal)
+    mean_angle = np.angle(np.mean(signal**2, axis=axis, keepdims=True)) / 2.0
+    return signal * np.exp(-1j * mean_angle)
+
+
+def orient_recovery_sign(
+    signal: np.ndarray, x: np.ndarray, axis: int = -1
+) -> np.ndarray:
+    """Flip the sign of a real recovery series so it increases with ``x``.
+
+    Fixes the sign :func:`rephase_complex_signal` leaves undetermined: a
+    series and its negation rephase identically. Flips a voxel's series when
+    its trend against ``x`` (de-meaned weights, summed against the series)
+    is negative.
+
+    Parameters
+    ----------
+    signal : numpy.ndarray
+        Real-valued series, for example the output of
+        :func:`rephase_complex_signal`.
+    x : numpy.ndarray
+        One-dimensional values along ``axis``, for example inversion times;
+        its length must match ``signal.shape[axis]``.
+    axis : int, optional
+        Axis the series runs along. Default is the last axis.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``signal`` with negative-trend voxels negated.
+    """
+    signal = np.asarray(signal)
+    weights = np.asarray(x, dtype=float)
+    weights = weights - np.mean(weights)
+    weights_shape = [1] * signal.ndim
+    weights_shape[axis] = -1
+    trend = np.sum(weights.reshape(weights_shape) * signal, axis=axis, keepdims=True)
+    return signal * np.where(trend < 0, -1.0, 1.0)
+
+
+def orient_positive_sign(signal: np.ndarray, axis: int = -1) -> np.ndarray:
+    """Flip the sign of a real series so it is net positive, for a curve with no expected trend.
+
+    Fixes the sign :func:`rephase_complex_signal` leaves undetermined, unlike
+    :func:`orient_recovery_sign`, by each point's own sign weighted by its
+    squared magnitude: flips a voxel's series when
+    ``sum(signal * abs(signal))`` along ``axis`` is negative.
+
+    Parameters
+    ----------
+    signal : numpy.ndarray
+        Real-valued series, for example the output of
+        :func:`rephase_complex_signal`.
+    axis : int, optional
+        Axis the series runs along. Default is the last axis.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``signal`` with net-negative voxels negated.
+    """
+    signal = np.asarray(signal)
+    vote = np.sum(signal * np.abs(signal), axis=axis, keepdims=True)
+    return signal * np.where(vote < 0, -1.0, 1.0)

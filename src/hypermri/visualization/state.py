@@ -149,7 +149,9 @@ class SpectralState:
     show_fid : bool, optional
         Display acquired temporal data when available.
     spec_part : str, optional
-        Displayed signal component: Magnitude, Real, Imaginary or Phase.
+        Displayed signal component: Magnitude, Real, Imaginary, Phase or
+        Rephased (the curve rotated onto the real line by one phase per
+        voxel, see :func:`~hypermri.utils.mathematics.calculations.rephase_complex_signal`).
     spec_unit : str, optional
         Frequency display unit: ppm or Hz.
     display_range : Optional[tuple], optional

@@ -1,10 +1,14 @@
-"""Prepare and fit inversion-recovery T1 grids with one scientific solver.
+"""Prepare and fit inversion-recovery T1 grids with the existing solvers.
 
 Public preparation converts trial T1 values from seconds to float64 milliseconds;
 inversion-time coordinates and fitted T1 use milliseconds. Supplied weighting,
-coefficient bounds and regularization reach the existing grid-search solver.
-Omitted settings retain that solver's defaults. Importing or preparing parameters
-fits no signal, changes no acquired data and retains no reconstruction/fit cache.
+coefficient bounds and regularization reach the default grid-search solver.
+Omitted settings retain that solver's defaults. ``solver="golden_section"`` fits
+every voxel at once instead, searching T1 between the minimum and maximum of
+the grid; it always fits amplitude and baseline freely (``fit_baseline`` has
+no effect for it, since the inversion-recovery curve never reaches zero even
+without an additive baseline). Importing or preparing parameters fits no
+signal, changes no acquired data and retains no reconstruction/fit cache.
 """
 
 from __future__ import annotations
@@ -17,6 +21,8 @@ import xarray as xr
 from scipy.optimize import lsq_linear
 
 from hypermri.analysis.fitting.execution import copy_execution_params
+from hypermri.analysis.fitting.golden_section import fit_exponential_decay_with_offset
+from hypermri.analysis.fitting.result_metadata import attach_fit_metadata
 
 MODEL = "t1"
 T1_GRID_INPUT_UNIT = "s"
@@ -24,6 +30,10 @@ T1_OUTPUT_UNIT = "ms"
 INVERSION_TIME_UNIT = "ms"
 MODEL_EQUATION = "S(t_ms) = A * (1 - 2 * exp(-t_ms / T1_ms)) + B"
 OUTPUT_PARAM_NAMES = ["t1", "A", "B", "rss_t1"]
+_SOLVERS = ("grid_search", "golden_section")
+# fit_exponential_decay_with_offset needs at least 2 linear coefficients worth
+# of samples to be well posed.
+_GOLDEN_SECTION_MINIMUM_VALID_SAMPLES = 3
 
 
 def _t1_grid_seconds_to_milliseconds(t1_values_s: object) -> np.ndarray:
@@ -66,11 +76,12 @@ def get_t1_params_info() -> dict[str, object]:
             "regularization_alpha": "Positive dimensionless ridge coefficient for all fitted coefficients when bounds are unbounded; any finite bound selects bounded least squares instead. Non-positive values retain ordinary least squares. Default: 0.0",
             "use_multiprocessing": "Enable parallel processing. Default: True",
             "number_of_cpu_cores": "Number of CPU cores for parallel processing (-1 uses all). Default: -1",
+            "solver": "'grid_search' (default, the grid search above) or the faster 'golden_section', searching T1 between the minimum and maximum of t1_values_s; it always fits A and B freely, ignoring fit_baseline.",
         },
         "output_parameters": {
             "t1": "Longitudinal relaxation time (milliseconds)",
             "A": "Signal amplitude parameter (can be complex if input is complex)",
-            "B": "Baseline offset parameter (can be complex if input is complex, 0 if fit_baseline=False)",
+            "B": "Baseline offset parameter (can be complex if input is complex; 0 if fit_baseline=False, except with solver='golden_section', which always fits it)",
             "rss_t1": "Residual sum of squares in squared signal units, weighted if requested; excludes the regularization penalty",
         },
         "model_equation": MODEL_EQUATION,
@@ -100,8 +111,10 @@ def prepare_t1_fit_params_dataset(
         defaults to False. Supported weighting, absolute/relative A/B bounds,
         automatic bounds, inversion imperfection, ridge regularization and the
         signal threshold are described by :func:`get_t1_params_info` and copied only when supplied.
-        Omitted scientific settings remain owned by the solver. Worker settings
-        follow the shared execution contract. The mapping is not modified.
+        ``solver`` is ``"grid_search"`` (default, above) or ``"golden_section"``,
+        which needs a positive grid minimum below its maximum. Omitted
+        scientific settings remain owned by the solver. Worker
+        settings follow the shared execution contract. The mapping is not modified.
     return_params_info : bool, optional
         Return None immediately without constructing parameters or fitting.
         Use :func:`get_t1_params_info` for the information mapping.
@@ -147,6 +160,16 @@ def prepare_t1_fit_params_dataset(
     )
     t1_values_ms = _t1_grid_seconds_to_milliseconds(t1_values_s)
     dynamic_dim = fit_params.get("dynamic_dim", "inversion_idx")
+    solver = fit_params.get("solver") or "grid_search"
+    if not isinstance(solver, str) or solver not in _SOLVERS:
+        raise ValueError(f"T1 solver must be one of {_SOLVERS}; got {solver!r}.")
+    if solver == "golden_section":
+        lowest_ms, highest_ms = float(np.min(t1_values_ms)), float(np.max(t1_values_ms))
+        if lowest_ms <= 0 or highest_ms <= lowest_ms:
+            raise ValueError(
+                "T1 solver 'golden_section' needs t1_values_s with a positive "
+                f"minimum below its maximum; got {lowest_ms:g} to {highest_ms:g} ms."
+            )
     attrs.update(
         {
             "model": MODEL,
@@ -157,6 +180,7 @@ def prepare_t1_fit_params_dataset(
             "t1_output_units": T1_OUTPUT_UNIT,
             "inversion_time_units": INVERSION_TIME_UNIT,
             "fit_baseline": fit_params.get("fit_baseline", False),
+            "solver": solver,
             "inversion_times_ms": fit_params.get(
                 "inversion_times_ms", data.coords.get(dynamic_dim, None)
             ),
@@ -418,6 +442,112 @@ def fit_t1_inversion_recovery_helper(
             best_B = nan_param_val
 
     return {"t1": best_t1, "A": best_A, "B": best_B, "rss_t1": min_rss}
+
+
+def fit_t1_golden_section_dataset(data: xr.DataArray, params: dict) -> xr.Dataset:
+    """Fit T1 for every voxel at once via a vectorized golden-section search.
+
+    Always fits amplitude ``A`` and baseline ``B`` freely with
+    :func:`~hypermri.analysis.fitting.golden_section.fit_exponential_decay_with_offset`
+    (``offset = A + B``, ``scale = -2*A``); ``fit_baseline`` has no effect
+    here, since the inversion-recovery curve never reaches zero even without
+    an additive baseline, unlike a T2/ADC-style decay to zero. T1 is searched
+    between the minimum and maximum of ``t1_values_ms`` of the prepared
+    settings. Only finite samples above the signal threshold are fitted; a
+    voxel without at least 3 such samples is NaN.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        Real or complex inversion-recovery signal. Its inversion times must
+        not vary per voxel (for example per slice); use the default
+        ``"grid_search"`` solver for that.
+    params : dict
+        Prepared T1 settings, as returned by
+        :func:`prepare_t1_fit_params_dataset`.
+
+    Returns
+    -------
+    xarray.Dataset
+        t1 (ms), A, B (input signal units) and rss_t1 per voxel with fit
+        metadata. The input is not modified.
+
+    Raises
+    ------
+    ValueError
+        If the inversion times vary per voxel.
+    """
+    dim = params.get("dynamic_dim", "inversion_idx")
+    inversion_times_ms = np.asarray(
+        params.get("inversion_times_ms", data.coords.get(dim)), dtype=float
+    ).squeeze()
+    if inversion_times_ms.ndim != 1 or inversion_times_ms.size != data.sizes[dim]:
+        raise ValueError(
+            "T1 solver 'golden_section' needs one inversion-time axis shared "
+            "by every voxel; use the default 'grid_search' solver for "
+            "inversion times that vary per voxel, for example per slice."
+        )
+    t1_values_ms = np.asarray(params["t1_values_ms"], dtype=float)
+    lowest_ms, highest_ms = float(np.min(t1_values_ms)), float(np.max(t1_values_ms))
+    threshold = params.get("signal_threshold")
+
+    axis = data.dims.index(dim)
+    voxel_dims = [d for d in data.dims if d != dim]
+    signal = np.moveaxis(np.asarray(data.values), axis, -1)
+    is_complex = np.iscomplexobj(signal)
+
+    if threshold is not None:
+        mask = np.isfinite(signal) & (np.abs(signal) > threshold)
+        signal = np.where(mask, signal, 0.0)
+        weights = mask.astype(np.float64)
+        enough = (
+            np.count_nonzero(mask, axis=-1) >= _GOLDEN_SECTION_MINIMUM_VALID_SAMPLES
+        )
+    else:
+        weights = None
+        enough = np.full(
+            signal.shape[:-1], signal.shape[-1] >= _GOLDEN_SECTION_MINIMUM_VALID_SAMPLES
+        )
+
+    decay, scale, offset, rss = fit_exponential_decay_with_offset(
+        inversion_times_ms,
+        signal,
+        bounds=(1.0 / highest_ms, 1.0 / lowest_ms),
+        weights=weights,
+    )
+    A = -scale / 2.0
+    B = offset - A
+    t1_ms = 1.0 / decay
+
+    nan_param_val = np.nan + 0j * np.nan if is_complex else np.nan
+    t1_ms = np.where(enough, t1_ms, np.nan)
+    A = np.where(enough, A, nan_param_val)
+    B = np.where(enough, B, nan_param_val)
+    rss = np.where(enough, np.real(rss), np.nan)
+    if not is_complex:
+        A = np.real(A)
+        B = np.real(B)
+
+    coords = {
+        name: coord for name, coord in data.coords.items() if dim not in coord.dims
+    }
+    output = xr.Dataset(
+        {
+            "t1": (voxel_dims, t1_ms),
+            "A": (voxel_dims, A),
+            "B": (voxel_dims, B),
+            "rss_t1": (voxel_dims, rss),
+        },
+        coords=coords,
+    )
+    return attach_fit_metadata(
+        output_dataset=output,
+        data=data,
+        model=MODEL,
+        fit_params=params,
+        model_equation=MODEL_EQUATION,
+        dynamic_dim=dim,
+    )
 
 
 def inversion_recovery_model(

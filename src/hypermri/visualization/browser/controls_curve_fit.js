@@ -98,15 +98,23 @@ function curveFitModelItems(v, settings) {
     );
     items.push(labelled("ADC model", choice));
   }
-  if (settings.model === "t2") {
+  if (settings.model === "t2" || settings.model === "t1") {
     const solver = select(
-      [
-        ["Least squares", "least_squares"],
-        ["Golden section", "golden_section"],
-      ],
+      settings.model === "t1"
+        ? [
+            ["Grid search", "grid_search"],
+            ["Golden section", "golden_section"],
+          ]
+        : [
+            ["Least squares", "least_squares"],
+            ["Golden section", "golden_section"],
+          ],
       settings.solver,
     );
-    solver.title = "Golden section fits all voxels at once and is faster";
+    solver.title =
+      settings.model === "t1"
+        ? "Golden section fits all voxels at once, is faster, and always fits A and B freely"
+        : "Golden section fits all voxels at once and is faster";
     solver.addEventListener("change", () =>
       sendCurveFit(v, "option", { name: "solver", value: solver.value }),
     );
@@ -148,7 +156,9 @@ function curveFitRangeItems(v, settings) {
   }
   const baseline = fitCheckbox(
     settings.fit_baseline,
-    "Fit a constant offset B besides the amplitude A",
+    settings.solver === "golden_section"
+      ? "Golden section always fits a constant offset B besides the amplitude A; this has no effect for it"
+      : "Fit a constant offset B besides the amplitude A",
     (value) => sendCurveFit(v, "option", { name: "fit_baseline", value }),
   );
   return [
