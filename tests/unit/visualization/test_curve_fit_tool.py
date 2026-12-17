@@ -14,6 +14,10 @@ import pytest
 import xarray as xr
 
 from hypermri.analysis.fitting.execution import ExecutionConfig
+from hypermri.utils.mathematics.calculations import (
+    orient_recovery_sign,
+    rephase_complex_signal,
+)
 from hypermri.visualization.curve_fit_tool import (
     ADC_BIEXPONENTIAL_MODEL,
     CURVE_MODELS,
@@ -462,3 +466,105 @@ def test_t2_solver_setting_reaches_the_fit_and_the_history():
     assert "golden section" in curve_fit_run(state, 1, model, result).label
     with pytest.raises(ValueError, match="solver"):
         set_curve_fit_option(state, "solver", "newton")
+
+
+def _t1_signal(t1_ms=900.0):
+    return _signal(
+        "inversion_idx",
+        [80.0, 180.0, 350.0, 650.0, 1100.0, 1800.0, 3000.0],
+        "ms",
+        lambda ti, s: s * (1 - 2 * np.exp(-ti / t1_ms)),
+    )
+
+
+def test_t1_golden_section_solver_reaches_the_fit_and_the_history():
+    state = CurveFitState(fit_baseline=True)
+    set_curve_fit_option(state, "solver", "golden_section")
+    data = _t1_signal(900.0)
+    model = curve_model(data, "inversion_idx")
+    result = run_curve_fit(data, model, state, SERIAL)
+    assert result.attrs["fit_prepared_options"]["solver"] == "golden_section"
+    # Not limited to the default trial grid of about 20 ms.
+    np.testing.assert_allclose(result["t1"].values, 900.0, rtol=1e-3)
+    # Golden section always fits the baseline, so the label names the solver.
+    assert curve_fit_run(state, 1, model, result).label == "1 T1 · golden section"
+    assert curve_fit_settings(state, model)["solver"] == "golden_section"
+
+
+def test_solver_left_from_the_other_model_maps_to_this_model_default():
+    t1_model = curve_model(_t1_signal(), "inversion_idx")
+    t2_model = curve_model(_t2_signal(80.0), "echo_idx")
+    state = CurveFitState()  # the T2 solver "least_squares"
+    assert curve_fit_settings(state, t1_model)["solver"] == "grid_search"
+    t1 = run_curve_fit(_t1_signal(), t1_model, state, SERIAL)
+    assert t1.attrs["fit_prepared_options"]["solver"] == "grid_search"
+    set_curve_fit_option(state, "solver", "grid_search")
+    assert curve_fit_settings(state, t2_model)["solver"] == "least_squares"
+    t2 = run_curve_fit(_t2_signal(80.0), t2_model, state, SERIAL)
+    assert t2.attrs["fit_prepared_options"]["solver"] == "least_squares"
+
+
+def _rephased_state():
+    state = PlotState()
+    state.spectral.spec_part = "Rephased"
+    return state
+
+
+def _rephased_display(raw, x):
+    rephased = np.real(rephase_complex_signal(raw))
+    return orient_recovery_sign(rephased, x)
+
+
+@pytest.mark.parametrize("phase", [0.0, 0.9, -2.4])
+def test_rephased_fit_curve_uses_the_phase_and_sign_of_the_measured_curve(phase):
+    model = CURVE_MODELS["inversion_idx"]
+    x = np.array([80.0, 180.0, 350.0, 650.0, 1100.0, 1800.0, 3000.0])
+    rotation = np.exp(1j * phase)
+    parameters = {"A": 2.0 * rotation, "B": 0.1 * rotation, "t1": 900.0}
+    raw = model_signal(model, parameters, x)
+    measured = _rephased_display(raw, x) + np.array([0, 0, 0, 0.05, 0, 0, 0])
+    curves = curve_fit_curves(
+        model, parameters, x, measured, _rephased_state(), raw_measured=raw
+    )
+    dense = np.array(curves[0]["y"])
+    # The fit shows the real recovery with its sign crossing, increasing.
+    real_fit = model_signal(
+        model, {"A": 2.0, "B": 0.1, "t1": 900.0}, np.asarray(curves[0]["x"])
+    )
+    np.testing.assert_allclose(dense, real_fit, atol=1e-9)
+    # The residual is measured minus fit, so it is flat apart from the bump.
+    residual = np.array(curves[1]["y"])
+    np.testing.assert_allclose(np.diff(residual), [0, 0, 0.05, -0.05, 0, 0], atol=1e-9)
+
+
+def test_rephased_fit_curve_without_measured_curve_estimates_its_own_phase():
+    model = CURVE_MODELS["inversion_idx"]
+    x = np.array([80.0, 350.0, 1100.0, 3000.0])
+    parameters = {"A": -2.0j, "B": 0.0, "t1": 900.0}
+    measured = model_signal(model, {"A": 2.0, "B": 0.0, "t1": 900.0}, x)
+    curves = curve_fit_curves(model, parameters, x, measured, _rephased_state())
+    real_fit = model_signal(
+        model, {"A": 2.0, "B": 0.0, "t1": 900.0}, np.asarray(curves[0]["x"])
+    )
+    np.testing.assert_allclose(curves[0]["y"], real_fit, atol=1e-9)
+
+
+def test_rephased_fit_curve_is_not_rotated_by_its_own_estimate():
+    # A and B with different phases: the phase estimated from the measured
+    # samples differs from one estimated from the 200 dense fit points, so
+    # only the measured curve's rotation lines the fit up with it.
+    model = CURVE_MODELS["inversion_idx"]
+    x = np.array([80.0, 180.0, 350.0, 650.0, 1100.0, 1800.0, 3000.0])
+    parameters = {"A": 2.0 * np.exp(0.4j), "B": 0.8 * np.exp(1.6j), "t1": 900.0}
+    raw = model_signal(model, parameters, x)
+    measured = _rephased_display(raw, x)
+    rotation = rephase_complex_signal(raw)[-1] / raw[-1]
+    rotation *= np.sign(measured[-1] / np.real(raw[-1] * rotation))
+    state = _rephased_state()
+    curves = curve_fit_curves(model, parameters, x, measured, state, raw_measured=raw)
+    dense_x = np.asarray(curves[0]["x"])
+    expected = np.real(model_signal(model, parameters, dense_x) * rotation)
+    np.testing.assert_allclose(curves[0]["y"], expected, atol=1e-9)
+    np.testing.assert_allclose(np.diff(curves[1]["y"]), 0.0, atol=1e-9)
+    own_estimate = curve_fit_curves(model, parameters, x, measured, state)
+    assert np.max(np.abs(np.asarray(own_estimate[0]["y"]) - expected)) > 0.05
