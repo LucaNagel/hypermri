@@ -12,13 +12,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import xarray as xr
+from test_dce_nan_propagation import _make_synthetic_tofts_inputs
 
 from hypermri.analysis.dce import pipeline
 from hypermri.analysis.dce.preprocessing import _resolve_dce_scan_inputs
 from hypermri.analysis.dce.renal import run_renal_dce_pipeline
-from tests.unit.analysis.fitting.test_dce_nan_propagation import (
-    _make_synthetic_tofts_inputs,
-)
 
 
 def _scan(synthetic):
