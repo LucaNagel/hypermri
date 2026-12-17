@@ -40,6 +40,7 @@ from hypermri.visualization.scan_view.layers import (  # noqa: E402
     _overlay_layer_view,
     _overlay_source,
     _spectral_overlay_names,
+    _values_below_minimum_kept,
 )
 from hypermri.visualization.scan_view.options import (  # noqa: E402
     RANGE_MODES,
@@ -642,15 +643,10 @@ class _Overlay:
             or self._kspace_shown()
         ):
             return
-        # As in ``_render``: the browser hides values below the colour minimum.
-        min_to_nan = self.state.spatial.min_to_nan
-        self.state.spatial.min_to_nan = False
-        try:
+        with _values_below_minimum_kept(self.state):
             payload = self._model.get_render_payload(
                 self._shown_data(), self.state, spatial_overlay=layer
             )
-        finally:
-            self.state.spatial.min_to_nan = min_to_nan
         self._overlay, _ = _overlay_layer_view(payload, layer)
 
 

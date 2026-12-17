@@ -80,6 +80,17 @@ function hideBelowMinimumColours(colorscale, zmin, zmax) {
   };
 }
 
+// Heatmap fields of an image with "min -> NaN", from smoothedImage: smoothed
+// ("best") with transparent colours below the minimum, otherwise, or without
+// a colour range, with the voxels below it left out. Limits Plotly chooses
+// itself (no finite minimum) hide nothing: no value lies below them.
+function hideBelowMinimumImage(image, zmin, zmax, colorscale) {
+  const shown = { ...image, zmin, zmax, colorscale };
+  if (!Number.isFinite(zmin)) return shown;
+  const hidden = image.zsmooth === "best" ? hideBelowMinimumColours(colorscale, zmin, zmax) : null;
+  return hidden ? { ...image, ...hidden } : { ...shown, z: hideBelowMinimum(image.z, zmin) };
+}
+
 // Samples drawn per voxel and axis with "cubic" smoothing; Plotly's "best"
 // smoothing interpolates between them. Large images get fewer samples: more
 // than CUBIC_MAX_SAMPLES per axis would be finer than the screen and slow.
@@ -188,12 +199,9 @@ function mapTraces(v, values, zmin, zmax) {
   const opacity = anatomyShown(v) ? v.model.get("_anatomy_opacity") : 1;
   const image = smoothedImage(values, view.x, view.y, display.smoothing);
   const colours = { zmin, zmax, colorscale: view.colorscale };
-  let drawn = { ...image, ...colours };
-  if (display.min_to_nan) {
-    const hidden =
-      image.zsmooth === "best" ? hideBelowMinimumColours(view.colorscale, zmin, zmax) : null;
-    drawn = hidden ? { ...image, ...hidden } : { ...drawn, z: hideBelowMinimum(image.z, zmin) };
-  }
+  const drawn = display.min_to_nan
+    ? hideBelowMinimumImage(image, zmin, zmax, view.colorscale)
+    : { ...image, ...colours };
   const template = mapHoverTemplate(v, display);
   const voxels = {
     type: "heatmap",
@@ -322,17 +330,22 @@ function anatomyTraces(v) {
 }
 
 // Drawn above the CSI map without hover, so clicks still select CSI voxels.
+// With the overlay's "min -> NaN" its values below the colour minimum are
+// transparent, as on the map.
 function overlayTraces(v) {
   if (!v.overlayZ) return [];
   const layer = v.view.overlay;
   const display = v.model.get("_display");
+  const image = smoothedImage(v.overlayZ, layer.x, layer.y, display.overlay_smoothing);
+  const zmin = layer.zmin ?? undefined;
+  const zmax = layer.zmax ?? undefined;
+  const drawn = display.overlay_min_to_nan
+    ? hideBelowMinimumImage(image, zmin, zmax, layer.colorscale)
+    : { ...image, zmin, zmax, colorscale: layer.colorscale };
   return [
     {
       type: "heatmap",
-      ...smoothedImage(v.overlayZ, layer.x, layer.y, display.overlay_smoothing),
-      zmin: layer.zmin ?? undefined,
-      zmax: layer.zmax ?? undefined,
-      colorscale: layer.colorscale,
+      ...drawn,
       opacity: v.model.get("_overlay_opacity"),
       hoverinfo: "skip",
       name: "overlay",

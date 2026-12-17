@@ -643,6 +643,7 @@ def test_display_switches_follow_the_state_and_the_browser():
         "show_masks": True,
         "show_mask_outlines": True,
         "overlay_smoothing": "off",
+        "overlay_min_to_nan": False,
         "show_overlay_tooltips": False,
     }
     assert view._view["smoothing_options"] == ["off", "fast", "best", "cubic"]
@@ -1663,6 +1664,67 @@ def test_overlay_smoothing_and_tooltips_are_display_settings():
     assert overlay.smoothing == "fast"
     view.set_display(overlay_smoothing="cubic")
     assert overlay.smoothing == "cubic"
+
+
+def test_overlay_min_to_nan_is_a_display_setting_and_keeps_the_overlay_values():
+    # The browser hides overlay values below the overlay's colour minimum
+    # itself, so the sent plane keeps every value and the setting only redraws.
+    image = _image()
+    view = plot_scan(image, overlay=image.primary_data - 300.0, coordinate_mode="rps")
+    overlay = view.state.overlay
+    assert overlay.min_to_nan is False
+    full = _overlay_plane(view).copy()
+    low, high = float(full.min()), float(full.max())
+    view.set_overlay(range_mode="Values", vmin=(low + high) / 2, vmax=high)
+    block, plane = view._block, view._overlay
+
+    view.set_display(overlay_min_to_nan=True)
+    assert overlay.min_to_nan is True
+    assert view._display["overlay_min_to_nan"] is True
+    assert view._block is block and view._overlay is plane
+    # The map keeps its own switch.
+    assert view._display["min_to_nan"] is view.state.spatial.min_to_nan
+
+    view.set_overlay(vmin=low + 1.0, vmax=high)
+    np.testing.assert_array_equal(_overlay_plane(view), full)
+    assert overlay.min_to_nan is True
+
+    view._display = {**view._display, "overlay_min_to_nan": False}
+    assert overlay.min_to_nan is False
+
+
+def test_payload_hides_overlay_values_below_the_overlay_minimum_on_request():
+    # Outside the browser view the payload itself leaves the overlay values
+    # below its lower colour limit out (NaN), following the overlay's switch
+    # and not the map's.
+    image = _image()
+    view = plot_scan(image, overlay=image.primary_data - 300.0, coordinate_mode="rps")
+    layer = view._overlay_layer()
+    state = copy.deepcopy(view.state)
+    state.overlay.range_mode = "Values"
+    full = view._model.get_render_payload(
+        view._shown_data(), state, spatial_overlay=layer
+    ).spatial_overlays[layer.name]
+    state.overlay.vmin = float(np.median(full))
+    state.overlay.vmax = float(full.max())
+
+    state.spatial.min_to_nan = True
+    kept = view._model.get_render_payload(
+        view._shown_data(), state, spatial_overlay=layer
+    )
+    np.testing.assert_array_equal(kept.spatial_overlays[layer.name], full)
+
+    state.spatial.min_to_nan = False
+    state.overlay.min_to_nan = True
+    hidden = view._model.get_render_payload(
+        view._shown_data(), state, spatial_overlay=layer
+    )
+    minimum = hidden.overlay_clim[0]
+    values = hidden.spatial_overlays[layer.name]
+    below = full < minimum
+    assert below.any() and not below.all()
+    assert np.isnan(values[below]).all()
+    np.testing.assert_array_equal(values[~below], full[~below])
 
 
 def test_overlay_of_spectra_on_image_data_is_refused():

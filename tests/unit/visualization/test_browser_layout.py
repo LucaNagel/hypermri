@@ -340,8 +340,9 @@ def test_cubic_smoothing_keeps_an_invisible_voxel_map_for_clicks():
     assert "z: values" in voxels and "opacity: 0" in voxels
     assert 'item.data.name === "csi"' in script
     # Plotly does not know "cubic"; map and overlay both go through this helper.
-    assert script.count("...smoothedImage(") == 1
+    assert script.count(" = smoothedImage(") == 2
     assert "= smoothedImage(values" in traces
+    assert "= smoothedImage(v.overlayZ" in script
     assert "zsmooth: display." not in script
 
 
@@ -351,7 +352,7 @@ def _run_smoothing_script(expression):
     if node is None:
         pytest.skip("node is not installed")
     script = browser_script()
-    start = script.index("function hideBelowMinimumColours")
+    start = script.index("function hideBelowMinimum(")
     helpers = script[start : script.index("// The CSI map.", start)]
     # The script goes to stdin: Windows limits a command line to 32767 characters.
     result = subprocess.run(
@@ -438,6 +439,38 @@ def test_the_minimum_of_a_smoothed_map_is_a_transparent_colour():
     ) == [None, None]
 
 
+def test_map_and_overlay_hide_values_below_their_minimum_alike():
+    script = browser_script()
+    for name, switch in (
+        ("mapTraces", "display.min_to_nan"),
+        ("overlayTraces", "display.overlay_min_to_nan"),
+    ):
+        body = re.search(rf"function {name}\(.*?\) \{{(.*?)\n\}}", script, re.S)
+        assert f"{switch}\n    ? hideBelowMinimumImage(" in body.group(1)
+    assert "overlay_min_to_nan" in browser_script()
+
+    scale = '[[0, "rgb(1,2,3)"], [1, "rgb(4,5,6)"]]'
+    z = "[[1, 5], [9, NaN]]"
+    unsmoothed, fast, best, unlimited, flat = _run_smoothing_script(
+        f"[hideBelowMinimumImage({{z: {z}, zsmooth: false}}, 4, 9, {scale}),"
+        f" hideBelowMinimumImage({{z: {z}, zsmooth: 'fast'}}, 4, 9, {scale}),"
+        f" hideBelowMinimumImage({{z: {z}, zsmooth: 'best'}}, 4, 9, {scale}),"
+        f" hideBelowMinimumImage({{z: {z}, zsmooth: false}}, undefined, undefined, {scale}),"
+        f" hideBelowMinimumImage({{z: {z}, zsmooth: 'best'}}, 4, 4, {scale})]"
+    )
+    # Unsmoothed and "fast": the voxels below the minimum are left out.
+    for image in (unsmoothed, fast):
+        assert image["z"] == [[None, 5], [9, None]]
+        assert (image["zmin"], image["zmax"]) == (4, 9)
+    # "best": every value stays and the colours below the minimum are clear.
+    assert best["z"] == [[1, 5], [9, None]]
+    assert best["colorscale"][0][1] == "rgba(0,0,0,0)" and best["zmin"] < 4
+    # Limits chosen by Plotly hide nothing (JSON keeps NaN as null).
+    assert unlimited["z"] == [[1, 5], [9, None]] and "zmin" not in unlimited
+    # Without a colour range the voxels are left out even when smoothed.
+    assert flat["z"] == [[None, 5], [9, None]] and flat["zmin"] == 4
+
+
 def test_colour_bars_sit_next_to_the_image_at_its_height():
     # The bars stand a few pixels right of the map, as tall as it, and are
     # placed from the panel width: Plotly's own plot width shrinks with the
@@ -516,7 +549,9 @@ def test_map_and_overlay_colour_ranges_use_one_double_slider():
     assert script.count("function doubleRangeSlider(") == 1
     assert "doubleRangeSlider(" in _function_body(script, "colourRangeControls")
     assert "doubleRangeSlider(" in _function_body(script, "overlayRangeControls")
-    assert 'labelled("from"' not in script and 'labelled("min' not in script
+    assert 'labelled("from"' not in script
+    # No separate minimum and maximum inputs; "min → NaN" is a switch.
+    assert not re.search(r'labelled\("(min|max)"', script)
 
 
 def test_spectrum_numbers_line_up_at_the_end_of_the_section():

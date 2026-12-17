@@ -47,6 +47,7 @@ from hypermri.visualization.scan_view.layers import (  # noqa: E402
     _outline_layer,
     _overlay_layer_view,
     _scalebar_view,
+    _values_below_minimum_kept,
     _widened_range,
 )
 from hypermri.visualization.scan_view.options import (  # noqa: E402
@@ -196,12 +197,7 @@ class _Rendering:
         self._send_signal_decay_tool()
         time_dim, time_choices = self._chosen_time_dim()
         image_only = self._curve_dim is None
-        # The browser hides values below the colour minimum itself
-        # (``min_to_nan``), so the block keeps every value and the colour
-        # range can change without Python.
-        min_to_nan = self.state.spatial.min_to_nan
-        self.state.spatial.min_to_nan = False
-        try:
+        with _values_below_minimum_kept(self.state):
             payload = self._model.get_render_payload(
                 self._shown_data(),
                 self.state,
@@ -209,8 +205,6 @@ class _Rendering:
                 time_dim=time_dim,
                 spatial_overlay=overlay_layer,
             )
-        finally:
-            self.state.spatial.min_to_nan = min_to_nan
         if image_only:
             # The block holds the shown image as one "curve point" per voxel.
             curves = (

@@ -210,6 +210,7 @@ class _Display:
         show_masks: bool | None = None,
         show_mask_outlines: bool | None = None,
         overlay_smoothing: str | None = None,
+        overlay_min_to_nan: bool | None = None,
         show_overlay_tooltips: bool | None = None,
     ) -> None:
         """Set how the CSI map is drawn, as the display checkboxes of ``plot``.
@@ -217,7 +218,7 @@ class _Display:
         The settings are stored in :attr:`state` and only redraw the map,
         except the scalebar, whose length Python chooses for the shown plane.
         None keeps a setting. The browser's "display" controls set the same
-        values; the two overlay settings are in its "overlay" controls.
+        values; the three overlay settings are in its "overlay" controls.
 
         Parameters
         ----------
@@ -292,6 +293,14 @@ class _Display:
             Smoothing of the overlay drawn above the map, as ``smoothing``
             for the map (``state.overlay.smoothing``, ``"off"`` by default).
             The overlay values are unchanged.
+        overlay_min_to_nan : bool or None, optional
+            Leave overlay values below the lower colour limit of the overlay
+            transparent (``state.overlay.min_to_nan``, off by default), so
+            the map below shows through. With ``overlay_smoothing`` ``"best"``
+            or ``"cubic"`` the limit applies to the smoothed overlay, so the
+            edge can cross overlay voxels; with ``"off"`` and ``"fast"``
+            whole overlay voxels are hidden before smoothing. The overlay
+            values, and with them the overlay tooltips, are unchanged.
         show_overlay_tooltips : bool or None, optional
             Add the overlay value, with the overlay's colour-bar label, to
             the hover label of the map (``state.overlay.show_tooltips``, off
@@ -314,6 +323,7 @@ class _Display:
         >>> view.set_display(map_cmap="inferno", anatomy_cmap="gray")  # doctest: +SKIP
         >>> view.set_display(show_masks=False)  # doctest: +SKIP
         >>> view.set_display(overlay_smoothing="best", show_overlay_tooltips=True)  # doctest: +SKIP
+        >>> view.set_display(overlay_min_to_nan=True)  # doctest: +SKIP
         """
         given = {
             "smoothing": smoothing,
@@ -329,6 +339,7 @@ class _Display:
             "show_masks": show_masks,
             "show_mask_outlines": show_mask_outlines,
             "overlay_smoothing": overlay_smoothing,
+            "overlay_min_to_nan": overlay_min_to_nan,
             "show_overlay_tooltips": show_overlay_tooltips,
         }
         settings = dict(self._display_settings())

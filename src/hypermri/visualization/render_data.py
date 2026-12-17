@@ -1329,7 +1329,7 @@ class PlotDataModel:
                 base_values=payload.spatial_array,
                 mode=overlay_state.mode,
             )
-            if state.spatial.min_to_nan and payload.overlay_clim is not None:
+            if overlay_state.min_to_nan and payload.overlay_clim is not None:
                 values = np.asarray(values, dtype=float).copy()
                 values[values < payload.overlay_clim[0]] = np.nan
 

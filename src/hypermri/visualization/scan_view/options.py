@@ -62,6 +62,7 @@ _DISPLAY_SWITCHES = {
     "show_grid_lines": ("global_settings", "show_grid_lines"),
     "show_tooltips": ("global_settings", "show_tooltips"),
     "show_crosshair": ("global_settings", "show_crosshair"),
+    "overlay_min_to_nan": ("overlay", "min_to_nan"),
     "show_overlay_tooltips": ("overlay", "show_tooltips"),
 }
 SCAN_SETTINGS_CONTEXT = "plot_scan"

@@ -363,6 +363,9 @@ class OverlayState(SecondarySliceState):
         square), Plotly's ``"fast"`` or ``"best"``, or ``"cubic"``
         (Catmull-Rom). Only the drawing is smoothed; the overlay values stay
         unchanged.
+    min_to_nan : bool, optional
+        Leave overlay values below the lower colour limit transparent, so the
+        map below shows through (off by default).
     show_tooltips : bool, optional
         Add the overlay value to the hover label of the map.
 
@@ -392,6 +395,8 @@ class OverlayState(SecondarySliceState):
     # Alpha transparency
     alpha: float = 0.4
     smoothing: str = "off"
+    # When True, overlay values below its lower colour limit are transparent
+    min_to_nan: bool = False
     show_tooltips: bool = False
 
 

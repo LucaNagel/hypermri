@@ -5,7 +5,8 @@ Pure functions of prepared payloads; they draw nothing and make no scientific de
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -20,6 +21,7 @@ from hypermri.visualization.spatial_overlay import (
     overlay_variable_names,
     split_overlay_variable,
 )
+from hypermri.visualization.state import PlotState
 from hypermri.visualization.volume_outline import (
     AnatomyOutline,
 )
@@ -32,6 +34,23 @@ from cmap import Color, Colormap  # noqa: E402
 from hypermri.visualization.scan_view.options import (  # noqa: E402
     SPECTRAL_DIM,
 )
+
+
+@contextmanager
+def _values_below_minimum_kept(state: PlotState) -> Iterator[None]:
+    """Switch off ``min_to_nan`` of map and overlay while a payload is computed.
+
+    The browser hides values below the colour minimum itself ("min -> NaN"
+    of the map and of the overlay), so the payload keeps every value and the
+    colour limits can change without Python. Both switches of ``state`` are
+    restored afterwards, also when the payload fails.
+    """
+    spatial, overlay = state.spatial.min_to_nan, state.overlay.min_to_nan
+    state.spatial.min_to_nan = state.overlay.min_to_nan = False
+    try:
+        yield
+    finally:
+        state.spatial.min_to_nan, state.overlay.min_to_nan = spatial, overlay
 
 
 def _finite_range(values: np.ndarray) -> tuple[float, float]:

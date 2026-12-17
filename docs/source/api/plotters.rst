@@ -329,8 +329,11 @@ median, within its value range. After that the range stays: switching between
 them, and a layer chosen again gets its last range back. "smoothing" smooths the drawn overlay
 between its voxel centres, as the smoothing of the map, and "tooltips" adds
 the overlay value (of the overlay voxel nearest to the centre of the map voxel
-under the mouse) to the label of the map; both only redraw and are also set
-with ``view.set_display(overlay_smoothing="best", show_overlay_tooltips=True)``.
+under the mouse) to the label of the map; "min → NaN" leaves overlay values
+below the overlay's colour minimum transparent, as the switch of the same name
+does for the map (off by default). All three only redraw and are also set
+with ``view.set_display(overlay_smoothing="best", overlay_min_to_nan=True,
+show_overlay_tooltips=True)``.
 A field map scan, whose data keep one acquisition point, is drawn with its
 signs. The overlay slice slider appears when the
 overlay has several slices in the shown orientation; by default it draws the

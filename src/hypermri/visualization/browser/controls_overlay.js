@@ -73,19 +73,24 @@ function metaboliteButtons(metabolites, shown, onPick) {
   return box;
 }
 
-// Smoothing and tooltips of the overlay are display settings
+// Smoothing, "min -> NaN" and tooltips of the overlay are display settings
 // (ScanView.set_display): they only redraw the map.
 function overlayDisplayControls(v) {
   const display = v.model.get("_display");
   const smoothing = select(v.view.smoothing_options, display.overlay_smoothing);
   smoothing.title = "Smoothing of the overlay between its voxel centres (the values stay the same)";
   smoothing.addEventListener("change", () => setDisplay(v, { overlay_smoothing: smoothing.value }));
+  const minToNan = element("input");
+  minToNan.type = "checkbox";
+  minToNan.checked = display.overlay_min_to_nan === true;
+  minToNan.title = "Leave overlay values below its colour minimum transparent (best and cubic: of the smoothed overlay)";
+  minToNan.addEventListener("change", () => setDisplay(v, { overlay_min_to_nan: minToNan.checked }));
   const tooltips = element("input");
   tooltips.type = "checkbox";
   tooltips.checked = display.show_overlay_tooltips === true;
   tooltips.title = "Overlay value in the label under the mouse (of the overlay voxel nearest to the map voxel centre)";
   tooltips.addEventListener("change", () => setDisplay(v, { show_overlay_tooltips: tooltips.checked }));
-  return [labelled("smoothing", smoothing), labelled("tooltips", tooltips)];
+  return [labelled("smoothing", smoothing), labelled("min → NaN", minToNan), labelled("tooltips", tooltips)];
 }
 
 // Range mode (percent of the layer or its values) and one slider with two

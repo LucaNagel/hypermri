@@ -99,6 +99,9 @@ from hypermri.visualization.spatial_overlay import (
 _import_optional("anywidget")
 _import_optional("cmap")
 
+from hypermri.visualization.scan_view.layers import (  # noqa: E402
+    _values_below_minimum_kept,
+)
 from hypermri.visualization.scan_view.options import (  # noqa: E402
     IDEAL_OVERLAY_NAME,
     KINETICS_OVERLAY_NAME,
@@ -961,16 +964,12 @@ class _Tools:
             return
         cached = self._signal_decay_reference_block
         if cached is None or cached[0] is not reference:
-            min_to_nan = self.state.spatial.min_to_nan
-            self.state.spatial.min_to_nan = False
-            try:
+            with _values_below_minimum_kept(self.state):
                 payload = self._model.get_render_payload(
                     self._shown_data(data=reference),
                     self.state,
                     include_curve_block=True,
                 )
-            finally:
-                self.state.spatial.min_to_nan = min_to_nan
             block = payload.curve_block
             cached = (
                 reference,
